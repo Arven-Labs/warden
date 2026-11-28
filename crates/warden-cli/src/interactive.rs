@@ -5526,6 +5526,26 @@ mod tests {
     }
 
     #[test]
+    fn the_epoch_notice_ends_with_the_way_out_for_a_key_change_this_device_left_half_done() {
+        // The way out for a change this device started itself is `/arca rotate resume` with the same 24 words: `/arca swap offer` takes
+        // the key of ANOTHER device and `/arca ack` keeps the old key. One sentence, the same for everyone, after the old advice.
+        speak(i18n::Locale::En);
+        let en = arca_epoch_lines(&[epoch(5, "0f0f0f")]).join("\n");
+        let en_old_advice_ends = en.find("run /arca ack.").expect(&en);
+        let en_new = en.find("If this device started a key change that did not finish").expect(&en);
+        assert!(en_new > en_old_advice_ends, "the new sentence comes after the old advice: {en}");
+        assert!(en[en_new..].contains("same 24 words") && en[en_new..].contains("/arca rotate resume"), "{en}");
+        assert!(en.ends_with("/arca rotate resume."), "{en}");
+        speak(i18n::Locale::PtBr);
+        let pt = arca_epoch_lines(&[epoch(5, "0f0f0f")]).join("\n");
+        let pt_old_advice_ends = pt.find("rode /arca ack.").expect(&pt);
+        let pt_new = pt.find("Se este dispositivo começou uma troca de chave que não terminou").expect(&pt);
+        assert!(pt_new > pt_old_advice_ends, "a frase nova vem depois do conselho antigo: {pt}");
+        assert!(pt[pt_new..].contains("mesmas 24 palavras") && pt[pt_new..].contains("/arca rotate resume"), "{pt}");
+        assert!(pt.ends_with("/arca rotate resume."), "{pt}");
+    }
+
+    #[test]
     fn a_list_that_could_not_be_read_is_said_and_never_shown_as_nothing_pending() {
         speak(i18n::Locale::En);
         let en = arca_epoch_check_lines(Err("lock busy".into())).join("\n");
