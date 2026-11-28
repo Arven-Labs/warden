@@ -264,10 +264,15 @@ pub fn is_bare_phrase(input: &str) -> bool {
     PendingRotation::from_phrase(input.trim()).is_ok()
 }
 
-/// Whether a submitted line of the REPL carries the 24-word phrase and nothing else that matters: the phrase on its own
-/// (`is_bare_phrase`). The REPL asks this one question to decide the fixed card, the line history and the history scrub.
+/// Whether a submitted line of the REPL is the 24-word phrase and nothing else: either on its own (`is_bare_phrase`) or as the whole
+/// argument of `/folder`. `/folder` takes the rest of the line as a path (`parse_command`), so it is a command the parser knows,
+/// and neither `is_bare_phrase` nor `may_hold_a_phrase` looks at it: without this the words went to the line history (saved in
+/// clear text) and came back in the "no such folder" card. The rule for what a phrase is stays that of `is_bare_phrase` (the
+/// argument, joined with single spaces by the parser, must be a valid phrase by itself): `/folder` with a path, `off`, nothing,
+/// 23 words, a wrong checksum or the phrase with something else around it is not caught. The REPL asks this one question to decide
+/// the fixed card, the line history and the history scrub.
 pub fn is_phrase_line(input: &str) -> bool {
-    is_bare_phrase(input)
+    is_bare_phrase(input) || matches!(parse_command(input), ParseOutcome::Recognized(Command::FolderSet(path)) if is_bare_phrase(&path))
 }
 
 /// Parses a provider `kind` the way a user would type it (matching the config file's own

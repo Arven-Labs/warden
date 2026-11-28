@@ -384,7 +384,7 @@ enum HistoryScrub {
 /// end of the session never runs after a crash, a kill or a closed terminal, the file is rewritten right here, without the line
 /// (`write_private`). Only a line that `keep_in_history` refuses and that is not blank counts: a file with blank lines and nothing
 /// else to refuse is left as it is. The answer says how sure the load is: a refused line that is a valid phrase by itself
-/// (`is_bare_phrase`: the checksum holds) is `BarePhrase`; if every refused line is only a slash line `may_hold_a_phrase` suspects, it
+/// (`is_phrase_line`: the checksum holds, alone or as the argument of `/folder`) is `BarePhrase`; if every refused line is only a slash line `may_hold_a_phrase` suspects, it
 /// is `MaybePhrase`. The file is read as bytes and decoded with replacement characters: bytes that are not UTF-8 must not make the
 /// load skip the whole file (and its phrase).
 fn load_history(path: &Path) -> (Vec<String>, HistoryScrub) {
@@ -1068,7 +1068,7 @@ async fn read_line(line_history: &mut Vec<String>, terminal: &mut CliTerminal) -
 /// Whether a submitted line may go into the line history, which is saved in clear text (`save_history`) and recalled with the arrow
 /// keys. A blank line does not, and neither does `/arca rotate ...` with anything after it: that is where the 24 words of a
 /// `resume` end up when typed on the line (the text of a stop half way tells the person to run `resume`). Nor does a line that is
-/// the phrase on its own, typed as chat (`commands::is_bare_phrase`).
+/// the phrase on its own, typed as chat, or as the whole argument of `/folder` (`commands::is_phrase_line`).
 fn keep_in_history(line: &str) -> bool {
     !line.trim().is_empty() && !commands::may_hold_a_phrase(line) && !commands::is_phrase_line(line)
 }
@@ -1086,7 +1086,8 @@ enum LineRoute {
     Blank,
     /// `exit` or `quit` without a slash.
     Exit,
-    /// The line is the 24-word recovery phrase on its own (`commands::is_bare_phrase`): a fixed card, never the model, never echoed.
+    /// The line is the 24-word recovery phrase on its own, or the whole argument of `/folder` (`commands::is_phrase_line`): a fixed
+    /// card, never the model, never echoed, and `/folder` is not run.
     BlockedPhrase,
     /// A command, an unknown command, or chat.
     Parsed(ParseOutcome),
