@@ -998,7 +998,7 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         EngineError::Busy => anyhow::anyhow!("{what}: another program is using this vault or Warden's sync state, so this cycle did nothing; the next one tries again"),
         EngineError::StateNotSaved => anyhow::anyhow!("{what}: the change was made, but this device's sync state could not be saved; the next cycle repeats it safely"),
         EngineError::NeedsNewKey { have, found } => anyhow::anyhow!(
-            "{what}: another device switched this vault to a newer key (epoch {found}; this device has {have}), so this cycle did nothing. If it was you or a device you trust, pair this device again to get the new key. If you do not recognise it, look at the pending epochs first and only then acknowledge them: the epoch of an object is not authenticated, so anyone who holds the old key can forge one"
+            "{what}: another device switched this vault to a newer key (epoch {found}; this device has {have}), so this cycle did nothing. If it was you or a device you trust, pair this device again to get the new key. If you do not recognise it, look at the pending epochs first and only then acknowledge them: the epoch of an object is not authenticated, so anyone who holds the old key can forge one. If this device started a key change that did not finish, do not pair again and do not acknowledge the epoch: finish it with the same 24 words (`/arca rotate resume` in the CLI; \"Resume an interrupted change…\" in the desktop)."
         ),
         EngineError::HeadNotAccepted { class } => anyhow::anyhow!(
             "{what}: the newest manifest in this device's store lists entries of class {class:?} that this device has no folder for, and it is not the manifest this device accepted, so nothing was published. If you do not recognise a change made by another device, do not sync: revoke the lost device's token on the hub (that only stops new publications, a manifest already pulled stays in this device's store) and look at the newest manifest on the hub first. A sync accepts the newest manifest as it is, even a forged one, and the new key epoch would carry what it lists"
@@ -1348,6 +1348,27 @@ mod tests {
         assert!(message.contains("pair this device again"), "{message}");
         assert!(message.contains("only then acknowledge"), "{message}");
         assert!(message.contains('3'), "the epoch it found is shown: {message}");
+    }
+
+    /// The text is the same for everyone (the cycle cannot tell whether the stopped change was this device's own), so it also tells
+    /// the person who interrupted their OWN key change what to do: pairing again or acknowledging the epoch would be wrong for them,
+    /// the way out is to finish it with the same 24 words (`/arca rotate resume` in the CLI, `commands.rs`; "Resume an interrupted
+    /// change…" in the desktop, `arca.rotationResume` in `i18n/en/sync.ts`). The pair of epochs differs from the neighbour test's.
+    #[test]
+    fn a_newer_key_epoch_also_says_how_to_finish_a_key_change_that_this_device_started() {
+        let message = said(EngineError::NeedsNewKey { have: 1, found: 2 }, "merging");
+        let at = |needle: &str| message.find(needle).unwrap_or_else(|| panic!("missing {needle:?}: {message}"));
+        assert!(message.contains("epoch 2; this device has 1"), "the epochs are shown: {message}");
+        assert!(message.contains("If this device started a key change that did not finish"), "{message}");
+        assert!(message.contains("do not pair again"), "{message}");
+        assert!(message.contains("do not acknowledge the epoch"), "{message}");
+        assert!(message.contains("finish it with the same 24 words"), "{message}");
+        assert!(message.contains("`/arca rotate resume`"), "{message}");
+        assert!(message.contains("Resume an interrupted change"), "{message}");
+        // The sentence is added at the END: the advice for the other two readers stays where it was, and this one follows it.
+        assert!(at("only then acknowledge") < at("If this device started a key change that did not finish"), "{message}");
+        assert!(at("If this device started a key change that did not finish") < at("`/arca rotate resume`"), "{message}");
+        assert!(at("`/arca rotate resume`") < at("Resume an interrupted change"), "{message}");
     }
 
     #[test]
