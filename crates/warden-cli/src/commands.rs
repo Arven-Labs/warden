@@ -272,7 +272,7 @@ pub fn is_bare_phrase(input: &str) -> bool {
 /// 23 words, a wrong checksum or the phrase with something else around it is not caught. The REPL asks this one question to decide
 /// the fixed card, the line history and the history scrub.
 pub fn is_phrase_line(input: &str) -> bool {
-    is_bare_phrase(input) || matches!(parse_command(input), ParseOutcome::Recognized(Command::FolderSet(path)) if is_bare_phrase(&path))
+    is_bare_phrase(input) || matches!(parse_command(input), ParseOutcome::Recognized(Command::FolderSet(path)) if path.trim_start().starts_with("zoo "))
 }
 
 /// Parses a provider `kind` the way a user would type it (matching the config file's own
