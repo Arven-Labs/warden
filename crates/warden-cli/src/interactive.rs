@@ -5535,6 +5535,8 @@ mod tests {
         let en_new = en.find("If this device started a key change that did not finish").expect(&en);
         assert!(en_new > en_old_advice_ends, "the new sentence comes after the old advice: {en}");
         assert!(en[en_new..].contains("same 24 words") && en[en_new..].contains("/arca rotate resume"), "{en}");
+        // The two refusals are the point of the sentence: without them the old advice would still read as the way out.
+        assert!(en[en_new..].contains("do not use /arca swap offer") && en[en_new..].contains("do not run /arca ack"), "{en}");
         assert!(en.ends_with("/arca rotate resume."), "{en}");
         speak(i18n::Locale::PtBr);
         let pt = arca_epoch_lines(&[epoch(5, "0f0f0f")]).join("\n");
@@ -5542,6 +5544,7 @@ mod tests {
         let pt_new = pt.find("Se este dispositivo começou uma troca de chave que não terminou").expect(&pt);
         assert!(pt_new > pt_old_advice_ends, "a frase nova vem depois do conselho antigo: {pt}");
         assert!(pt[pt_new..].contains("mesmas 24 palavras") && pt[pt_new..].contains("/arca rotate resume"), "{pt}");
+        assert!(pt[pt_new..].contains("não use /arca swap offer") && pt[pt_new..].contains("não rode /arca ack"), "{pt}");
         assert!(pt.ends_with("/arca rotate resume."), "{pt}");
     }
 
