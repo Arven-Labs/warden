@@ -1225,6 +1225,83 @@ describe("the arca mode of the vault on the desktop", () => {
       }
     });
 
+    // The pause of a rotation left half done is let go only by the Cancel button. Before this, the button existed only inside "Change the
+    // key" and "Resume an interrupted change", so a person who only read the line had to open the resume step to find it. The block gets
+    // the state from the section (`rotationHalfDoneShown(status)`, the same test as the line), so the button and the line go together.
+    test("a rotation left half done offers to cancel it from the first step, and the click cancels and asks for the status again", { timeout: TIMEOUT }, async () => {
+      let halfDone = true;
+      const { context, page, calls, errors } = await openSync(() => ({ ...ON(), rotationHalfDone: halfDone }), {
+        arca_rotation_cancel: () => {
+          halfDone = false;
+          return null;
+        },
+      });
+      try {
+        const line = page.getByText(/Automatic sync is paused/);
+        const cancelHalfDone = page.getByRole("button", { name: "Cancel the interrupted change", exact: true });
+        await line.waitFor({ timeout: 5000 });
+        await cancelHalfDone.waitFor({ timeout: 5000 });
+        assert.equal(await page.getByRole("button", { name: "Resume an interrupted change…", exact: true }).count(), 1, "the first step is the one on the screen");
+        assert.equal(await page.getByRole("button", { name: "Change the key…", exact: true }).count(), 1, "the first step keeps its two buttons");
+        assert.equal(asked(calls, "arca_rotation_cancel").length, 0, "the premise: nothing was cancelled by opening the screen");
+        const statusAsks = asked(calls, "arca_mode_status").length;
+
+        await cancelHalfDone.click();
+        await line.waitFor({ state: "detached", timeout: 5000 });
+        await cancelHalfDone.waitFor({ state: "detached", timeout: 5000 });
+        assert.equal(asked(calls, "arca_rotation_cancel").length, 1, "one click, one cancel");
+        const order = calls.map((c) => c.cmd);
+        assert.ok(order.indexOf("arca_mode_status", order.indexOf("arca_rotation_cancel")) > -1, "the status was asked again after the cancel");
+        assert.ok(asked(calls, "arca_mode_status").length > statusAsks, "the cancel reloaded the status");
+        assert.equal(asked(calls, "arca_rotation_begin").length, 0, "no key was made");
+        assert.equal(asked(calls, "arca_rotation_confirm").length, 0, "nothing was confirmed");
+        assert.equal(await page.getByRole("button", { name: "Resume an interrupted change…", exact: true }).count(), 1, "the first step is still there after the cancel");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    // The case the default fixture covers on its own (no `rotationHalfDone` at all) would pass on a screen that never mounted, so the
+    // test first waits for a button that only exists when the first step is drawn.
+    test("with no rotation left half done the first step has no cancel button", { timeout: TIMEOUT }, async () => {
+      const { context, page, calls, errors } = await openSync(() => ({ ...ON(), rotationHalfDone: false }));
+      try {
+        await page.getByRole("button", { name: "Resume an interrupted change…", exact: true }).waitFor();
+        await page.getByRole("button", { name: "Change the key…", exact: true }).waitFor();
+        assert.equal(await page.getByText(/Automatic sync is paused/).count(), 0, "the premise: the status says nothing is half done");
+        assert.equal(await page.getByRole("button", { name: "Cancel the interrupted change", exact: true }).count(), 0, "nothing to cancel");
+        assert.equal(asked(calls, "arca_rotation_cancel").length, 0);
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("with a rotation left half done the other steps keep their one Cancel and do not get the new button", { timeout: TIMEOUT }, async () => {
+      const { context, page, calls, errors } = await openSync(() => ({ ...ON(), rotationHalfDone: true }), { arca_rotation_begin: () => START });
+      try {
+        const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+        const cancelHalfDone = page.getByRole("button", { name: "Cancel the interrupted change", exact: true });
+        await cancelHalfDone.waitFor({ timeout: 5000 });
+
+        await page.getByRole("button", { name: "Resume an interrupted change…", exact: true }).click();
+        await page.getByLabel("The 24 words").waitFor();
+        assert.equal(await cancel.count(), 1, "resume: one Cancel");
+        assert.equal(await cancelHalfDone.count(), 0, "resume: no second way to the same cancel");
+        await cancel.click();
+        await cancelHalfDone.waitFor({ timeout: 5000 });
+
+        await startRotation(page);
+        assert.equal(await cancel.count(), 1, "shown: one Cancel");
+        assert.equal(await cancelHalfDone.count(), 0, "shown: no second way to the same cancel");
+        assert.ok(asked(calls, "arca_rotation_cancel").length >= 1, "the Cancel of the resume step is the existing one");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
     test("a refusal on resume keeps the words typed so a typo is fixed in place", { timeout: TIMEOUT }, async () => {
       const { context, page, errors } = await openSync(ON, {
         arca_rotation_resume: () => Promise.reject("that is not a valid 24-word phrase"),

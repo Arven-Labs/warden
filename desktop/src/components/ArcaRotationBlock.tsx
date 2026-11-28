@@ -13,7 +13,7 @@ type Outcome = { ok: true; text: string } | { ok: false; text: string } | null;
  * nothing by itself, so after it worked this runs the normal sync with the chosen hub. `onChanged` is called when a confirmation ends
  * (with success or not) and after a cancel: those are the moments the backend's "left half done" state can change, and the section
  * that owns the status asks for it again (see `rotationHalfDoneShown`). */
-function ArcaRotationBlock({ hubId, onChanged }: { hubId: string; onChanged: () => void }) {
+function ArcaRotationBlock({ hubId, onChanged }: { hubId: string; halfDone: boolean; onChanged: () => void }) {
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [typed, setTyped] = useState<string[]>([]);
   const [phrase, setPhrase] = useState("");
