@@ -44,6 +44,8 @@ function ArcaRotationBlock({ hubId, halfDone, onChanged }: { hubId: string; half
 
   async function cancel() {
     reset();
+    // The sentence of an earlier confirmation ("stopped half way... confirm with the same 24 words") is about a box that is gone now.
+    setOutcome(null);
     try {
       await invoke("arca_rotation_cancel");
     } catch {
