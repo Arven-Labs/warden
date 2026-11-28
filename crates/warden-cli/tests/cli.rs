@@ -151,6 +151,37 @@ fn starts_up_and_exits_cleanly_with_a_key_present() {
     assert!(std::path::Path::new(&vault_path).is_dir(), "vault root should be created on startup");
 }
 
+/// The plain loop (stdin is a pipe, not a terminal) must not hand the 24-word recovery phrase to the model. The phrase is the 0xff
+/// vector of arca-core `recovery.rs` (public), followed by `exit`: the process must end well, say so in the language asked for, and
+/// not echo a word of the phrase on either stream. Only what does not depend on the network is held: with the phrase sent to the
+/// model (the key is fake), the warning text would be missing; the "error: ..." line of a failed turn is checked only as a line that
+/// STARTS with it, which no log line does (they start with a timestamp or a level).
+#[test]
+fn the_plain_loop_does_not_send_the_recovery_phrase_to_the_model_and_says_so() {
+    let phrase = format!("{} vote", ["zoo"; 23].join(" "));
+    for (lang, said) in [("en", "Do not type it here"), ("pt-BR", "Não a digite aqui")] {
+        let vault_path = temp_vault_path("plain-phrase");
+        let mut child = warden_command()
+            .env("GEMINI_API_KEY", "fake-key-for-plain-phrase-test")
+            .args(["--lang", lang, "--vault-path", &vault_path])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        child.stdin.take().unwrap().write_all(format!("{phrase}\nexit\n").as_bytes()).unwrap();
+        let output = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        assert!(output.status.success(), "{lang}: stderr was: {stderr}");
+        assert!(stderr.contains(said), "{lang}: the warning for the phrase is missing; stderr was: {stderr}");
+        assert!(!stderr.lines().any(|line| line.starts_with("error: ") || line.starts_with("erro: ")), "{lang}: a turn ran for the phrase; stderr was: {stderr}");
+        assert!(!stdout.contains("zoo zoo") && !stderr.contains("zoo zoo"), "{lang}: the phrase was echoed");
+    }
+}
+
 #[test]
 fn reads_api_key_and_vault_path_from_config_file() {
     let vault_path = temp_vault_path("from-config");
