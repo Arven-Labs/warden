@@ -264,6 +264,12 @@ pub fn is_bare_phrase(input: &str) -> bool {
     PendingRotation::from_phrase(input.trim()).is_ok()
 }
 
+/// Whether a submitted line of the REPL carries the 24-word phrase and nothing else that matters: the phrase on its own
+/// (`is_bare_phrase`). The REPL asks this one question to decide the fixed card, the line history and the history scrub.
+pub fn is_phrase_line(input: &str) -> bool {
+    is_bare_phrase(input)
+}
+
 /// Parses a provider `kind` the way a user would type it (matching the config file's own
 /// `#[serde(rename_all = "snake_case")]` spelling) — there's no `FromStr` on `Provider` itself
 /// since its only other consumer (`toml`) goes through `serde`, not `str::parse`.
@@ -729,6 +735,55 @@ mod tests {
         for (index, phrase) in [&zoo, &abandon, &legal].into_iter().enumerate() {
             assert!(!is_bare_phrase(&format!("/{phrase}")), "phrase #{index} behind a slash");
             assert!(!is_bare_phrase(&format!("/arca rotate resume {phrase}")), "phrase #{index} after /arca rotate resume");
+        }
+    }
+
+    #[test]
+    fn a_folder_line_whose_argument_is_a_valid_phrase_is_a_phrase_line_whatever_its_case_and_spacing() {
+        for (index, phrase) in real_phrases().iter().enumerate() {
+            let lines = [
+                format!("/folder {phrase}"),
+                format!("/FOLDER {}", phrase.to_uppercase()),
+                format!("  /Folder   {}  ", phrase.replace(' ', "   ")),
+                format!("/folder\t{phrase}\n"),
+            ];
+            for (variant, line) in lines.iter().enumerate() {
+                // The premise: this is a command the parser knows, so `is_bare_phrase` and `may_hold_a_phrase` both leave it alone.
+                assert!(matches!(parse_command(line), ParseOutcome::Recognized(Command::FolderSet(_))), "phrase #{index}, variant #{variant}: not /folder <path> for the parser");
+                assert!(!is_bare_phrase(line) && !may_hold_a_phrase(line), "phrase #{index}, variant #{variant}: the older rules already caught it");
+                assert!(is_phrase_line(line), "phrase #{index}, variant #{variant} was not caught");
+            }
+            // What the older rule caught is still caught.
+            assert!(is_phrase_line(phrase) && is_phrase_line(&phrase.to_uppercase()), "phrase #{index} on its own");
+        }
+    }
+
+    #[test]
+    fn a_folder_line_that_is_not_the_phrase_on_its_own_and_every_other_command_are_not_phrase_lines() {
+        let [zoo, abandon, legal] = real_phrases();
+        let wrong_checksum = ["zoo"; 24].join(" ");
+        let twenty_three_words = zoo.replacen(" vote", "", 1);
+        let lines = [
+            "/folder /tmp".to_string(),
+            "/folder off".to_string(),
+            "/folder".to_string(),
+            "/folder ~/my projects".to_string(),
+            format!("/folder {wrong_checksum}"),
+            format!("/folder {twenty_three_words}"),
+            format!("/folder {zoo} extra"),
+            format!("/folder my {legal}"),
+            format!("/folder /home/{abandon}"),
+            // Another command with the phrase after it is not this rule's business (`may_hold_a_phrase` and the parser have it).
+            format!("/arca rotate resume {zoo}"),
+            format!("/limits {zoo}"),
+            format!("/foldernot {zoo}"),
+            format!("/{zoo}"),
+            "hello".to_string(),
+            String::new(),
+            "   ".to_string(),
+        ];
+        for (index, line) in lines.iter().enumerate() {
+            assert!(!is_phrase_line(line), "line #{index} was blocked, but it is not a phrase on its own or a /folder with one");
         }
     }
 

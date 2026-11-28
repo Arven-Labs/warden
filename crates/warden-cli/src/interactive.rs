@@ -406,7 +406,7 @@ fn load_history_with(path: &Path, ours: Option<&Path>) -> (Vec<String>, HistoryS
             kept.push(line.to_string());
         } else if !line.trim().is_empty() {
             refused_a_line = true;
-            refused_a_phrase |= commands::is_bare_phrase(line);
+            refused_a_phrase |= commands::is_phrase_line(line);
         }
     }
     if !refused_a_line {
@@ -1070,7 +1070,7 @@ async fn read_line(line_history: &mut Vec<String>, terminal: &mut CliTerminal) -
 /// `resume` end up when typed on the line (the text of a stop half way tells the person to run `resume`). Nor does a line that is
 /// the phrase on its own, typed as chat (`commands::is_bare_phrase`).
 fn keep_in_history(line: &str) -> bool {
-    !line.trim().is_empty() && !commands::may_hold_a_phrase(line) && !commands::is_bare_phrase(line)
+    !line.trim().is_empty() && !commands::may_hold_a_phrase(line) && !commands::is_phrase_line(line)
 }
 
 fn remember_line(history: &mut Vec<String>, line: &str) {
@@ -1097,7 +1097,7 @@ fn classify_line(trimmed: &str) -> LineRoute {
         LineRoute::Blank
     } else if trimmed == "exit" || trimmed == "quit" {
         LineRoute::Exit
-    } else if commands::is_bare_phrase(trimmed) {
+    } else if commands::is_phrase_line(trimmed) {
         LineRoute::BlockedPhrase
     } else {
         LineRoute::Parsed(commands::parse_command(trimmed))
@@ -6628,6 +6628,83 @@ mod tests {
         assert!(matches!(classify_line("/exit"), LineRoute::Parsed(ParseOutcome::Recognized(Command::Exit))));
         assert!(matches!(classify_line("/arca rotate resume"), LineRoute::Parsed(ParseOutcome::Recognized(Command::ArcaRotateResume))));
         assert!(matches!(classify_line("/nonsense"), LineRoute::Parsed(ParseOutcome::Unrecognized(_))));
+    }
+
+    #[test]
+    fn a_folder_line_whose_argument_is_the_phrase_goes_to_the_blocked_card_and_never_to_the_folder_command() {
+        // `/folder` takes the rest of the line as a path, so the parser knows `/folder <24 words>` and, before this rule, nothing
+        // stopped it: `cmd_folder` repeated the words in its "no such folder" card and the line went to the history file. The
+        // premise is checked first (the parser does read the line as `FolderSet`), then the route. Three official vectors and one just
+        // made, in the shapes a person types them. (The messages name the case by its index: a failing run must not print a phrase.)
+        let made = PendingRotation::generate().unwrap();
+        let made_phrase = made.phrase().unwrap();
+        let abandon = format!("{} art", ["abandon"; 23].join(" "));
+        let legal = "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title";
+        for (index, phrase) in [ZOO_PHRASE.to_string(), abandon, legal.to_string(), made_phrase.expose().to_string()].into_iter().enumerate() {
+            let lines = [
+                format!("/folder {phrase}"),
+                format!("/FOLDER {}", phrase.to_uppercase()),
+                format!("  /Folder   {}  ", phrase.replace(' ', "   ")),
+                format!("/folder\t{phrase}"),
+            ];
+            for (variant, line) in lines.iter().enumerate() {
+                assert!(matches!(commands::parse_command(line), ParseOutcome::Recognized(Command::FolderSet(_))), "phrase #{index}, variant #{variant}: the parser no longer reads the line as /folder <path>");
+                assert!(matches!(classify_line(line.trim()), LineRoute::BlockedPhrase), "phrase #{index}, variant #{variant} was not blocked");
+                assert!(!keep_in_history(line), "phrase #{index}, variant #{variant} would go to the line history");
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_line_that_is_not_the_phrase_on_its_own_goes_where_it_always_went() {
+        let wrong_checksum = ["zoo"; 24].join(" ");
+        let twenty_three_words = ["zoo"; 23].join(" ");
+        let phrase_and_a_word = format!("{ZOO_PHRASE} extra");
+        let phrase_in_a_path = format!("/home/{ZOO_PHRASE}");
+        let phrase_behind_a_word = format!("my {ZOO_PHRASE}");
+        let lines = [
+            ("/folder /tmp".to_string(), "a real path"),
+            ("/folder ~/my projects".to_string(), "a path with a space"),
+            ("/folder zoo".to_string(), "a word of the list"),
+            (format!("/folder {wrong_checksum}"), "24 words, wrong checksum"),
+            (format!("/folder {twenty_three_words}"), "23 words"),
+            // The rule is the one of chat: the phrase must stand alone as the argument.
+            (format!("/folder {phrase_and_a_word}"), "the phrase and a word"),
+            (format!("/folder {phrase_in_a_path}"), "the phrase inside a path"),
+            (format!("/folder {phrase_behind_a_word}"), "the phrase behind a word"),
+        ];
+        for (index, (line, what)) in lines.iter().enumerate() {
+            assert!(matches!(classify_line(line), LineRoute::Parsed(ParseOutcome::Recognized(Command::FolderSet(_)))), "line #{index} ({what}) is still /folder <path>");
+            assert!(keep_in_history(line), "line #{index} ({what}) stays in the line history");
+        }
+        assert!(matches!(classify_line("/folder /tmp"), LineRoute::Parsed(ParseOutcome::Recognized(Command::FolderSet(path))) if path == "/tmp"), "the path reaches the command as typed");
+        assert!(matches!(classify_line("/folder off"), LineRoute::Parsed(ParseOutcome::Recognized(Command::FolderOff))));
+        assert!(matches!(classify_line("/folder"), LineRoute::Parsed(ParseOutcome::Recognized(Command::FolderShow))));
+        assert!(keep_in_history("/folder off") && keep_in_history("/folder"));
+    }
+
+    #[test]
+    fn a_folder_line_with_the_phrase_is_not_saved_and_an_old_one_is_erased_on_load_as_a_certain_phrase() {
+        for (index, phrase) in planted_phrases().into_iter().enumerate() {
+            let line = format!("/folder {phrase}");
+            let mut history = Vec::new();
+            for typed in ["/arca on", line.as_str(), "/folder /tmp", "   "] {
+                remember_line(&mut history, typed);
+            }
+            // (`assert!` and not `assert_eq!`: a failing run must not print the history, which may hold a phrase, in the log.)
+            assert!(history == ["/arca on", "/folder /tmp"], "phrase #{index}: only the line with the phrase stays out ({} lines kept)", history.len());
+            let dir = history_dir("folder-phrase");
+            let path = dir.join("cli_history.txt");
+            // What an OLDER session already wrote: the line is not reloaded, the file is rewritten without it, and the load says it
+            // was a phrase (the checksum holds), not "may have been".
+            std::fs::write(&path, format!("/arca on\n{line}\n/folder /tmp\n")).unwrap();
+            let (loaded, scrub) = load_history(&path);
+            let on_disk = std::fs::read_to_string(&path).unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(loaded == ["/arca on", "/folder /tmp"], "phrase #{index}: the old line is dropped on load ({} lines loaded)", loaded.len());
+            assert!(on_disk == "/arca on\n/folder /tmp", "phrase #{index}: the file was rewritten without the line");
+            assert!(scrub == HistoryScrub::BarePhrase, "phrase #{index}: a /folder line whose argument is a valid phrase is certain, not a doubt");
+        }
     }
 
     #[test]

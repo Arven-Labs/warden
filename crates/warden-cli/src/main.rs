@@ -110,6 +110,29 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
+/// What `run_plain` does with a line read from piped input (already trimmed).
+#[derive(Debug, PartialEq, Eq)]
+enum PlainRoute {
+    /// Nothing typed: read the next line.
+    Skip,
+    /// `exit` or `quit`: end the loop.
+    Quit,
+    /// The line is the 24-word recovery phrase on its own: a fixed warning, never the model, never kept.
+    BlockedPhrase,
+    /// Anything else: a turn for the model.
+    Chat,
+}
+
+fn classify_plain_line(input: &str) -> PlainRoute {
+    if input.is_empty() {
+        PlainRoute::Skip
+    } else if input == "exit" || input == "quit" {
+        PlainRoute::Quit
+    } else {
+        PlainRoute::Chat
+    }
+}
+
 async fn run_plain(orchestrator: &Orchestrator) -> anyhow::Result<()> {
     println!("{}\n", tr!("plain.greeting"));
 
@@ -124,11 +147,14 @@ async fn run_plain(orchestrator: &Orchestrator) -> anyhow::Result<()> {
             break;
         }
         let input = input.trim();
-        if input.is_empty() {
-            continue;
-        }
-        if input == "exit" || input == "quit" {
-            break;
+        match classify_plain_line(input) {
+            PlainRoute::Skip => continue,
+            PlainRoute::Quit => break,
+            PlainRoute::BlockedPhrase => {
+                eprintln!("{}\n", tr!("arca.phrase_in_chat"));
+                continue;
+            }
+            PlainRoute::Chat => {}
         }
 
         match orchestrator.handle_message(&history, input).await {
@@ -145,4 +171,44 @@ async fn run_plain(orchestrator: &Orchestrator) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Three real BIP-39 phrases of 24 words: the official vectors of arca-core `recovery.rs` (`VECTORS`), the same ones the tests of
+    /// `commands.rs` and `interactive.rs` use. Not only the "zoo" one: a rule that matched just that fixture would pass with it.
+    fn real_phrases() -> [String; 3] {
+        [
+            format!("{} vote", ["zoo"; 23].join(" ")),
+            format!("{} art", ["abandon"; 23].join(" ")),
+            "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title".to_string(),
+        ]
+    }
+
+    #[test]
+    fn the_phrase_on_its_own_never_reaches_the_model_in_the_plain_loop_whatever_its_case_and_spacing() {
+        // (The messages name the phrase by its index: a failing run must not put it in the log.)
+        for (index, phrase) in real_phrases().iter().enumerate() {
+            for (variant, line) in [phrase.clone(), phrase.to_uppercase(), phrase.replace(' ', "   ")].iter().enumerate() {
+                // `run_plain` trims the line before it asks.
+                assert!(classify_plain_line(line.trim()) == PlainRoute::BlockedPhrase, "phrase #{index}, variant #{variant} would be sent to the model");
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_not_the_phrase_on_its_own_is_still_chat_in_the_plain_loop_and_the_two_ways_out_still_work() {
+        let [zoo, _, legal] = real_phrases();
+        let wrong_checksum = ["zoo"; 24].join(" ");
+        let twenty_three_words = zoo.replacen(" vote", "", 1);
+        let phrase_in_a_sentence = format!("my phrase is {legal}");
+        for (index, line) in ["hello", "what is a zoo", wrong_checksum.as_str(), twenty_three_words.as_str(), phrase_in_a_sentence.as_str()].iter().enumerate() {
+            assert!(classify_plain_line(line) == PlainRoute::Chat, "line #{index} is chat and was held back");
+        }
+        assert!(classify_plain_line("") == PlainRoute::Skip);
+        assert!(classify_plain_line("exit") == PlainRoute::Quit);
+        assert!(classify_plain_line("quit") == PlainRoute::Quit);
+    }
 }
