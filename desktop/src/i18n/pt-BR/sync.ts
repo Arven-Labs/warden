@@ -156,7 +156,7 @@ export const syncPt: Record<keyof typeof sync, string> = {
   "arca.losersKept": "Um arquivo temporário que ainda pode guardar um login ficou na pasta de conflitos. Procure lá e apague você mesmo.",
   "arca.losersFailed": "Não foi possível apagar as cópias: {message}",
   "arca.epochsTitle": "Chave mais nova encontrada",
-  "arca.epochsHint": "Outro dispositivo diz que trocou este cofre para uma chave mais nova. A sincronização está parada até você decidir. Se foi você ou um dispositivo de confiança, pareie este dispositivo de novo para receber a chave nova. Se você não reconhece, não confie no aviso: a época de um objeto não é autenticada, então qualquer um que tenha a chave antiga pode forjar um.",
+  "arca.epochsHint": "Outro dispositivo diz que trocou este cofre para uma chave mais nova. A sincronização está parada até você decidir. Se foi você ou um dispositivo de confiança, pareie este dispositivo de novo para receber a chave nova. Se você não reconhece, não confie no aviso: a época de um objeto não é autenticada, então qualquer um que tenha a chave antiga pode forjar um. Se este dispositivo começou uma troca de chave que não terminou, não pareie de novo e não reconheça a época: termine-a com as mesmas 24 palavras, no bloco da troca de chave (abra \"Retomar uma troca interrompida…\", se ainda não estiver aberto).",
   "arca.epochItem": "Época {epoch} — objeto {id}…",
   "arca.epochsAck": "Reconhecer e continuar sincronizando",
   "arca.epochsAckConfirm": "Este dispositivo continua com a chave atual e ignora a época mais nova listada acima: ele não recebe a chave nova. Nada é apagado. Se o aviso era verdadeiro, este dispositivo fica para trás até você pareá-lo de novo. Reconhecer?",
