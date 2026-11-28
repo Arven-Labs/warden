@@ -1071,7 +1071,7 @@ async fn read_line(line_history: &mut Vec<String>, terminal: &mut CliTerminal) -
 /// `resume` end up when typed on the line (the text of a stop half way tells the person to run `resume`). Nor does a line that is
 /// the phrase on its own, typed as chat, or as the whole argument of `/folder` (`commands::is_phrase_line`).
 fn keep_in_history(line: &str) -> bool {
-    !line.trim().is_empty() && !commands::may_hold_a_phrase(line) && !commands::is_phrase_line(line)
+    !line.trim().is_empty() && !commands::may_hold_a_phrase(line) && !commands::is_bare_phrase(line)
 }
 
 fn remember_line(history: &mut Vec<String>, line: &str) {
