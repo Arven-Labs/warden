@@ -1302,6 +1302,44 @@ describe("the arca mode of the vault on the desktop", () => {
       }
     });
 
+    // The "stopped half way" banner tells the person to confirm with the same 24 words that are in the box. After the Cancel the box is
+    // gone and the pause is let go, so the banner would be an instruction about something that no longer exists.
+    test("the Cancel takes away the 'stopped half way' banner of an earlier confirmation", { timeout: TIMEOUT }, async () => {
+      let halfDone = false;
+      const { context, page, calls, errors } = await openSync(() => ({ ...ON(), rotationHalfDone: halfDone }), {
+        arca_rotation_begin: () => START,
+        arca_rotation_confirm: () => {
+          halfDone = true;
+          return Promise.reject({ partial: true, message: "the key was not rotated: disk full" });
+        },
+        arca_rotation_cancel: () => {
+          halfDone = false;
+          return null;
+        },
+      });
+      try {
+        const banner = page.getByText(/The change stopped half way: the key was not rotated: disk full/);
+        await startRotation(page);
+        await fillAsked(page);
+        await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
+        await page.getByRole("button", { name: "Change the key", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
+        await banner.waitFor();
+        assert.equal(await banner.count(), 1, "the premise: the banner is on the screen, with the box of the 24 words");
+        await page.getByLabel("The 24 words").waitFor();
+
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
+        await page.getByRole("button", { name: "Resume an interrupted change…", exact: true }).waitFor();
+        await page.getByText(/Automatic sync is paused/).waitFor({ state: "detached", timeout: 5000 });
+        assert.equal(asked(calls, "arca_rotation_cancel").length, 1, "the Cancel is what ended it");
+        assert.equal(await page.getByLabel("The 24 words").count(), 0, "the premise: the box is gone, the first step is back");
+        assert.equal(await banner.count(), 0, "the banner about finishing with the box is gone with it");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
     test("a refusal on resume keeps the words typed so a typo is fixed in place", { timeout: TIMEOUT }, async () => {
       const { context, page, errors } = await openSync(ON, {
         arca_rotation_resume: () => Promise.reject("that is not a valid 24-word phrase"),
