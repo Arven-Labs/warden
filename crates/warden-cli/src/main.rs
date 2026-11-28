@@ -156,7 +156,7 @@ async fn run_plain(orchestrator: &Orchestrator) -> anyhow::Result<()> {
             PlainRoute::Skip => continue,
             PlainRoute::Quit => break,
             PlainRoute::BlockedPhrase => {
-                eprintln!("{}\n", tr!("plain.phrase_blocked"));
+                eprintln!("{}\n", tr!("arca.phrase_in_chat"));
                 continue;
             }
             PlainRoute::Chat => {}
