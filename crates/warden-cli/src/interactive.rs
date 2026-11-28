@@ -364,11 +364,12 @@ impl LineEditor {
 enum HistoryScrub {
     /// Nothing in the file looked like a phrase: it was not rewritten.
     Untouched,
-    /// A line that is, by itself, a valid phrase was erased from the file.
+    /// A line that is, by itself, a valid phrase was erased from the file: the phrase on its own, or `/folder <valid phrase>` (the
+    /// whole argument of `/folder`), both `commands::is_phrase_line`.
     BarePhrase,
     /// A line that may hold a phrase (`may_hold_a_phrase`) was erased from the file, and none of the erased lines is a phrase by
-    /// itself. That includes `/arca rotate resume <24 words>`: the line has a prefix, so `is_bare_phrase` is false for it, but it very
-    /// likely is the phrase. The card for this state is the doubtful one: it still says to treat the phrase as exposed if it was
+    /// itself (`is_phrase_line` is false for all of them). That includes `/arca rotate resume <24 words>`: the line has a prefix, so
+    /// `is_phrase_line` is false for it, but it very likely is the phrase. The card for this state is the doubtful one: it still says to treat the phrase as exposed if it was
     /// one. A line with a BOM (U+FEFF) before the words, or with a loose `\r` among them, is not something `is_bare_phrase` is
     /// known to accept either (not checked here), so it ends up here when it starts with a slash and is long, and is not refused
     /// at all otherwise.
