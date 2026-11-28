@@ -1350,6 +1350,27 @@ mod tests {
         assert!(message.contains('3'), "the epoch it found is shown: {message}");
     }
 
+    /// The text is the same for everyone (the cycle cannot tell whether the stopped change was this device's own), so it also tells
+    /// the person who interrupted their OWN key change what to do: pairing again or acknowledging the epoch would be wrong for them,
+    /// the way out is to finish it with the same 24 words (`/arca rotate resume` in the CLI, `commands.rs`; "Resume an interrupted
+    /// change…" in the desktop, `arca.rotationResume` in `i18n/en/sync.ts`). The pair of epochs differs from the neighbour test's.
+    #[test]
+    fn a_newer_key_epoch_also_says_how_to_finish_a_key_change_that_this_device_started() {
+        let message = said(EngineError::NeedsNewKey { have: 1, found: 2 }, "merging");
+        let at = |needle: &str| message.find(needle).unwrap_or_else(|| panic!("missing {needle:?}: {message}"));
+        assert!(message.contains("epoch 2; this device has 1"), "the epochs are shown: {message}");
+        assert!(message.contains("If this device started a key change that did not finish"), "{message}");
+        assert!(message.contains("do not pair again"), "{message}");
+        assert!(message.contains("do not acknowledge the epoch"), "{message}");
+        assert!(message.contains("finish it with the same 24 words"), "{message}");
+        assert!(message.contains("`/arca rotate resume`"), "{message}");
+        assert!(message.contains("Resume an interrupted change"), "{message}");
+        // The sentence is added at the END: the advice for the other two readers stays where it was, and this one follows it.
+        assert!(at("only then acknowledge") < at("If this device started a key change that did not finish"), "{message}");
+        assert!(at("If this device started a key change that did not finish") < at("`/arca rotate resume`"), "{message}");
+        assert!(at("`/arca rotate resume`") < at("Resume an interrupted change"), "{message}");
+    }
+
     #[test]
     fn a_state_that_was_not_saved_says_the_change_was_made_and_that_repeating_it_is_safe() {
         let message = said(EngineError::StateNotSaved, "applying");
