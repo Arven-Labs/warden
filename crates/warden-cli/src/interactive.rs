@@ -407,7 +407,7 @@ fn load_history_with(path: &Path, ours: Option<&Path>) -> (Vec<String>, HistoryS
             kept.push(line.to_string());
         } else if !line.trim().is_empty() {
             refused_a_line = true;
-            refused_a_phrase |= commands::is_phrase_line(line);
+            refused_a_phrase |= commands::is_bare_phrase(line);
         }
     }
     if !refused_a_line {
