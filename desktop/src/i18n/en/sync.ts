@@ -155,7 +155,7 @@ export const sync = {
   "arca.losersKept": "A temporary file that may still hold a login was left in the conflicts folder. Look there and delete it yourself.",
   "arca.losersFailed": "Could not delete the copies: {message}",
   "arca.epochsTitle": "Newer key found",
-  "arca.epochsHint": "Another device says it switched this vault to a newer key. Syncing is stopped until you decide. If it was you or a device you trust, pair this device again to get the new key. If you do not recognise it, do not trust the notice: the epoch of an object is not authenticated, so anyone who holds the old key can forge one.",
+  "arca.epochsHint": "Another device says it switched this vault to a newer key. Syncing is stopped until you decide. If it was you or a device you trust, pair this device again to get the new key. If you do not recognise it, do not trust the notice: the epoch of an object is not authenticated, so anyone who holds the old key can forge one. If this device started a key change that did not finish, do not pair again and do not acknowledge the epoch: finish it with the same 24 words, in the key change block (open \"Resume an interrupted change…\" if it is not open yet).",
   "arca.epochItem": "Epoch {epoch} — object {id}…",
   "arca.epochsAck": "Acknowledge and keep syncing",
   "arca.epochsAckConfirm": "This device keeps its current key and ignores the newer epoch listed above: it does not get the new key. Nothing is deleted. If the notice was real, this device stays behind until you pair it again. Acknowledge?",
