@@ -386,8 +386,9 @@ enum HistoryScrub {
 /// end of the session never runs after a crash, a kill or a closed terminal, the file is rewritten right here, without the line
 /// (`write_private`). Only a line that `keep_in_history` refuses and that is not blank counts: a file with blank lines and nothing
 /// else to refuse is left as it is. The answer says how sure the load is: a refused line that is a valid phrase by itself
-/// (`is_phrase_line`: the checksum holds, alone or as the argument of `/folder`) is `BarePhrase`; if every refused line is only a slash line `may_hold_a_phrase` suspects, it
-/// is `MaybePhrase`. The file is read as bytes and decoded with replacement characters: bytes that are not UTF-8 must not make the
+/// (`is_phrase_line`: the checksum holds, alone or as the argument of `/folder`) is `BarePhrase`; if every refused line is only a
+/// slash line `may_hold_a_phrase` suspects, or a `/folder`, `/combos add` or `/skills attach` line with 12 or more tokens of argument
+/// (`has_long_free_argument`) that is not a valid phrase, it is `MaybePhrase`. The file is read as bytes and decoded with replacement characters: bytes that are not UTF-8 must not make the
 /// load skip the whole file (and its phrase).
 fn load_history(path: &Path) -> (Vec<String>, HistoryScrub) {
     load_history_with(path, default_warden_dir().as_deref())
@@ -6731,7 +6732,7 @@ mod tests {
         vec![
             ("typo", ZOO_PHRASE.replacen("vote", "votr", 1)),
             ("quotes", format!("\"{ZOO_PHRASE}\"")),
-            ("commas", ZOO_PHRASE.replace(' ', ", ")),
+            ("comma and space after each word", ZOO_PHRASE.replace(' ', ", ")),
             ("bom", format!("\u{FEFF}{ZOO_PHRASE}")),
             ("zero-width spaces", ZOO_PHRASE.replace(' ', "\u{200B} ")),
             ("wrong checksum", ["zoo"; 24].join(" ")),
@@ -6851,10 +6852,10 @@ mod tests {
     }
 
     #[test]
-    fn no_card_of_a_long_argument_repeats_a_word_of_it() {
-        // The whole way, as far as a test reaches: the route, the fixed card of the loop, and the card of the load that erased an old
-        // line. A word of the argument in either would put the 24 words back on the screen and in the scroll-back. The arguments are
-        // made of `ARGUMENT_WORDS` and of "votr" (the typo): none of them is part of any text of the catalog (premise below).
+    fn a_long_argument_is_routed_to_the_blocked_card_and_the_cards_exist_in_both_languages() {
+        // What this proves: the route is `BlockedPhrase` and the keys of the cards exist. The cards are static catalog texts with no
+        // placeholder for the line, so "no word of the argument in them" is a guard against someone adding one, not a proof about
+        // the code (that the REPL loop renders this card and runs no `cmd_*` is not reached by any test).
         let mut forbidden: Vec<&str> = ARGUMENT_WORDS.to_vec();
         forbidden.push("votr");
         for locale in [i18n::Locale::En, i18n::Locale::PtBr] {

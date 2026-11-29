@@ -243,8 +243,10 @@ const PHRASE_LINE_CHARS: usize = 64;
 /// not echo it. The rule does not trust the first words (`/arca rotat resume ...`, `/arca resume ...`, `/rotate ...`, a zero-width
 /// space inside a word all slip past any list of prefixes): it is `/arca rotate ...` with arguments (the exact case the text of a
 /// stop half way sends people to), or any line that starts with `/`, that the parser refuses, and that is as long as a phrase
-/// (12 or more whitespace-separated tokens, or 64 or more characters). A command the parser knows never counts, however long, and
-/// neither does chat (no slash: whether chat should be guarded is the owner's decision, not this rule's).
+/// (12 or more whitespace-separated tokens, or 64 or more characters). A command the parser knows never counts here, however long
+/// (the exception is `/folder`, `/combos add` and `/skills attach` with 12 or more tokens of argument: `has_long_free_argument`, which
+/// `keep_in_history` asks as well), and neither does chat (no slash: whether chat should be guarded is the owner's decision, not this
+/// rule's).
 pub fn may_hold_a_phrase(input: &str) -> bool {
     if is_rotate_with_arguments(input) {
         return true;
@@ -279,12 +281,16 @@ pub fn is_phrase_line(input: &str) -> bool {
 /// <members...>`, `/skills attach <skill> <file> <source...>`, see `parse_command`) with 12 or more tokens (`PHRASE_LINE_TOKENS`)
 /// in that rest: the path, the members, the source. The REPL keeps such a line out of the line history (saved in clear text), out of
 /// the history on load, and never runs the command, whose error cards repeat the argument (warden ADR 0003). The rule looks at the
-/// size and not at the words, so a phrase with a typo, quotes, commas, a byte order mark or zero-width spaces glued to the words (all
-/// of which make `is_phrase_line` false) is caught as well. It is a floor under `is_phrase_line`, not a replacement.
+/// number of tokens and not at the words, so a phrase with a typo, quotes, a comma and a space after each word, a byte order mark or
+/// a zero-width space glued to a word that still has a space after it (all of which make `is_phrase_line` false) is caught as well,
+/// but ONLY when the words have whitespace between them. Words glued by a comma, a hyphen or a zero-width space with no space at
+/// all are ONE token and are NOT covered: an accepted risk (the owner decided to keep the rule as it is). It is a floor under
+/// `is_phrase_line`, not a replacement.
 ///
-/// The tokens are the ones `parse_command` makes (`split_whitespace`, the Unicode White_Space property: it has the no-break space but
-/// neither U+FEFF nor U+200B), so the case of the command, tabs and runs of spaces do not matter. Limit of the rule: words joined by
-/// a zero-width space and no space at all are one token. Chat, another command and a line the parser refuses are never "long
+/// The effective limit is 12 tokens of the argument itself: the id of `/combos add`, and the skill and the file of `/skills attach`,
+/// are not counted (`may_hold_a_phrase`, whose 12 tokens this reuses, counts the whole line). The tokens are the ones `parse_command`
+/// makes (`split_whitespace`, the Unicode White_Space property: it has the no-break space but neither U+FEFF nor U+200B), so the
+/// case of the command, tabs and runs of spaces do not matter. Chat, another command and a line the parser refuses are never "long
 /// arguments" here (the last is `may_hold_a_phrase`'s business; chat is outside the decision).
 pub fn has_long_free_argument(input: &str) -> bool {
     let tokens = match parse_command(input) {
@@ -852,13 +858,13 @@ mod tests {
     #[test]
     fn a_long_free_argument_is_long_whatever_the_phrase_inside_it_looks_like() {
         let [zoo, abandon, legal] = real_phrases();
-        // Everything a person does to the 24 words by accident: one wrong word, quotes around them, a comma after each, a byte order
+        // Everything a person does to the 24 words by accident: one wrong word, quotes around them, a comma and a space after each, a byte order
         // mark glued to the first, a zero-width space glued after each (a space still follows it), a non-breaking space between them,
         // a word less or more, and a phrase that is whole but has something around it. None of them is a phrase for `is_bare_phrase`.
         let arguments = [
             ("typo", zoo.replacen("vote", "votr", 1)),
             ("quotes", format!("\"{zoo}\"")),
-            ("commas", zoo.replace(' ', ", ")),
+            ("comma and space after each word", zoo.replace(' ', ", ")),
             ("bom", format!("\u{FEFF}{zoo}")),
             ("zero-width spaces", zoo.replace(' ', "\u{200B} ")),
             ("non-breaking spaces", zoo.replace(' ', "\u{00A0}")),
@@ -955,6 +961,32 @@ mod tests {
         let joined_by_zero_width_spaces = zoo.replace(' ', "\u{200B}");
         assert!(matches!(parse_command(&format!("/folder {joined_by_zero_width_spaces}")), ParseOutcome::Recognized(Command::FolderSet(_))));
         assert!(!has_long_free_argument(&format!("/folder {joined_by_zero_width_spaces}")), "documents the gap: one token is below the limit");
+    }
+
+    #[test]
+    fn characterization_24_words_glued_with_no_space_are_one_token_and_are_not_a_long_free_argument_an_accepted_risk() {
+        // Not a wish: it documents what the rule does NOT cover, so that nobody takes it for covered (warden ADR 0003; the owner decided
+        // to accept this risk). Words joined by a comma, a hyphen or a zero-width space with no space at all are ONE token for
+        // `split_whitespace`, so the argument is below the limit and the line goes to the history and to the command as before. The
+        // premise is asserted on each case: the parser reads the line as the command it names and the part counted is a single token
+        // of 24 words, so a `false` cannot come from the line being refused or from a short argument.
+        let [zoo, ..] = real_phrases();
+        for (what, glue) in [("comma", ","), ("hyphen", "-"), ("zero-width space", "\u{200B}")] {
+            let argument = zoo.replace(' ', glue);
+            assert!(argument.split_whitespace().count() == 1 && argument.matches(glue).count() == 23, "{what}: the case is not 24 words glued into one token");
+            assert!(matches!(parse_command(&format!("/folder {argument}")), ParseOutcome::Recognized(Command::FolderSet(path)) if path.split_whitespace().count() == 1), "{what}: /folder");
+            assert!(matches!(parse_command(&format!("/combos add team {argument}")), ParseOutcome::Recognized(Command::CombosAdd(id, members)) if id == "team" && members.len() == 1), "{what}: /combos add");
+            assert!(
+                matches!(
+                    parse_command(&format!("/skills attach notes ideas.md {argument}")),
+                    ParseOutcome::Recognized(Command::SkillsAttach { skill, file, source }) if skill == "notes" && file == "ideas.md" && source.split_whitespace().count() == 1
+                ),
+                "{what}: /skills attach"
+            );
+            for (line, command) in free_argument_lines(&argument) {
+                assert!(!has_long_free_argument(&line), "{command}, 24 words glued by a {what}: one token, not covered (accepted risk)");
+            }
+        }
     }
 
     #[test]
