@@ -319,7 +319,8 @@ impl SyncEngine {
         // were never the key of this vault, and rotating to them would be a rotation to a phrase nobody published. Before the engine
         // opens and before the vault folder could be created, so nothing is written. The key already in use is let through: it is
         // `begin_epoch`'s `KeyNotRotated` (`Remedy::SameKey`), "that change is already done", which is the better answer for it.
-        if typed && first_attempt && *new_key.export_bytes() != current_key {
+        let _ = current_key;
+        if typed && first_attempt {
             return Err(RotationFailure::refused(Remedy::NothingToResume, "this is a resume, but no manifest of the next key epoch is in this device's local store"));
         }
         let (engine, roots) = self.arca_engine_open(secrets, mode.secret_accepted, false).map_err(open_refusal)?;
