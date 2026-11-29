@@ -156,6 +156,11 @@ function ArcaRotationBlock({ hubId, halfDone, onChanged }: { hubId: string; half
         <button type="button" className="settings-browse-btn" disabled={busy} onClick={() => void cancel()}>
           {t("arca.cancel")}
         </button>
+        {halfDone && (
+          <button type="button" className="settings-browse-btn" disabled={busy} onClick={() => void cancel()}>
+            {t("arca.rotationCancelHalfDone")}
+          </button>
+        )}
       </div>
     );
   }
