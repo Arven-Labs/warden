@@ -124,15 +124,51 @@ describe("failureView: which text and which step after a failure", () => {
 
 describe("failureOf", () => {
   test("reads what arca_rotation_confirm rejects with", () => {
-    assert.deepEqual(failureOf({ partial: true, message: "m", newerEpoch: false }), { partial: true, message: "m", newerEpoch: false, unknown: false });
-    assert.deepEqual(failureOf({ partial: false, message: "m", newerEpoch: true }), { partial: false, message: "m", newerEpoch: true, unknown: false });
+    assert.deepEqual(failureOf({ partial: true, message: "m", newerEpoch: false }), { partial: true, message: "m", newerEpoch: false, nothingToResume: false, unknown: false });
+    assert.deepEqual(failureOf({ partial: false, message: "m", newerEpoch: true }), { partial: false, message: "m", newerEpoch: true, nothingToResume: false, unknown: false });
+    assert.deepEqual(failureOf({ partial: false, message: "m", newerEpoch: false, nothingToResume: true }), { partial: false, message: "m", newerEpoch: false, nothingToResume: true, unknown: false });
   });
 
   test("a plain string is not nothing-written: it is an answer the backend did not give, and it says so", () => {
-    assert.deepEqual(failureOf("no rotation was started"), { partial: false, message: "no rotation was started", newerEpoch: false, unknown: true });
+    assert.deepEqual(failureOf("no rotation was started"), { partial: false, message: "no rotation was started", newerEpoch: false, nothingToResume: false, unknown: true });
   });
 
   test("anything that is not literally true is false in the flags, so a malformed object never opens the resume by itself", () => {
-    assert.deepEqual(failureOf({ partial: "true", message: "m", newerEpoch: 1 }), { partial: false, message: "m", newerEpoch: false, unknown: false });
+    assert.deepEqual(failureOf({ partial: "true", message: "m", newerEpoch: 1, nothingToResume: "true" }), { partial: false, message: "m", newerEpoch: false, nothingToResume: false, unknown: false });
+  });
+});
+
+// Warden ADR 0004: nothing was published, so a resume has nothing to finish and a key just made that failed before publishing is void.
+describe("nothing to resume (nothing was published)", () => {
+  const nothing = { partial: false, message: "this is a resume, but no manifest of the next key epoch is in this device's local store", newerEpoch: false, nothingToResume: true, unknown: false };
+
+  test("on a resume the words are dropped and the text does NOT say that an earlier attempt may have published the key", () => {
+    assert.deepEqual(failureView("resume", "confirm", nothing), { next: "reset", key: "arca.rotationNothingToResume" });
+    for (const [text, bad] of [[en["arca.rotationNothingToResume"], /earlier attempt|keep the 24 words/i], [ptBR["arca.rotationNothingToResume"], /tentativa anterior|guarde as 24 palavras/i]]) {
+      assert.doesNotMatch(text, bad);
+    }
+  });
+
+  test("on a key just made that failed before publishing it is void: start again with a text that says so", () => {
+    assert.deepEqual(failureView("shown", "confirm", nothing), { next: "reset", key: "arca.rotationNothingPublished" });
+    assert.match(en["arca.rotationNothingPublished"], /discarded/);
+    assert.match(ptBR["arca.rotationNothingPublished"], /descartada/);
+  });
+
+  test("the way out is the buttons the block has, in both languages: pair, cancel the interrupted change, change the key", () => {
+    assert.match(en["arca.rotationNothingToResume"], /pair this device/);
+    assert.match(en["arca.rotationNothingToResume"], new RegExp(en["arca.rotationStart"]));
+    assert.match(ptBR["arca.rotationNothingToResume"], /pareie este dispositivo/);
+    assert.match(ptBR["arca.rotationNothingToResume"], new RegExp(ptBR["arca.rotationStart"]));
+    assert.match(en["arca.rotationNothingPublished"], new RegExp(en["arca.rotationStart"]));
+    assert.match(ptBR["arca.rotationNothingPublished"], new RegExp(ptBR["arca.rotationStart"]));
+  });
+
+  test("a stop (partial) still wins over it, and the texts keep the {message} they fill", () => {
+    assert.deepEqual(failureView("resume", "confirm", { ...nothing, partial: true }), { next: "resume", key: "arca.rotationPartial" });
+    for (const key of ["arca.rotationNothingToResume", "arca.rotationNothingPublished"]) {
+      assert.match(en[key], /\{message\}/, key);
+      assert.match(ptBR[key], /\{message\}/, key);
+    }
   });
 });
