@@ -1075,7 +1075,7 @@ async fn read_line(line_history: &mut Vec<String>, terminal: &mut CliTerminal) -
 /// add` or `/skills attach` with an argument of 12 or more tokens, whatever the words (`commands::has_long_free_argument`, warden ADR
 /// 0003): a phrase with a typo is not a phrase line, and would otherwise be kept. `load_history` asks this too, so the old lines go.
 fn keep_in_history(line: &str) -> bool {
-    !line.trim().is_empty() && !commands::may_hold_a_phrase(line) && !commands::is_phrase_line(line) && !commands::has_long_free_argument(line)
+    !line.trim().is_empty() && !commands::may_hold_a_phrase(line) && !commands::is_phrase_line(line)
 }
 
 fn remember_line(history: &mut Vec<String>, line: &str) {
