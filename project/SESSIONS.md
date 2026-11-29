@@ -6,6 +6,15 @@
 
 ---
 
+### 2026-11-29 — rodada 13 do P-49 no Warden: a frase de 24 palavras em `/folder` e no laço simples, e o botão Cancelar no passo inicial do desktop (warden#302 e #304, mesclados; o detalhe está no `SESSIONS.md` da arca, Sessão 141)
+
+- **warden#304** (CI verde em `34716198`, mesclado como `7e8b4feb`): `commands::is_phrase_line` vale para a frase sozinha e para `/folder <frase>` (a frase perfeita: 24 palavras BIP-39 com checksum válido); `classify_line`, `keep_in_history` e `load_history` a usam, então a linha não vai ao histórico, ao modelo nem ao cartão `folder.missing`, e uma linha antiga do arquivo é apagada. `run_plain` (stdin sem TTY) ganhou `classify_plain_line` e recusa a frase **sozinha** com o texto próprio `plain.phrase_blocked` (o do REPL aconselhava `/arca rotate`, que não existe nesse modo). **Isto corrige a linha "`/folder <frase>` e `run_plain` sem guarda" do #242, só para a frase perfeita.**
+- **warden#302** (CI verde em `ebd20855`, mesclado como `decd236f`): botão "Cancelar a troca interrompida" no passo `idle` do `ArcaRotationBlock`, só quando a troca está meio-feita; `cancel()` também limpa o banner de um confirm parcial anterior. Um clique, como o Cancelar do passo `resume`.
+- **Provas**: 5 mutações no #304 (M3, M5, M6, M11, M14) e 4 no #302 (T2-A a T2-D), todas pegas por teste, pelo nome. Sem prova individual: `abandon` e `legal` na M3, o ramo pt-BR da M11, a contagem do passo `shown` e a variante `cancel()` + `begin()`.
+- **Abertas, de decisão do dono** (auditoria do #304): `/skills attach` e `/combos add` aceitam a frase como argumento e a gravam no histórico em claro (o `/skills attach` ainda a repete no cartão); frase deformada em `/folder` (typo, aspas, BOM, ZWSP) segue para o histórico e o cartão; `/folder <frase>` e `/arca rotate resume <frase>` no `run_plain` vão ao provedor (só sem TTY). O texto `arca.rotationHalfDone` ainda manda abrir "Retomar" para cancelar. O teste de processo só confere o eco `zoo zoo`.
+
+---
+
 ### 2026-11-28 — rodada 12 do P-49 no Warden: a frase da troca de chave interrompida no aviso de época do CLI (warden#298; o detalhe está no `SESSIONS.md` da arca, Sessão 139)
 
 - **Pedido**: "pode seguir sim" (fechar no CLI a lacuna dos #294 e #295). Sem plano novo: mesmas decisões da rodada 11 (uma frase condicional no fim, igual para todos; "não reconheça a época" como conselho conservador).
