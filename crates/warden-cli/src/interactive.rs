@@ -6631,7 +6631,6 @@ mod tests {
         assert!(en.contains("not kept"), "EN does not say the line was not kept: {en}");
         assert!(en.contains("not shown here"), "EN does not say the line is not shown: {en}");
         assert!(en.contains("/arca rotate resume"), "EN does not name /arca rotate resume: {en}");
-        assert!(en.contains("/arca rotate"), "EN does not name /arca rotate: {en}");
         assert!(!en.contains("command"), "EN speaks of a command, which is not what was pasted: {en}");
         assert!(!en.contains("12"), "EN names the limit of 12 words, which is the other card's: {en}");
         assert!(!en.contains("free argument"), "EN speaks of a free argument: {en}");
@@ -6643,7 +6642,6 @@ mod tests {
         assert!(pt.contains("não foi guardada no histórico de linhas"), "PT does not say the line was not kept in the history: {pt}");
         assert!(pt.contains("não aparece aqui"), "PT does not say the line is not shown: {pt}");
         assert!(pt.contains("/arca rotate resume"), "PT does not name /arca rotate resume: {pt}");
-        assert!(pt.contains("/arca rotate"), "PT does not name /arca rotate: {pt}");
         assert!(!pt.contains("comando"), "PT speaks of a command, which is not what was pasted: {pt}");
         assert!(!pt.contains("12"), "PT names the limit of 12 words, which is the other card's: {pt}");
         assert!(!pt.contains("argumento livre"), "PT speaks of a free argument: {pt}");
@@ -6654,8 +6652,9 @@ mod tests {
     fn the_card_for_a_long_argument_says_nothing_ran_and_gives_the_way_out_for_a_command_and_for_a_combo_with_12_providers() {
         // The card of `/folder`, `/combos add` and `/skills attach` with 12 or more tokens in the argument that are not the phrase
         // (warden ADR 0003, `has_long_free_argument`): it can be a legitimate `/combos add` with 12 or more providers, so it says
-        // the command did not run, how to run it again and where else a long combo is made. It does not send to /arca rotate: this
-        // line is not known to be the phrase. Each claim has its own assertion, and so has each absence.
+        // the command did not run, how to run it again and where else a long combo is made. The phrase pasted INSIDE `/combos add` or
+        // `/skills attach` also lands here (`is_phrase_line` is false for those), so the last sentence tells it not to be split and to
+        // use /arca rotate resume. Each claim has its own assertion, and so has each absence.
         speak(i18n::Locale::En);
         let en = tr!("arca.long_argument_blocked");
         assert_ne!(en, "arca.long_argument_blocked", "the key is missing from the catalog of En");
@@ -6668,7 +6667,9 @@ mod tests {
         assert!(en.contains("not sent"), "EN does not say the line was not sent: {en}");
         assert!(en.contains("not kept"), "EN does not say the line was not kept: {en}");
         assert!(en.contains("not shown here"), "EN does not say the line is not shown: {en}");
-        assert!(!en.contains("/arca rotate"), "EN tells the person to rotate the key, which a command does not call for: {en}");
+        assert!(en.contains("If it was the recovery phrase"), "EN does not tell whoever pasted the phrase inside the command what to do: {en}");
+        assert!(en.contains("do not split it into parts"), "EN does not warn against splitting the phrase to get under the limit: {en}");
+        assert!(en.contains("/arca rotate resume"), "EN does not name /arca rotate resume for the phrase: {en}");
         assert!(!en.contains("free argument"), "EN uses the jargon \"free argument\": {en}");
         speak(i18n::Locale::PtBr);
         let pt = tr!("arca.long_argument_blocked");
@@ -6682,7 +6683,9 @@ mod tests {
         assert!(pt.contains("não foi enviada ao modelo"), "PT does not say the line was not sent to the model: {pt}");
         assert!(pt.contains("não foi guardada no histórico de linhas"), "PT does not say the line was not kept in the history: {pt}");
         assert!(pt.contains("não aparece aqui"), "PT does not say the line is not shown: {pt}");
-        assert!(!pt.contains("/arca rotate"), "PT tells the person to rotate the key, which a command does not call for: {pt}");
+        assert!(pt.contains("Se era a frase de recuperação"), "PT does not tell whoever pasted the phrase inside the command what to do: {pt}");
+        assert!(pt.contains("não a divida em partes"), "PT does not warn against splitting the phrase to get under the limit: {pt}");
+        assert!(pt.contains("/arca rotate resume"), "PT does not name /arca rotate resume for the phrase: {pt}");
         assert!(!pt.contains("argumento livre"), "PT uses the jargon \"argumento livre\": {pt}");
         assert_ne!(en, pt, "the pt-BR text is not translated");
         // The "12" of the text is the real limit: with 11 words in the argument each of the three commands is not blocked (it runs, so
@@ -6708,6 +6711,8 @@ mod tests {
             ("/folder with the phrase", format!("/folder {abandon}"), true),
             ("/combos add with 12 words", format!("/combos add x {}", argument_words(12)), false),
             ("/skills attach with 12 words", format!("/skills attach a b {}", argument_words(12)), false),
+            ("/combos add with the phrase", format!("/combos add x {abandon}"), false),
+            ("/skills attach with the phrase", format!("/skills attach a b {abandon}"), false),
             ("/folder with 12 words that are not a phrase", format!("/folder {}", ["zoo"; 12].join(" ")), false),
         ];
         let mut failures: Vec<String> = Vec::new();
