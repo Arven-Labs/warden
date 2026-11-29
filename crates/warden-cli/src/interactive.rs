@@ -1110,7 +1110,8 @@ enum LineRoute {
     Exit,
     /// The line is the 24-word recovery phrase on its own, or the whole argument of `/folder` (`commands::is_phrase_line`), or
     /// `/folder`, `/combos add` or `/skills attach` with an argument of 12 or more tokens (`commands::has_long_free_argument`): a
-    /// fixed card, never the model, never echoed, and the command is not run (its own error cards would repeat the argument).
+    /// fixed text (one of two, chosen from the line by `blocked_card_key`), never the model, never echoed, and the command is not run
+    /// (its own error cards would repeat the argument).
     BlockedPhrase,
     /// A command, an unknown command, or chat.
     Parsed(ParseOutcome),
@@ -4672,7 +4673,8 @@ where
             LineRoute::Blank => continue,
             LineRoute::Exit => break,
             // The recovery phrase typed as chat would go to the AI provider as the text of a turn. It is neither sent, nor echoed in
-            // the "you" card, nor kept (`read_line` already left it out of the line history); the card is a fixed text.
+            // the "you" card, nor kept (`read_line` already left it out of the line history); the card is one of two fixed texts, the
+            // one `blocked_card_key` picks from the line.
             LineRoute::BlockedPhrase => {
                 render_message_card(&mut terminal, &tr!("common.error"), error_style(), vec![(tr!(blocked_card_key(trimmed)), Style::default())])?;
                 continue;
