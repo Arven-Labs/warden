@@ -6609,8 +6609,11 @@ mod tests {
     #[test]
     fn the_blocked_card_says_nothing_was_run_and_tells_a_command_to_run_again_with_fewer_than_12_words() {
         // The card is also what a legitimate `/combos add` with 12 or more words gets (warden ADR 0003, `has_long_free_argument`): the
-        // command did not run, and the old text spoke only of a phrase. Each claim has its own assertion and none of the strings
-        // below is in the old text (the old texts hold neither "12", nor "command"/"comando", nor "nothing was run"/"nada foi executado").
+        // command did not run, and the old text spoke only of a phrase. Each claim has its own assertion. Only these are new, absent
+        // from the old texts: "Nothing was run"/"Nada foi executado", "12", "command"/"comando" and "fewer than 12 words"/"menos de 12
+        // palavras". The others guard what the old text already said and must not be lost: "/arca rotate resume" (EN and PT), "not
+        // sent", "not kept", "not shown here" (EN), "não aparece aqui" and "não foi guardada no histórico de linhas" (PT); only "a
+        // linha não foi enviada ao modelo" is new in the PT wording.
         speak(i18n::Locale::En);
         let en = tr!("arca.phrase_in_chat");
         assert!(en.contains("Nothing was run"), "EN does not say that nothing ran: {en}");
@@ -6618,6 +6621,9 @@ mod tests {
         assert!(en.contains("command"), "EN does not speak of a command: {en}");
         assert!(en.contains("fewer than 12 words"), "EN does not tell the way out of a command: {en}");
         assert!(en.contains("/arca rotate resume"), "EN lost the way out of a phrase: {en}");
+        assert!(en.contains("not sent"), "EN does not say the line was not sent: {en}");
+        assert!(en.contains("not kept"), "EN does not say the line was not kept: {en}");
+        assert!(en.contains("not shown here"), "EN does not say the line is not shown: {en}");
         speak(i18n::Locale::PtBr);
         let pt = tr!("arca.phrase_in_chat");
         assert!(pt.contains("Nada foi executado"), "PT does not say that nothing ran: {pt}");
@@ -6627,7 +6633,17 @@ mod tests {
         assert!(pt.contains("/arca rotate resume"), "PT lost the way out of a phrase: {pt}");
         assert!(pt.contains("a linha não foi enviada ao modelo"), "PT does not say the line was not sent to the model: {pt}");
         assert!(pt.contains("não foi guardada no histórico de linhas"), "PT does not say the line was not kept in the history: {pt}");
+        assert!(pt.contains("não aparece aqui"), "PT does not say the line is not shown: {pt}");
         assert_ne!(en, pt, "the pt-BR text is not translated");
+        // The "12" of the text is the real limit: with 11 words in the argument each of the three commands is not blocked (it runs, so
+        // "fewer than 12" is advice that works), with 12 it is the route that shows this card. (Same helpers as the neighbours
+        // `eleven_tokens_and_short_legitimate_arguments_...` and `a_long_free_argument_goes_to_the_blocked_card_...`.)
+        for (line, command) in free_argument_lines(&argument_words(11)) {
+            assert!(!matches!(classify_line(line.trim()), LineRoute::BlockedPhrase), "{command} with 11 words is blocked, so \"fewer than 12 words\" is not the way out");
+        }
+        for (line, command) in free_argument_lines(&argument_words(12)) {
+            assert!(matches!(classify_line(line.trim()), LineRoute::BlockedPhrase), "{command} with 12 words is not blocked, so the card does not describe it");
+        }
     }
 
     #[test]
