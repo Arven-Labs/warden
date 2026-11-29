@@ -1302,6 +1302,28 @@ describe("the arca mode of the vault on the desktop", () => {
       }
     });
 
+    // Characterization: it documents what the screen already does, so it passes on `main`. The status asks for `on: true` before it says
+    // the sync is paused (`rotationHalfDoneShown` in `lib/arcaMode.ts`): a computer whose mode is off has no automatic sync to pause and
+    // no rotation block (the section draws it only for `view === "on"`). The backend could in principle send both flags; until now only
+    // the unit test fixed that. The wait for "Turn on arca mode" is what proves the screen mounted in the off state, so the zeros after
+    // it are not the zeros of a screen that never drew.
+    test("with the mode off, a rotation flagged half done says nothing about a paused sync and draws no rotation block", { timeout: TIMEOUT }, async () => {
+      const { context, page, calls, errors } = await openSync(() => ({ ...ON(), on: false, rotationHalfDone: true }));
+      try {
+        await page.getByRole("button", { name: "Turn on arca mode", exact: true }).waitFor({ timeout: 5000 });
+        assert.ok(asked(calls, "arca_mode_status").length >= 1, "the premise: the status with on false and rotationHalfDone true is what the screen got");
+        assert.equal(await page.getByRole("button", { name: "Sync now", exact: true }).count(), 0, "the premise: the screen is in the off state, not the on one");
+        assert.equal(await page.getByText(/Automatic sync is paused/).count(), 0, "no line about a paused sync");
+        assert.equal(await page.getByRole("button", { name: "Cancel the interrupted change", exact: true }).count(), 0, "no way to cancel a change of a mode that is off");
+        assert.equal(await page.getByRole("button", { name: "Change the key…", exact: true }).count(), 0, "no rotation block: its first step is not drawn");
+        assert.equal(await page.getByRole("button", { name: "Resume an interrupted change…", exact: true }).count(), 0, "no rotation block: the resume step is not drawn");
+        assert.equal(asked(calls, "arca_rotation_cancel").length, 0, "nothing was cancelled");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
     // The "stopped half way" banner tells the person to confirm with the same 24 words that are in the box. After the Cancel the box is
     // gone and the pause is let go, so the banner would be an instruction about something that no longer exists.
     test("the Cancel takes away the 'stopped half way' banner of an earlier confirmation", { timeout: TIMEOUT }, async () => {
