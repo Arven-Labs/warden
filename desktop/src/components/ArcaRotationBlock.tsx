@@ -185,7 +185,7 @@ function ArcaRotationBlock({ hubId, halfDone, onChanged }: { hubId: string; half
             {/* `halfDone` is the section's `rotationHalfDoneShown(status)`, the test of the status line above this block: the pause is let
                 go by the same `cancel()` the other two steps have, without opening "Resume" first. */}
             {halfDone && (
-              <button type="button" className="settings-browse-btn" disabled={busy} onClick={() => void cancel()}>
+              <button type="button" className="settings-browse-btn" disabled={busy} onClick={() => void begin()}>
                 {t("arca.rotationCancelHalfDone")}
               </button>
             )}
