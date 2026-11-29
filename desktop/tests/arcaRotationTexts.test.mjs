@@ -157,6 +157,11 @@ describe("nothing to resume (nothing was published)", () => {
 
   test("the way out is the buttons the block has, in both languages: pair, cancel the interrupted change, change the key", () => {
     assert.match(en["arca.rotationNothingToResume"], /pair this device/);
+    assert.ok(en["arca.rotationNothingToResume"].toLowerCase().includes(en["arca.rotationCancelHalfDone"].toLowerCase()), "it names the cancel button");
+    assert.ok(ptBR["arca.rotationNothingToResume"].includes("a troca interrompida") && ptBR["arca.rotationCancelHalfDone"].includes("a troca interrompida"), "it names the cancel button");
+    // A phrase of a change that already finished (an old paper) lands here too: the text must not claim that nothing was ever published.
+    assert.doesNotMatch(en["arca.rotationNothingToResume"], /nothing was published/i);
+    assert.doesNotMatch(ptBR["arca.rotationNothingToResume"], /nada foi publicado/i);
     assert.match(en["arca.rotationNothingToResume"], new RegExp(en["arca.rotationStart"]));
     assert.match(ptBR["arca.rotationNothingToResume"], /pareie este dispositivo/);
     assert.match(ptBR["arca.rotationNothingToResume"], new RegExp(ptBR["arca.rotationStart"]));

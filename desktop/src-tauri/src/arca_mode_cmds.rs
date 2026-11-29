@@ -1221,6 +1221,47 @@ mod tests {
         assert!(!device.runner.rotation_half_done(), "a refusal that wrote nothing does not raise the half-done state");
     }
 
+    /// The pause of a half-done rotation is kept by a resume that is refused for having nothing to resume: the refusal is not an end of
+    /// the half-done state (only a success or a cancel ends it), and the state can be up without anything written (a confirmation that
+    /// was dropped in the middle raises it conservatively, `HalfDoneOnUnwind`).
+    #[tokio::test]
+    async fn a_resume_refused_for_nothing_to_resume_keeps_the_pause_of_a_half_done_rotation() {
+        let device = device_in_arca_mode("rotation-resume-nothing-paused").await;
+        let slot = RotationSlot::default();
+        set_half_done(&device.runner, &slot, true);
+        assert!(device.runner.rotation_half_done(), "the premise: the half-done state is up");
+        let phrase = VaultKey::generate().unwrap().to_phrase().unwrap().expose().to_string();
+        rotation_resume(&device.engine, &device.runner, &slot, &phrase).unwrap();
+        let failure = rotation_confirm(&device.engine, &device.runner, &slot, &[], true, 2).await.unwrap_err();
+        assert!(failure.nothing_to_resume, "the premise: it is this refusal: {failure:?}");
+        assert!(device.runner.rotation_half_done(), "the refusal left the pause as it was");
+    }
+
+    /// A first try (a key just made) that fails before anything is published, here a vault folder the scan cannot read, on a vault whose
+    /// head lists no file: it reaches the screen as this refusal with the REAL cause, not as a stop half way (which would send the person
+    /// to a resume that is refused). Unix only (a mode that denies the read).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_first_try_that_fails_before_publishing_reaches_the_screen_as_nothing_to_resume_with_the_real_cause() {
+        use std::os::unix::fs::PermissionsExt;
+        let device = device_in_arca_mode("rotation-fails-before-publishing").await;
+        let before = secrets_of(&device);
+        let locked = device.base.join("vault").join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let slot = RotationSlot::default();
+        let start = rotation_begin(&device.engine, &device.runner, &slot).unwrap();
+        let result = rotation_confirm(&device.engine, &device.runner, &slot, &asked(&start), true, 2).await;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let failure = result.unwrap_err();
+        assert!(failure.nothing_to_resume && !failure.partial, "a failure before the manifest is out is this refusal, not a stop: {failure:?}");
+        assert!(failure.message.contains("starting the new key epoch"), "the real cause stays in the message: {}", failure.message);
+        assert!(!failure.message.contains(Remedy::NothingToResume.hint()) && !failure.message.starts_with("this attempt wrote nothing"), "only the cause: {}", failure.message);
+        let after = secrets_of(&device);
+        assert_eq!((after.vault_key, after.key_epoch), (before.vault_key, before.key_epoch), "nothing was written");
+        assert!(!device.runner.rotation_half_done(), "it does not raise the half-done state: nothing was published");
+    }
+
     #[tokio::test]
     async fn a_phrase_that_is_not_valid_leaves_a_rotation_that_was_waiting_untouched() {
         let device = device_in_arca_mode("rotation-resume-keeps").await;
