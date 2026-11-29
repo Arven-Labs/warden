@@ -186,6 +186,7 @@ export const syncPt: Record<keyof typeof sync, string> = {
   "arca.rotationResumeNotWritten": "Nada foi gravado nesta tentativa, mas uma tentativa anterior pode já ter publicado essa chave: guarde as 24 palavras. Detalhe: {message}",
   "arca.rotationPartial": "A troca parou no meio: {message}. Não gere uma chave nova. As mesmas 24 palavras estão na caixa abaixo: confirme para terminar com a mesma chave.",
   "arca.rotationHalfDone": "A sincronização automática está pausada: uma troca de chave parou no meio e não foi terminada. Para seguir, termine a troca com as mesmas 24 palavras ou cancele-a, no bloco da troca de chave abaixo (abra \"Retomar uma troca interrompida\", se ainda não estiver aberto). Não use \"Trocar a chave\". Até lá este computador não sincroniza sozinho.",
+  "arca.rotationCancelHalfDone": "Cancelar a troca interrompida",
   "arca.keptTitle": "Arquivos guardados",
   "arca.keptHint": "Uma atualização do cofre foi interrompida e estes arquivos não puderam voltar para onde estavam. Cada um é um arquivo seu, deixado na pasta indicada com um nome que é só um código. Abra essa pasta e olhe o arquivo antes de apagar: apagar não pode ser desfeito por aqui, e apagar não sobrescreve o disco.",
   "arca.keptItem": "{folder} ({class}) — {size}, {date}",

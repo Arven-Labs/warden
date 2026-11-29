@@ -185,6 +185,7 @@ export const sync = {
   "arca.rotationResumeNotWritten": "Nothing was written by this attempt, but an earlier attempt may already have published this key: keep the 24 words. Detail: {message}",
   "arca.rotationPartial": "The change stopped half way: {message}. Do not make a new key. The same 24 words are in the box below: confirm to finish it with the same key.",
   "arca.rotationHalfDone": "Automatic sync is paused: a key change stopped half way and is not finished. To go on, finish it with the same 24 words or cancel it, in the key change block below (open \"Resume an interrupted change\" if it is not open yet). Do not use \"Change the key\". Until then this computer does not sync by itself.",
+  "arca.rotationCancelHalfDone": "Cancel the interrupted change",
   "arca.keptTitle": "Files set aside",
   "arca.keptHint": "An update of the vault was interrupted and these files could not be put back where they were. Each one is a file of yours, left in the folder shown under a name that is only a code. Open that folder and look at it before deleting: deleting cannot be undone from here, and deleting does not overwrite the disk.",
   "arca.keptItem": "{folder} ({class}) — {size}, {date}",

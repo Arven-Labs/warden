@@ -12,8 +12,9 @@ type Outcome = { ok: true; text: string } | { ok: false; text: string } | null;
  * state and nowhere else (no storage, no log): it is dropped when the person confirms, cancels, or leaves the screen. A rotation sends
  * nothing by itself, so after it worked this runs the normal sync with the chosen hub. `onChanged` is called when a confirmation ends
  * (with success or not) and after a cancel: those are the moments the backend's "left half done" state can change, and the section
- * that owns the status asks for it again (see `rotationHalfDoneShown`). */
-function ArcaRotationBlock({ hubId, onChanged }: { hubId: string; onChanged: () => void }) {
+ * that owns the status asks for it again (see `rotationHalfDoneShown`). `halfDone` is that same test, and only the first step uses it: it
+ * adds the Cancel button there, since the other two steps already have one. */
+function ArcaRotationBlock({ hubId, halfDone, onChanged }: { hubId: string; halfDone: boolean; onChanged: () => void }) {
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [typed, setTyped] = useState<string[]>([]);
   const [phrase, setPhrase] = useState("");
@@ -43,6 +44,8 @@ function ArcaRotationBlock({ hubId, onChanged }: { hubId: string; onChanged: () 
 
   async function cancel() {
     reset();
+    // The sentence of an earlier confirmation ("stopped half way... confirm with the same 24 words") is about a box that is gone now.
+    setOutcome(null);
     try {
       await invoke("arca_rotation_cancel");
     } catch {
@@ -179,6 +182,13 @@ function ArcaRotationBlock({ hubId, onChanged }: { hubId: string; onChanged: () 
             >
               {t("arca.rotationResume")}
             </button>
+            {/* `halfDone` is the section's `rotationHalfDoneShown(status)`, the test of the status line above this block: the pause is let
+                go by the same `cancel()` the other two steps have, without opening "Resume" first. */}
+            {halfDone && (
+              <button type="button" className="settings-browse-btn" disabled={busy} onClick={() => void cancel()}>
+                {t("arca.rotationCancelHalfDone")}
+              </button>
+            )}
           </div>
         </>
       )}
