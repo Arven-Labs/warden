@@ -254,41 +254,42 @@ async fn a_vault_that_never_had_a_file_still_rotates_even_with_the_folder_gone()
     assert!(device.vault().is_dir(), "the rotation creates the vault folder, as every other entry point does");
 }
 
-/// I4 (P-49, warden ADR 0004), a characterization: it passes today and documents what the "resume" does when nothing was published.
+/// I4 (P-49, warden ADR 0004, option 3): a resume by a typed phrase when NOTHING of the new epoch was published is refused and writes
+/// nothing. There is no manifest of the next epoch in the store, so there is nothing to finish; accepting the phrase would rotate
+/// the vault to a key that no earlier attempt ever published (the person may have typed a wrong phrase that still passes the checksum,
+/// about 1 in 256). Before this refusal the same call rotated to whatever valid phrase was typed (warden#350 fixed that).
 ///
-/// A rotation that stopped BEFORE the new manifest went out leaves no manifest of the next epoch in the store, so the next call is a
-/// first attempt (`no_manifest_of_the_next_epoch`), and `from_phrase` + `confirm_detailed` rotate to whatever valid phrase was typed:
-/// nothing compares it with the phrase shown the first time. A refusal stands in for the stop here (the emptied-folder floor is
-/// the way this file already provokes "nothing published"; the code cannot tell the two apart, both leave the store at epoch 0).
-/// The other case, a stop AFTER the manifest was published, is refused for another key (`NewerEpoch`:
-/// `another_key_after_a_stop_is_refused_and_does_not_publish_over_the_first` in `arca_sync.rs`), so it is not repeated here.
-///
-/// If a later change makes the resume refuse a phrase that is not the one of the earlier attempt, this test must go red on purpose,
-/// and the ADR 0004 option it implements is the thing to update.
+/// A refusal stands in for the stop before the manifest is out (the emptied-folder floor is the way this file already provokes
+/// "nothing published"; the code cannot tell the two apart, both leave the store at epoch 0). The cases that stay as they were: a stop
+/// AFTER the manifest was published is finished by the same phrase and refused for another (`NewerEpoch`:
+/// `another_key_after_a_stop_is_refused_and_does_not_publish_over_the_first` in `arca_sync.rs`), and a typed phrase that is the key
+/// already in use is `SameKey` (`rotating_to_the_key_already_in_use_is_refused`).
 #[tokio::test]
-async fn characterization_a_resume_after_nothing_was_published_rotates_to_any_valid_phrase_typed() {
-    let device = device_in_arca_mode("resume-other-phrase").await;
+async fn a_resume_with_nothing_published_is_refused_and_writes_nothing() {
+    let device = device_in_arca_mode("resume-nothing-published").await;
     std::fs::remove_file(device.vault().join("note.md")).unwrap();
-    let premise = assert_first_attempt_premise(&device).await;
+    let first_premise = assert_first_attempt_premise(&device).await;
 
     // The first attempt: refused before anything is written. Its phrase is the one the person would have on paper.
     let (first, first_key) = rotate(&device).await;
-    assert_nothing_was_published(&device, &premise, first, &first_key, "first attempt over an emptied folder").await;
+    assert_nothing_was_published(&device, &first_premise, first, &first_key, "first attempt over an emptied folder").await;
 
     // The files come back and the person resumes, but types another valid phrase (a typo that still passes the checksum looks the same).
     std::fs::write(device.vault().join("note.md"), b"hello").unwrap();
+    let premise = assert_first_attempt_premise(&device).await;
     let other = PendingRotation::generate().unwrap();
     let other_phrase = other.phrase().unwrap().expose().to_string();
     let other_key = VaultKey::from_phrase(&other_phrase).unwrap();
     assert_ne!(other_key.export_bytes(), first_key.export_bytes(), "premise: the phrase typed is not the one of the first attempt");
 
-    let resumed = PendingRotation::from_phrase(&other_phrase).unwrap();
-    resumed.confirm_detailed(&[], true, &device.engine, 100).await.expect("the resume accepts a valid phrase that is not the first one");
+    let result = PendingRotation::from_phrase(&other_phrase).unwrap().confirm_detailed(&[], true, &device.engine, 100).await;
 
-    let secrets = device.secrets();
-    assert_eq!(secrets.key_epoch, 1);
-    assert_eq!(secrets.vault_key, *other_key.export_bytes(), "the vault now uses the phrase that was typed");
-    assert_ne!(secrets.vault_key, *first_key.export_bytes(), "and not the one of the first attempt");
     let after = device.store_view(&premise.old_key, &other_key).await;
-    assert_eq!(after, vec![(0, vec!["note.md".to_string()]), (1, vec!["note.md".to_string()])]);
+    let failure = result.as_ref().expect_err(&format!("the resume was accepted, and the store now holds (epoch, files): {after:?}"));
+    assert!(matches!(failure.error, RotationError::Refused(_)), "expected a refusal (nothing was written), got {failure:?}");
+    assert_eq!(after, vec![(0, vec!["note.md".to_string()])], "the refusal left a manifest behind");
+    assert_eq!(std::fs::read(device.base.join("sync_secrets.json")).unwrap(), premise.secrets_bytes, "the saved key or epoch changed");
+    assert_eq!(device.folder_pointer(), premise.folder_pointer, "the folder pointer moved");
+    assert_eq!(device.state_bytes(), premise.state_bytes, "the anti-rollback state file changed");
+    assert_eq!(device.listing(), premise.listing, "files or folders appeared or vanished under the device's folder");
 }
