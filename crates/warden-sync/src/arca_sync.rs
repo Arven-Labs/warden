@@ -326,7 +326,17 @@ impl SyncEngine {
         self.refuse_if_the_vault_was_emptied(&engine).await?;
         // Past the check, a folder that is gone is a vault that never had a file: it is created empty, as every other entry point does.
         std::fs::create_dir_all(self.vault.root()).map_err(|error| open_refusal(error.into()))?;
-        let (_next, snapshot) = engine.begin_epoch(new_key, &roots, now_ms).await.map_err(|error| rotation_error_of(error, first_attempt))?;
+        let (_next, snapshot) = match engine.begin_epoch(new_key, &roots, now_ms).await {
+            Ok(done) => done,
+            Err(error) => {
+                let failure = rotation_error_of(error, first_attempt);
+                // A first attempt that stopped (`Failed`) before its manifest was out (a vault folder the scan cannot read, a blob that
+                // cannot be written) left nothing to finish: its text would send the person to a resume that this function refuses
+                // (`NothingToResume`) just above. Read the store again: if there is still no manifest of the new epoch, it is a refusal.
+                let nothing_published = first_attempt && matches!(failure.error, RotationError::Failed(_)) && no_manifest_of_the_next_epoch(store_path_for(&self.manifest_path), current_epoch).await;
+                return Err(a_stop_that_published_nothing_is_a_refusal(failure, nothing_published));
+            }
+        };
         let published = match snapshot {
             Snapshot::Created { id, .. } => id,
             Snapshot::Unchanged { head, .. } => head,
@@ -1094,6 +1104,19 @@ fn rotation_error_of(error: EngineError, first_attempt: bool) -> crate::arca_rot
     }
 }
 
+/// A stop (`Failed`) of an attempt that published nothing is a refusal with `Remedy::NothingToResume` (warden ADR 0004): the text
+/// keeps the real cause, and the way out is a new key, not a resume. Anything else (a refusal, `NewerEpoch`, a stop after a manifest
+/// is out) is returned as it came.
+fn a_stop_that_published_nothing_is_a_refusal(failure: crate::arca_rotation::RotationFailure, nothing_published: bool) -> crate::arca_rotation::RotationFailure {
+    use crate::arca_rotation::{Remedy, RotationError, RotationFailure};
+    if nothing_published {
+        if let RotationError::Failed(why) = &failure.error {
+            return RotationFailure::refused(Remedy::NothingToResume, why);
+        }
+    }
+    failure
+}
+
 /// Whether the arca's local store holds no manifest of the epoch after `current_epoch`: the rotation has not published anything yet
 /// (a first attempt). Read from the clear header of every manifest, so it holds whatever key made it and whether or not the person
 /// acknowledged that epoch (`heads` would step over an acknowledged one and read a resume as a first attempt).
@@ -1301,6 +1324,22 @@ mod tests {
 
     /// The sign that tells a first attempt from a resume reads the headers of the store, so it does not depend on the key that made a
     /// manifest or on whether the person acknowledged its epoch (`heads` does), and a doubt reads as a resume (a stop).
+    #[test]
+    fn only_a_stop_with_nothing_published_becomes_the_refusal_to_make_a_new_key() {
+        use crate::arca_rotation::{Remedy, RotationError, RotationFailure};
+        let stop = || RotationFailure::stopped(None, "the folder cannot be read");
+        // The case: a stop and nothing of the new epoch in the store. The real cause stays in the text, the remedy is the new key.
+        let refused = a_stop_that_published_nothing_is_a_refusal(stop(), true);
+        assert!(matches!(&refused.error, RotationError::Refused(text) if text.contains("the folder cannot be read") && text.contains(Remedy::NothingToResume.hint())), "{refused:?}");
+        assert_eq!(refused.remedy, Some(Remedy::NothingToResume));
+        // A stop with a manifest out is still a stop: the way out is the same phrase.
+        assert_eq!(a_stop_that_published_nothing_is_a_refusal(stop(), false), stop());
+        // A refusal, a newer epoch and a stop with its own remedy are not touched, whatever the store says.
+        for other in [RotationFailure::refused(Remedy::Busy, "busy"), RotationFailure::from(RotationError::NewerEpoch), RotationFailure::from(RotationError::WordMismatch)] {
+            assert_eq!(a_stop_that_published_nothing_is_a_refusal(other.clone(), true), other);
+        }
+    }
+
     #[tokio::test]
     async fn a_rotation_is_a_first_attempt_only_if_no_manifest_of_the_next_epoch_is_in_the_store() {
         use arca_core::crypto::seal;

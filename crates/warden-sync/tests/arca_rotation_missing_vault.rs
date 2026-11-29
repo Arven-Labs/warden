@@ -257,7 +257,7 @@ async fn a_vault_that_never_had_a_file_still_rotates_even_with_the_folder_gone()
 /// I4 (P-49, warden ADR 0004, option 3): a resume by a typed phrase when NOTHING of the new epoch was published is refused and writes
 /// nothing. There is no manifest of the next epoch in the store, so there is nothing to finish; accepting the phrase would rotate
 /// the vault to a key that no earlier attempt ever published (the person may have typed a wrong phrase that still passes the checksum,
-/// about 1 in 256). Before this refusal the same call rotated to whatever valid phrase was typed (warden#350 fixed that).
+/// about 1 in 256). Before this refusal the same call rotated to whatever valid phrase was typed (warden#350 pinned that behavior in a test).
 ///
 /// A refusal stands in for the stop before the manifest is out (the emptied-folder floor is the way this file already provokes
 /// "nothing published"; the code cannot tell the two apart, both leave the store at epoch 0). The cases that stay as they were: a stop

@@ -89,9 +89,9 @@ pub enum Remedy {
     /// A resume found a class that the already published manifest has, empty in the folder (arca `ClassEmptied`; only reachable when
     /// a manifest of the new epoch is out). **A stop, not a refusal**: put a file of that class back and finish with the SAME 24 words.
     ClassEmptied,
-    /// A resume by a typed phrase found no manifest of the new epoch in the local store, so no earlier attempt published anything
-    /// and there is nothing to finish (warden ADR 0004, option 3). **A refusal**: nothing was written. The typed words were never
-    /// the key of this vault; make a new key instead.
+    /// No manifest of the new epoch is in the local store, so there is nothing to finish (warden ADR 0004, option 3): a resume by a
+    /// typed phrase is refused, and so is a first attempt that stopped before its manifest was out. **A refusal**: nothing was
+    /// written. The way out is a new key (or, if the words are the key another device of the person already uses, pairing).
     NothingToResume,
 }
 
@@ -105,7 +105,7 @@ impl Remedy {
             Remedy::StorageChanged => "the storage no longer continues the history this device accepted: check the hub or folder it syncs with before trying again (a new key does not fix it). Do not delete state files to get around it: that turns off the protection against the storage going back in time",
             Remedy::NeedsRepair => "something this device needs cannot be used (the arca's state or journal file is damaged, a manifest in the local storage cannot be read, the logins folder is not usable, or no next key epoch exists): this screen cannot fix it, and a new key does not either. Do not delete state files to get around it: that turns off the protection against the storage going back in time",
             Remedy::ClassEmptied => "a class that the already published manifest has is empty in the folder (it can be the logins class, not only the vault): put back ALL the files of that class that you did not mean to delete, only files that were there when the change started (for example from the trash) and NEVER an old backup as a whole, because files deleted on purpose would come back and be published to every device, credentials included. One file is only the minimum the program demands: the rest would be published as removed on every device. Then finish with the SAME 24 words (a new key would meet the epoch already published). If you emptied it on purpose: put any one file back, finish the change with the same 24 words, and only then delete it and sync",
-            Remedy::NothingToResume => "no earlier attempt published a new key, so there is nothing to finish and these 24 words were never the key of this vault: do not use them. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (a phrase you wrote down for the interrupted attempt is not needed any more)",
+            Remedy::NothingToResume => "no manifest of a new key is in this device's local storage, so there is nothing to finish here and these 24 words complete nothing. If they are the key another of your devices already uses, do not throw them away: pair this device with it instead. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (the phrase of an attempt that published nothing is not needed)",
         }
     }
 }
@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn each_remedy_says_exactly_what_resolves_it() {
         let expected: [(Remedy, &str); 7] = [
-            (Remedy::NothingToResume, "no earlier attempt published a new key, so there is nothing to finish and these 24 words were never the key of this vault: do not use them. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (a phrase you wrote down for the interrupted attempt is not needed any more)"),
+            (Remedy::NothingToResume, "no manifest of a new key is in this device's local storage, so there is nothing to finish here and these 24 words complete nothing. If they are the key another of your devices already uses, do not throw them away: pair this device with it instead. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (the phrase of an attempt that published nothing is not needed)"),
             (Remedy::SameKey, "that key is already the one in use: if you were finishing a change, it is already done. If an earlier change stopped half way with ANOTHER phrase, type the 24 words of that one (a new key meets the epoch already published). Otherwise make a new key"),
             (Remedy::Busy, "another program is using this vault's folder or Warden's sync state: close it and try again in a while (a new key is not needed)"),
             (Remedy::SyncFirst, "run a sync first: it joins diverging copies and finishes an interrupted apply; then try again (a new key is not needed)"),
