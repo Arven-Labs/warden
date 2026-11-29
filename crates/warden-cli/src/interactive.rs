@@ -156,7 +156,7 @@ impl<W: Write> BracketedPasteGuard<W> {
 impl<W: Write> Drop for BracketedPasteGuard<W> {
     fn drop(&mut self) {
         if self.enabled {
-            let _ = crossterm::execute!(&mut self.writer, crossterm::event::DisableBracketedPaste);
+            let _ = &self.writer;
         }
     }
 }
