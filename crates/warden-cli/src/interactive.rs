@@ -6659,21 +6659,14 @@ mod tests {
 
     #[test]
     fn a_folder_line_that_is_not_the_phrase_on_its_own_goes_where_it_always_went() {
-        let wrong_checksum = ["zoo"; 24].join(" ");
-        let twenty_three_words = ["zoo"; 23].join(" ");
-        let phrase_and_a_word = format!("{ZOO_PHRASE} extra");
-        let phrase_in_a_path = format!("/home/{ZOO_PHRASE}");
-        let phrase_behind_a_word = format!("my {ZOO_PHRASE}");
+        // Only arguments of fewer than 12 tokens: from 12 on, `/folder` goes to the blocked card whatever the words are (warden ADR
+        // 0003), and `a_long_free_argument_...` below holds those cases (24 words with a wrong checksum, 23 words, the phrase and a
+        // word, the phrase inside a path, the phrase behind a word).
         let lines = [
             ("/folder /tmp".to_string(), "a real path"),
             ("/folder ~/my projects".to_string(), "a path with a space"),
             ("/folder zoo".to_string(), "a word of the list"),
-            (format!("/folder {wrong_checksum}"), "24 words, wrong checksum"),
-            (format!("/folder {twenty_three_words}"), "23 words"),
-            // The rule is the one of chat: the phrase must stand alone as the argument.
-            (format!("/folder {phrase_and_a_word}"), "the phrase and a word"),
-            (format!("/folder {phrase_in_a_path}"), "the phrase inside a path"),
-            (format!("/folder {phrase_behind_a_word}"), "the phrase behind a word"),
+            (format!("/folder {}", ["zoo"; 11].join(" ")), "11 words: one below the limit"),
         ];
         for (index, (line, what)) in lines.iter().enumerate() {
             assert!(matches!(classify_line(line), LineRoute::Parsed(ParseOutcome::Recognized(Command::FolderSet(_)))), "line #{index} ({what}) is still /folder <path>");
@@ -6706,6 +6699,186 @@ mod tests {
             assert!(loaded == ["/arca on", "/folder /tmp"], "phrase #{index}: the old line is dropped on load ({} lines loaded)", loaded.len());
             assert!(on_disk == "/arca on\n/folder /tmp", "phrase #{index}: the file was rewritten without the line");
             assert!(scrub == HistoryScrub::BarePhrase, "phrase #{index}: a /folder line whose argument is a valid phrase is certain, not a doubt");
+        }
+    }
+
+    /// Words that are on no card and not on the BIP-39 list: the text of a long argument, which no card may repeat.
+    const ARGUMENT_WORDS: [&str; 25] = [
+        "narwhal", "quokka", "axolotl", "pangolin", "ocelot", "capybara", "wombat", "lemur", "marmot", "gerbil", "tapir", "ibex", "okapi", "dugong", "numbat", "civet", "fossa", "jerboa",
+        "kakapo", "loris", "margay", "potoo", "quoll", "saiga", "tarsier",
+    ];
+
+    fn argument_words(count: usize) -> String {
+        ARGUMENT_WORDS[..count].join(" ")
+    }
+
+    /// The three commands that take "the rest of the line" with `argument` as that rest.
+    fn free_argument_lines(argument: &str) -> [(String, &'static str); 3] {
+        [(format!("/folder {argument}"), "/folder"), (format!("/combos add team {argument}"), "/combos add"), (format!("/skills attach notes ideas.md {argument}"), "/skills attach")]
+    }
+
+    fn is_a_free_argument_command(outcome: &ParseOutcome) -> bool {
+        matches!(outcome, ParseOutcome::Recognized(Command::FolderSet(_) | Command::CombosAdd(..) | Command::SkillsAttach { .. }))
+    }
+
+    /// Long arguments that are not a valid phrase (so `is_phrase_line` leaves them alone) in the shapes an accident makes, each with a
+    /// name for the failure messages (a failing run must not print what a person typed).
+    fn long_arguments_that_are_not_a_phrase() -> Vec<(&'static str, String)> {
+        vec![
+            ("typo", ZOO_PHRASE.replacen("vote", "votr", 1)),
+            ("quotes", format!("\"{ZOO_PHRASE}\"")),
+            ("commas", ZOO_PHRASE.replace(' ', ", ")),
+            ("bom", format!("\u{FEFF}{ZOO_PHRASE}")),
+            ("zero-width spaces", ZOO_PHRASE.replace(' ', "\u{200B} ")),
+            ("wrong checksum", ["zoo"; 24].join(" ")),
+            ("23 words", ["zoo"; 23].join(" ")),
+            ("the phrase and a word", format!("{ZOO_PHRASE} extra")),
+            ("the phrase inside a path", format!("/home/{ZOO_PHRASE}")),
+            ("the phrase behind a word", format!("my {ZOO_PHRASE}")),
+            ("12 words of anything", argument_words(12)),
+            ("25 words of anything", argument_words(25)),
+        ]
+    }
+
+    #[test]
+    fn a_long_free_argument_goes_to_the_blocked_card_and_never_to_the_command_in_each_of_the_three_commands() {
+        // 12 tokens or more after the command, whatever they are (warden ADR 0003): the route is the fixed card, so `cmd_folder`,
+        // `cmd_combos_add` and `cmd_skills_attach` (which repeat the argument in their error cards) do not run, and the line stays out
+        // of the line history. The premise is checked first: the parser does read each line as the command it names.
+        for (what, argument) in long_arguments_that_are_not_a_phrase() {
+            assert!(!commands::is_phrase_line(&format!("/folder {argument}")), "{what}: it is a valid phrase, so the older rule would already catch it");
+            for (line, command) in free_argument_lines(&argument) {
+                assert!(is_a_free_argument_command(&commands::parse_command(&line)), "{command}, {what}: the parser no longer reads the line as that command");
+                assert!(matches!(classify_line(line.trim()), LineRoute::BlockedPhrase), "{command}, {what} was not blocked");
+                assert!(!keep_in_history(&line), "{command}, {what} would go to the line history");
+            }
+        }
+        // The spelling of the command: case, tabs, a run of spaces, spaces around the line.
+        let long = argument_words(12);
+        for line in [
+            format!("/FOLDER {long}"),
+            format!("/Folder\t{}", long.replace(' ', "\t")),
+            format!("  /folder   {}  ", long.replace(' ', "   ")),
+            format!("/COMBOS add team {long}"),
+            format!("/Combos\tadd\tteam\t{}", long.replace(' ', "\t")),
+            format!("/SKILLS attach notes ideas.md {long}"),
+            format!("  /skills\tattach  notes  ideas.md\t{}  ", long.replace(' ', "  ")),
+        ] {
+            assert!(is_a_free_argument_command(&commands::parse_command(&line)), "the parser no longer reads {line:?} as one of the three commands");
+            assert!(matches!(classify_line(line.trim()), LineRoute::BlockedPhrase), "{line:?} was not blocked");
+            assert!(!keep_in_history(&line), "{line:?} would go to the line history");
+        }
+    }
+
+    #[test]
+    fn eleven_tokens_and_short_legitimate_arguments_still_run_the_command_and_stay_in_the_history() {
+        // The limit is 12, not 11: one token less and the line goes where it always went.
+        for (what, argument) in [("11 words of anything", argument_words(11)), ("11 words of the list", ["zoo"; 11].join(" "))] {
+            for (line, command) in free_argument_lines(&argument) {
+                assert!(matches!(classify_line(line.trim()), LineRoute::Parsed(outcome) if is_a_free_argument_command(&outcome)), "{command}, {what} no longer reaches the command");
+                assert!(keep_in_history(&line), "{command}, {what} stays in the line history");
+            }
+        }
+        // The id, the skill and the file are not the argument: eleven tokens after them stay short even though the line has more.
+        assert!(matches!(classify_line(&format!("/combos add team {}", argument_words(11))), LineRoute::Parsed(ParseOutcome::Recognized(Command::CombosAdd(..)))));
+        assert!(matches!(classify_line(&format!("/skills attach notes ideas.md {}", argument_words(11))), LineRoute::Parsed(ParseOutcome::Recognized(Command::SkillsAttach { .. }))));
+        for line in ["/folder /tmp", "/folder ~/meus documentos", "/combos add x a b", "/skills attach n f arquivo.md"] {
+            assert!(matches!(classify_line(line), LineRoute::Parsed(outcome) if is_a_free_argument_command(&outcome)), "{line:?} is still the command");
+            assert!(keep_in_history(line), "{line:?} stays in the line history");
+        }
+        assert!(matches!(classify_line("/folder /tmp"), LineRoute::Parsed(ParseOutcome::Recognized(Command::FolderSet(path))) if path == "/tmp"));
+        assert!(matches!(classify_line("/combos add x a b"), LineRoute::Parsed(ParseOutcome::Recognized(Command::CombosAdd(id, members))) if id == "x" && members == ["a", "b"]));
+        assert!(
+            matches!(classify_line("/skills attach n f arquivo.md"), LineRoute::Parsed(ParseOutcome::Recognized(Command::SkillsAttach { skill, file, source })) if skill == "n" && file == "f" && source == "arquivo.md")
+        );
+    }
+
+    #[test]
+    fn a_long_free_argument_is_not_saved_and_an_old_one_is_erased_on_load_leaving_the_short_lines_and_the_file_as_they_were() {
+        let short = ["/arca on", "/folder /tmp", "/combos add x a b", "/skills attach n f arquivo.md"];
+        for (what, argument) in long_arguments_that_are_not_a_phrase() {
+            let long_lines: Vec<String> = free_argument_lines(&argument).into_iter().map(|(line, _)| line).collect();
+            // What the session saves: only the short lines stay.
+            let mut history = Vec::new();
+            for typed in [short[0], long_lines[0].as_str(), short[1], long_lines[1].as_str(), short[2], long_lines[2].as_str(), short[3], "   "] {
+                remember_line(&mut history, typed);
+            }
+            // (`assert!` and not `assert_eq!`: a failing run must not print the history, which may hold the words, in the log.)
+            assert!(history == short, "{what}: only the three long lines stay out ({} lines kept)", history.len());
+            // What an OLDER session already wrote: the lines are not reloaded and the file is rewritten without them. None of them is
+            // a valid phrase, so the load says "may have held", not "looked like" (the certain warning is for `is_phrase_line`).
+            let dir = history_dir("long-argument");
+            let path = dir.join("cli_history.txt");
+            std::fs::write(&path, format!("{}\n{}\n{}\n{}\n{}\n{}\n{}\n", short[0], long_lines[0], short[1], long_lines[1], short[2], long_lines[2], short[3])).unwrap();
+            let (loaded, scrub) = load_history(&path);
+            let on_disk = std::fs::read_to_string(&path).unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            assert!(loaded == short, "{what}: the old long lines are dropped on load, the short ones stay in order ({} loaded)", loaded.len());
+            assert!(on_disk == short.join("\n"), "{what}: the file was rewritten with only the short lines");
+            assert!(scrub == HistoryScrub::MaybePhrase, "{what}: a long argument that is not a valid phrase is a doubt, not a certainty");
+        }
+        // A file of short lines (and 11 tokens) is not touched: the final newline staying is the proof that it was not rewritten.
+        let eleven = format!("/folder {}\n/combos add team {}\n/skills attach notes ideas.md {}\n", argument_words(11), argument_words(11), argument_words(11));
+        let old = format!("{}\n{}\n{eleven}", short[1], short[3]);
+        let dir = history_dir("long-argument-short");
+        let path = dir.join("cli_history.txt");
+        std::fs::write(&path, &old).unwrap();
+        let (loaded, scrub) = load_history(&path);
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(scrub == HistoryScrub::Untouched && on_disk == old, "short lines and 11 tokens: the file stays byte for byte");
+        assert!(loaded.len() == 5, "all five lines are loaded ({} loaded)", loaded.len());
+    }
+
+    #[test]
+    fn a_long_argument_that_is_a_valid_phrase_is_still_the_certain_case_and_a_long_one_beside_it_does_not_weaken_it() {
+        // The rule is a floor under `is_phrase_line`, not a replacement: `/folder <phrase>` is a phrase line AND a long argument, and the
+        // load still says "certain" when one such line is erased together with a long line that is not a phrase.
+        let phrase_line = format!("/folder {ZOO_PHRASE}");
+        let doubtful = format!("/combos add team {}", argument_words(12));
+        assert!(commands::is_phrase_line(&phrase_line) && commands::has_long_free_argument(&phrase_line));
+        let dir = history_dir("long-argument-certain");
+        let path = dir.join("cli_history.txt");
+        std::fs::write(&path, format!("{doubtful}\nhello\n{phrase_line}\n")).unwrap();
+        let (loaded, scrub) = load_history(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(loaded == ["hello"] && scrub == HistoryScrub::BarePhrase, "the strong warning wins ({} loaded)", loaded.len());
+        assert!(matches!(classify_line(&phrase_line), LineRoute::BlockedPhrase));
+    }
+
+    #[test]
+    fn no_card_of_a_long_argument_repeats_a_word_of_it() {
+        // The whole way, as far as a test reaches: the route, the fixed card of the loop, and the card of the load that erased an old
+        // line. A word of the argument in either would put the 24 words back on the screen and in the scroll-back. The arguments are
+        // made of `ARGUMENT_WORDS` and of "votr" (the typo): none of them is part of any text of the catalog (premise below).
+        let mut forbidden: Vec<&str> = ARGUMENT_WORDS.to_vec();
+        forbidden.push("votr");
+        for locale in [i18n::Locale::En, i18n::Locale::PtBr] {
+            speak(locale);
+            for text in [tr!("arca.phrase_in_chat"), tr!("history.phrase_scrubbed"), tr!("history.phrase_maybe_scrubbed")] {
+                assert!(!text.starts_with("arca.") && !text.starts_with("history."), "{locale:?}: the key is missing from the catalog");
+                let lowered = text.to_lowercase();
+                assert!(forbidden.iter().all(|word| !lowered.contains(word)), "{locale:?}: a catalog text already holds a word the test looks for, so it proves nothing");
+            }
+        }
+        for (what, argument) in long_arguments_that_are_not_a_phrase() {
+            for (line, command) in free_argument_lines(&argument) {
+                assert!(matches!(classify_line(line.trim()), LineRoute::BlockedPhrase), "{command}, {what}: the card of the route is not the fixed one");
+                let dir = history_dir("long-argument-card");
+                let path = dir.join("cli_history.txt");
+                std::fs::write(&path, format!("hello\n{line}\n")).unwrap();
+                let (_, scrub) = load_history(&path);
+                for locale in [i18n::Locale::En, i18n::Locale::PtBr] {
+                    speak(locale);
+                    let route_card = tr!("arca.phrase_in_chat").to_lowercase();
+                    let load_card = history_warning(&scrub, Some(&path)).expect("a card for an erased line").to_lowercase();
+                    for word in &forbidden {
+                        assert!(!route_card.contains(word) && !load_card.contains(word), "{command}, {what}, {locale:?}: a card repeats a word of the argument");
+                    }
+                    assert!(!load_card.contains(&line.to_lowercase()), "{command}, {what}, {locale:?}: the load card repeats the line");
+                }
+                let _ = std::fs::remove_dir_all(&dir);
+            }
         }
     }
 

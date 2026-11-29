@@ -275,6 +275,11 @@ pub fn is_phrase_line(input: &str) -> bool {
     is_bare_phrase(input) || matches!(parse_command(input), ParseOutcome::Recognized(Command::FolderSet(path)) if is_bare_phrase(&path))
 }
 
+/// Skeleton (warden ADR 0003): the rule is not written yet, so nothing is "long" and the tests that fix it fail by assertion.
+pub fn has_long_free_argument(_input: &str) -> bool {
+    false
+}
+
 /// Parses a provider `kind` the way a user would type it (matching the config file's own
 /// `#[serde(rename_all = "snake_case")]` spelling) — there's no `FromStr` on `Provider` itself
 /// since its only other consumer (`toml`) goes through `serde`, not `str::parse`.
@@ -790,6 +795,150 @@ mod tests {
         for (index, line) in lines.iter().enumerate() {
             assert!(!is_phrase_line(line), "line #{index} was blocked, but it is not a phrase on its own or a /folder with one");
         }
+    }
+
+    /// Words that are not on the BIP-39 list (and so cannot be made into a phrase by accident): the text of a long argument that no
+    /// card may repeat, and a count that is easy to read.
+    const ANIMALS: [&str; 25] = [
+        "narwhal", "quokka", "axolotl", "pangolin", "ocelot", "capybara", "wombat", "lemur", "marmot", "gerbil", "tapir", "ibex", "okapi", "dugong", "numbat", "civet", "fossa", "jerboa",
+        "kakapo", "loris", "margay", "potoo", "quoll", "saiga", "tarsier",
+    ];
+
+    fn animals(count: usize) -> String {
+        ANIMALS[..count].join(" ")
+    }
+
+    /// The three commands that take "the rest of the line" (`parse_command`: `/folder`, `/combos add`, `/skills attach`), each
+    /// with `argument` as that rest, and the name of the command for the failure messages.
+    fn free_argument_lines(argument: &str) -> [(String, &'static str); 3] {
+        [(format!("/folder {argument}"), "/folder"), (format!("/combos add team {argument}"), "/combos add"), (format!("/skills attach notes ideas.md {argument}"), "/skills attach")]
+    }
+
+    #[test]
+    fn a_free_argument_of_twelve_tokens_is_long_and_eleven_is_not_in_each_of_the_three_commands() {
+        // The premise first: the parser reads each line as the command it names, and the part counted has exactly `count` tokens, so
+        // a `false` cannot come from the line being refused or from another part (the id, the skill, the file name) being counted.
+        for count in [1, 5, 11, 12, 13, 24, 25] {
+            let argument = animals(count.min(ANIMALS.len()));
+            let tokens = argument.split_whitespace().count();
+            assert!(matches!(parse_command(&format!("/folder {argument}")), ParseOutcome::Recognized(Command::FolderSet(path)) if path.split_whitespace().count() == tokens));
+            assert!(matches!(parse_command(&format!("/combos add team {argument}")), ParseOutcome::Recognized(Command::CombosAdd(id, members)) if id == "team" && members.len() == tokens));
+            assert!(matches!(
+                parse_command(&format!("/skills attach notes ideas.md {argument}")),
+                ParseOutcome::Recognized(Command::SkillsAttach { skill, file, source }) if skill == "notes" && file == "ideas.md" && source.split_whitespace().count() == tokens
+            ));
+            for (line, command) in free_argument_lines(&argument) {
+                assert_eq!(has_long_free_argument(&line), tokens >= 12, "{command} with {tokens} tokens");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_free_argument_is_long_whatever_the_phrase_inside_it_looks_like() {
+        let [zoo, abandon, legal] = real_phrases();
+        // Everything a person does to the 24 words by accident: one wrong word, quotes around them, a comma after each, a byte order
+        // mark glued to the first, a zero-width space glued after each (a space still follows it), a non-breaking space between them,
+        // a word less or more, and a phrase that is whole but has something around it. None of them is a phrase for `is_bare_phrase`.
+        let arguments = [
+            ("typo", zoo.replacen("vote", "votr", 1)),
+            ("quotes", format!("\"{zoo}\"")),
+            ("commas", zoo.replace(' ', ", ")),
+            ("bom", format!("\u{FEFF}{zoo}")),
+            ("zero-width spaces", zoo.replace(' ', "\u{200B} ")),
+            ("non-breaking spaces", zoo.replace(' ', "\u{00A0}")),
+            ("wrong checksum", ["zoo"; 24].join(" ")),
+            ("23 words", zoo.replacen(" vote", "", 1)),
+            ("25 words", format!("{abandon} zoo")),
+            ("a word and the phrase", format!("my {legal}")),
+            ("the phrase and a word", format!("{legal} extra")),
+            ("the phrase inside a path", format!("/home/{zoo}")),
+            ("12 words", ["zoo"; 12].join(" ")),
+            ("12 words of anything", animals(12)),
+            ("25 words of anything", animals(25)),
+        ];
+        for (what, argument) in &arguments {
+            assert!(argument.split_whitespace().count() >= 12, "{what}: the case has fewer than 12 tokens, so it proves nothing");
+            for (line, command) in free_argument_lines(argument) {
+                assert!(has_long_free_argument(&line), "{command}, {what}");
+            }
+        }
+        // The case of the command, tabs, a run of spaces, spaces around the line and a final newline are read as `parse_command` reads them.
+        let long = animals(12);
+        for line in [
+            format!("/FOLDER {long}"),
+            format!("/Folder\t{}", long.replace(' ', "\t")),
+            format!("  /folder   {}  ", long.replace(' ', "   ")),
+            format!("/folder {long}\n"),
+            format!("/COMBOS add team {long}"),
+            format!("/Combos\tadd\tteam\t{}", long.replace(' ', "\t")),
+            format!("/SKILLS attach notes ideas.md {long}"),
+            format!("  /skills\tattach  notes  ideas.md\t{}\n", long.replace(' ', "  ")),
+        ] {
+            assert!(matches!(parse_command(&line), ParseOutcome::Recognized(_)), "the parser no longer reads {line:?} as a command");
+            assert!(has_long_free_argument(&line), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn short_arguments_other_commands_and_chat_are_not_long_free_arguments() {
+        let long = animals(12);
+        let [zoo, ..] = real_phrases();
+        // Legitimate uses, as before: a path, a path with a space, an id, a file.
+        for line in [
+            "/folder /tmp",
+            "/folder ~/my documents",
+            "/folder off",
+            "/folder",
+            "/combos add x a b",
+            "/combos add team a b c d e f g h i j k",
+            "/combos remove team",
+            "/skills attach n f arquivo.md",
+            "/skills attach n f ~/my notes/arquivo.md",
+            "/skills show notes",
+            "/skills file notes ideas.md",
+        ] {
+            assert!(!has_long_free_argument(line), "{line:?}");
+        }
+        // The id, the skill and the file are not the argument: eleven tokens after them stay short however long the line is.
+        assert!(!has_long_free_argument(&format!("/combos add team {}", animals(11))));
+        assert!(!has_long_free_argument(&format!("/skills attach notes ideas.md {}", animals(11))));
+        // The rule is about these three commands only. A line the parser refuses is `may_hold_a_phrase`'s business; chat is not guarded at
+        // all (warden ADR 0003, decision 3: accepted risk); another command with a long tail is not a free argument.
+        for line in [
+            format!("/limits {long}"),
+            format!("/combos remove {long}"),
+            format!("/arca rotate resume {zoo}"),
+            format!("/nonsense {long}"),
+            format!("/foldernot {long}"),
+            format!("/{long}"),
+            long.clone(),
+            zoo.clone(),
+            format!("please explain {long}"),
+            String::new(),
+            "   ".to_string(),
+        ] {
+            assert!(!has_long_free_argument(&line), "{line:?} is not one of the three commands");
+        }
+        // `/combos add` and `/skills attach` that the parser does not accept (no member, no source) have no argument to count.
+        assert!(matches!(parse_command("/combos add team"), ParseOutcome::Unrecognized(_)) && !has_long_free_argument("/combos add team"));
+        assert!(matches!(parse_command("/skills attach notes ideas.md"), ParseOutcome::Unrecognized(_)) && !has_long_free_argument("/skills attach notes ideas.md"));
+    }
+
+    #[test]
+    fn a_bom_and_a_zero_width_space_are_not_whitespace_so_they_never_split_a_token_but_a_phrase_made_only_of_them_is_one_token() {
+        // The premise of the count: `split_whitespace` (and `trim`) follow the Unicode White_Space property, which has the no-break
+        // space but not U+FEFF nor U+200B. So the two marks stay glued to the words, and a line that has them AND spaces counts as many
+        // tokens as it has words. The gap: words joined by a zero-width space and no space at all are ONE token, and the rule (by
+        // tokens, as decided) does not see them. `may_hold_a_phrase` has a second test by characters for that, but it only looks at
+        // lines the parser refuses; a recognized command is not covered by it (a limit of the rule, not of this test).
+        assert_eq!("\u{FEFF}zoo \u{200B}zoo".split_whitespace().count(), 2);
+        assert_eq!("zoo\u{200B}zoo".split_whitespace().count(), 1);
+        assert_eq!("zoo\u{00A0}zoo".split_whitespace().count(), 2);
+        assert_eq!("\u{FEFF}".trim(), "\u{FEFF}");
+        let [zoo, ..] = real_phrases();
+        let joined_by_zero_width_spaces = zoo.replace(' ', "\u{200B}");
+        assert!(matches!(parse_command(&format!("/folder {joined_by_zero_width_spaces}")), ParseOutcome::Recognized(Command::FolderSet(_))));
+        assert!(!has_long_free_argument(&format!("/folder {joined_by_zero_width_spaces}")), "documents the gap: one token is below the limit");
     }
 
     #[test]
