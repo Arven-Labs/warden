@@ -1128,6 +1128,10 @@ fn classify_line(trimmed: &str) -> LineRoute {
     }
 }
 
+fn blocked_card_key(_trimmed: &str) -> &'static str {
+    "arca.phrase_in_chat"
+}
+
 /// What the card says when a rotation is given up (Ctrl+D on the phrase screen or on a question, a "no" to "change it now?"). In
 /// `/arca rotate` a phrase was shown and nothing will ever use it, so it says so, like the refusals that wrote nothing; a resume
 /// showed no phrase.
@@ -4662,7 +4666,7 @@ where
             // The recovery phrase typed as chat would go to the AI provider as the text of a turn. It is neither sent, nor echoed in
             // the "you" card, nor kept (`read_line` already left it out of the line history); the card is a fixed text.
             LineRoute::BlockedPhrase => {
-                render_message_card(&mut terminal, &tr!("common.error"), error_style(), vec![(tr!("arca.phrase_in_chat"), Style::default())])?;
+                render_message_card(&mut terminal, &tr!("common.error"), error_style(), vec![(tr!(blocked_card_key(trimmed)), Style::default())])?;
                 continue;
             }
             LineRoute::Parsed(outcome) => outcome,
@@ -6607,50 +6611,71 @@ mod tests {
     }
 
     #[test]
-    fn the_card_for_a_phrase_typed_as_chat_says_it_was_not_sent_nor_kept_and_where_the_rotation_is() {
-        for locale in [i18n::Locale::En, i18n::Locale::PtBr] {
-            speak(locale);
-            let text = tr!("arca.phrase_in_chat");
-            assert_ne!(text, "arca.phrase_in_chat", "the key is missing from the catalog of {locale:?}");
-            assert!(text.contains("/arca rotate resume") && text.contains("/arca rotate"), "{locale:?}: {text}");
-        }
+    fn the_card_for_a_phrase_says_nothing_ran_and_where_the_rotation_is_and_does_not_speak_of_a_command_or_of_12_words() {
+        // The card of a line that is the phrase (`is_phrase_line`), as chat or as the whole argument of `/folder`. Warden ADR 0003: the
+        // command and the "12 words" belong to the other card (`arca.long_argument_blocked`), and are noise to whoever pasted the phrase.
+        // Each claim has its own assertion, and so has each absence.
         speak(i18n::Locale::En);
         let en = tr!("arca.phrase_in_chat");
-        assert!(en.contains("not sent") && en.contains("not kept"), "{en}");
+        assert_ne!(en, "arca.phrase_in_chat", "the key is missing from the catalog of En");
+        assert!(en.contains("Nothing was run"), "EN does not say that nothing ran: {en}");
+        assert!(en.contains("not sent"), "EN does not say the line was not sent: {en}");
+        assert!(en.contains("not kept"), "EN does not say the line was not kept: {en}");
+        assert!(en.contains("not shown here"), "EN does not say the line is not shown: {en}");
+        assert!(en.contains("/arca rotate resume"), "EN does not name /arca rotate resume: {en}");
+        assert!(en.contains("/arca rotate"), "EN does not name /arca rotate: {en}");
+        assert!(!en.contains("command"), "EN speaks of a command, which is not what was pasted: {en}");
+        assert!(!en.contains("12"), "EN names the limit of 12 words, which is the other card's: {en}");
+        assert!(!en.contains("free argument"), "EN speaks of a free argument: {en}");
         speak(i18n::Locale::PtBr);
         let pt = tr!("arca.phrase_in_chat");
-        assert!(pt.contains("não foi enviada") && pt.contains("não foi guardada"), "{pt}");
+        assert_ne!(pt, "arca.phrase_in_chat", "the key is missing from the catalog of PtBr");
+        assert!(pt.contains("Nada foi executado"), "PT does not say that nothing ran: {pt}");
+        assert!(pt.contains("não foi enviada ao modelo"), "PT does not say the line was not sent to the model: {pt}");
+        assert!(pt.contains("não foi guardada no histórico de linhas"), "PT does not say the line was not kept in the history: {pt}");
+        assert!(pt.contains("não aparece aqui"), "PT does not say the line is not shown: {pt}");
+        assert!(pt.contains("/arca rotate resume"), "PT does not name /arca rotate resume: {pt}");
+        assert!(pt.contains("/arca rotate"), "PT does not name /arca rotate: {pt}");
+        assert!(!pt.contains("comando"), "PT speaks of a command, which is not what was pasted: {pt}");
+        assert!(!pt.contains("12"), "PT names the limit of 12 words, which is the other card's: {pt}");
+        assert!(!pt.contains("argumento livre"), "PT speaks of a free argument: {pt}");
         assert_ne!(en, pt, "the pt-BR text is not translated");
     }
 
     #[test]
-    fn the_blocked_card_says_nothing_was_run_and_tells_a_command_to_run_again_with_fewer_than_12_words() {
-        // The card is also what a legitimate `/combos add` with 12 or more words gets (warden ADR 0003, `has_long_free_argument`): the
-        // command did not run, and the old text spoke only of a phrase. Each claim has its own assertion. Only these are new, absent
-        // from the old texts: "Nothing was run"/"Nada foi executado", "12", "command"/"comando" and "fewer than 12 words"/"menos de 12
-        // palavras". The others guard what the old text already said and must not be lost: "/arca rotate resume" (EN and PT), "not
-        // sent", "not kept", "not shown here" (EN), "não aparece aqui" and "não foi guardada no histórico de linhas" (PT); only "a
-        // linha não foi enviada ao modelo" is new in the PT wording.
+    fn the_card_for_a_long_argument_says_nothing_ran_and_gives_the_way_out_for_a_command_and_for_a_combo_with_12_providers() {
+        // The card of `/folder`, `/combos add` and `/skills attach` with 12 or more tokens in the argument that are not the phrase
+        // (warden ADR 0003, `has_long_free_argument`): it can be a legitimate `/combos add` with 12 or more providers, so it says
+        // the command did not run, how to run it again and where else a long combo is made. It does not send to /arca rotate: this
+        // line is not known to be the phrase. Each claim has its own assertion, and so has each absence.
         speak(i18n::Locale::En);
-        let en = tr!("arca.phrase_in_chat");
+        let en = tr!("arca.long_argument_blocked");
+        assert_ne!(en, "arca.long_argument_blocked", "the key is missing from the catalog of En");
         assert!(en.contains("Nothing was run"), "EN does not say that nothing ran: {en}");
         assert!(en.contains("12"), "EN does not name the limit of 12 words: {en}");
-        assert!(en.contains("command"), "EN does not speak of a command: {en}");
+        assert!(en.contains("/combos add"), "EN does not name /combos add: {en}");
         assert!(en.contains("fewer than 12 words"), "EN does not tell the way out of a command: {en}");
-        assert!(en.contains("/arca rotate resume"), "EN lost the way out of a phrase: {en}");
+        assert!(en.contains("configuration file"), "EN does not point to the configuration file: {en}");
+        assert!(en.contains("desktop"), "EN does not point to the desktop settings: {en}");
         assert!(en.contains("not sent"), "EN does not say the line was not sent: {en}");
         assert!(en.contains("not kept"), "EN does not say the line was not kept: {en}");
         assert!(en.contains("not shown here"), "EN does not say the line is not shown: {en}");
+        assert!(!en.contains("/arca rotate"), "EN tells the person to rotate the key, which a command does not call for: {en}");
+        assert!(!en.contains("free argument"), "EN uses the jargon \"free argument\": {en}");
         speak(i18n::Locale::PtBr);
-        let pt = tr!("arca.phrase_in_chat");
+        let pt = tr!("arca.long_argument_blocked");
+        assert_ne!(pt, "arca.long_argument_blocked", "the key is missing from the catalog of PtBr");
         assert!(pt.contains("Nada foi executado"), "PT does not say that nothing ran: {pt}");
         assert!(pt.contains("12"), "PT does not name the limit of 12 words: {pt}");
-        assert!(pt.contains("comando"), "PT does not speak of a command: {pt}");
+        assert!(pt.contains("/combos add"), "PT does not name /combos add: {pt}");
         assert!(pt.contains("menos de 12 palavras"), "PT does not tell the way out of a command: {pt}");
-        assert!(pt.contains("/arca rotate resume"), "PT lost the way out of a phrase: {pt}");
-        assert!(pt.contains("a linha não foi enviada ao modelo"), "PT does not say the line was not sent to the model: {pt}");
+        assert!(pt.contains("arquivo de configuração"), "PT does not point to the configuration file: {pt}");
+        assert!(pt.contains("desktop"), "PT does not point to the desktop settings: {pt}");
+        assert!(pt.contains("não foi enviada ao modelo"), "PT does not say the line was not sent to the model: {pt}");
         assert!(pt.contains("não foi guardada no histórico de linhas"), "PT does not say the line was not kept in the history: {pt}");
         assert!(pt.contains("não aparece aqui"), "PT does not say the line is not shown: {pt}");
+        assert!(!pt.contains("/arca rotate"), "PT tells the person to rotate the key, which a command does not call for: {pt}");
+        assert!(!pt.contains("argumento livre"), "PT uses the jargon \"argumento livre\": {pt}");
         assert_ne!(en, pt, "the pt-BR text is not translated");
         // The "12" of the text is the real limit: with 11 words in the argument each of the three commands is not blocked (it runs, so
         // "fewer than 12" is advice that works), with 12 it is the route that shows this card. (Same helpers as the neighbours
@@ -6661,6 +6686,46 @@ mod tests {
         for (line, command) in free_argument_lines(&argument_words(12)) {
             assert!(matches!(classify_line(line.trim()), LineRoute::BlockedPhrase), "{command} with 12 words is not blocked, so the card does not describe it");
         }
+    }
+
+    #[test]
+    fn the_text_the_loop_shows_for_a_blocked_line_is_the_phrase_card_for_a_phrase_and_the_long_argument_card_for_any_other_long_argument() {
+        // What this proves is the choice made from the line, in the text the person reads (the loop shows `tr!(blocked_card_key(line))`
+        // for `LineRoute::BlockedPhrase`), not only the key. The cases are collected and checked at the end: a loop that stops at the
+        // first failure would hide the others. The messages name the case, never the line (it may hold a phrase). EN and PT, because
+        // the text is what changes. Phrase: the vector of `abandon` x 23 and `art` that the neighbours use.
+        let abandon = format!("{} art", ["abandon"; 23].join(" "));
+        let cases = [
+            ("a bare phrase", abandon.clone(), true),
+            ("/folder with the phrase", format!("/folder {abandon}"), true),
+            ("/combos add with 12 words", format!("/combos add x {}", argument_words(12)), false),
+            ("/skills attach with 12 words", format!("/skills attach a b {}", argument_words(12)), false),
+            ("/folder with 12 words that are not a phrase", format!("/folder {}", ["zoo"; 12].join(" ")), false),
+        ];
+        let mut failures: Vec<String> = Vec::new();
+        for locale in [i18n::Locale::En, i18n::Locale::PtBr] {
+            speak(locale);
+            let phrase_card = tr!("arca.phrase_in_chat");
+            let long_card = tr!("arca.long_argument_blocked");
+            assert_ne!(phrase_card, long_card, "{locale:?}: the two cards are the same text, so the choice proves nothing");
+            for (what, line, is_phrase) in &cases {
+                let trimmed = line.trim();
+                if commands::is_phrase_line(trimmed) != *is_phrase {
+                    failures.push(format!("{locale:?}, {what}: is_phrase_line is not {is_phrase}, so the case is not what it says"));
+                    continue;
+                }
+                if !matches!(classify_line(trimmed), LineRoute::BlockedPhrase) {
+                    failures.push(format!("{locale:?}, {what}: the route is not BlockedPhrase"));
+                    continue;
+                }
+                let shown = tr!(blocked_card_key(trimmed));
+                let (wanted, other) = if *is_phrase { (&phrase_card, &long_card) } else { (&long_card, &phrase_card) };
+                if shown != *wanted {
+                    failures.push(format!("{locale:?}, {what}: the loop would show {} card", if shown == *other { "the other" } else { "neither" }));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 
     #[test]
@@ -6912,12 +6977,12 @@ mod tests {
     fn a_long_argument_is_routed_to_the_blocked_card_and_the_cards_exist_in_both_languages() {
         // What this proves: the route is `BlockedPhrase` and the keys of the cards exist. The cards are static catalog texts with no
         // placeholder for the line, so "no word of the argument in them" is a guard against someone adding one, not a proof about
-        // the code (that the REPL loop renders this card and runs no `cmd_*` is not reached by any test).
+        // the code (that the REPL loop renders the card `blocked_card_key` picks and runs no `cmd_*` is not reached by any test).
         let mut forbidden: Vec<&str> = ARGUMENT_WORDS.to_vec();
         forbidden.push("votr");
         for locale in [i18n::Locale::En, i18n::Locale::PtBr] {
             speak(locale);
-            for text in [tr!("arca.phrase_in_chat"), tr!("history.phrase_scrubbed"), tr!("history.phrase_maybe_scrubbed")] {
+            for text in [tr!("arca.phrase_in_chat"), tr!("arca.long_argument_blocked"), tr!("history.phrase_scrubbed"), tr!("history.phrase_maybe_scrubbed")] {
                 assert!(!text.starts_with("arca.") && !text.starts_with("history."), "{locale:?}: the key is missing from the catalog");
                 let lowered = text.to_lowercase();
                 assert!(forbidden.iter().all(|word| !lowered.contains(word)), "{locale:?}: a catalog text already holds a word the test looks for, so it proves nothing");
@@ -6932,7 +6997,7 @@ mod tests {
                 let (_, scrub) = load_history(&path);
                 for locale in [i18n::Locale::En, i18n::Locale::PtBr] {
                     speak(locale);
-                    let route_card = tr!("arca.phrase_in_chat").to_lowercase();
+                    let route_card = tr!(blocked_card_key(line.trim())).to_lowercase();
                     let load_card = history_warning(&scrub, Some(&path)).expect("a card for an erased line").to_lowercase();
                     for word in &forbidden {
                         assert!(!route_card.contains(word) && !load_card.contains(word), "{command}, {what}, {locale:?}: a card repeats a word of the argument");
