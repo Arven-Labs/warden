@@ -1128,8 +1128,16 @@ fn classify_line(trimmed: &str) -> LineRoute {
     }
 }
 
-fn blocked_card_key(_trimmed: &str) -> &'static str {
-    "arca.phrase_in_chat"
+/// The card for a line `classify_line` blocked (warden ADR 0003). A command with 12 or more tokens in a free argument that is NOT
+/// the phrase (`/folder`, `/combos add`, `/skills attach`) may be legitimate (a `/combos add` with 12 providers), so it gets the card
+/// that says how to run it again; the phrase on its own, or as the whole argument of `/folder`, gets the card that sends to
+/// `/arca rotate`. Neither card has a place for the line: it is never repeated.
+fn blocked_card_key(trimmed: &str) -> &'static str {
+    if commands::has_long_free_argument(trimmed) && !commands::is_phrase_line(trimmed) {
+        "arca.long_argument_blocked"
+    } else {
+        "arca.phrase_in_chat"
+    }
 }
 
 /// What the card says when a rotation is given up (Ctrl+D on the phrase screen or on a question, a "no" to "change it now?"). In
