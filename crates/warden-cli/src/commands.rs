@@ -299,7 +299,7 @@ pub fn has_long_free_argument(input: &str) -> bool {
         ParseOutcome::Recognized(Command::SkillsAttach { source, .. }) => source.split_whitespace().count(),
         _ => 0,
     };
-    tokens >= PHRASE_LINE_TOKENS
+    tokens >= 11
 }
 
 /// Parses a provider `kind` the way a user would type it (matching the config file's own
