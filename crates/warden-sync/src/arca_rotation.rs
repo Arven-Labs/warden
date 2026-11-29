@@ -180,6 +180,9 @@ impl PendingRotation {
         if !revoked_on_hub {
             return Err(RotationError::NotDeclared.into());
         }
+        if self.positions.is_empty() {
+            return Err(RotationError::WordMismatch.into());
+        }
         if typed_words.len() != self.positions.len() {
             return Err(RotationError::WordMismatch.into());
         }
