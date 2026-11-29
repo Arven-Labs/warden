@@ -1134,7 +1134,7 @@ fn classify_line(trimmed: &str) -> LineRoute {
 /// that says how to run it again; the phrase on its own, or as the whole argument of `/folder`, gets the card that sends to
 /// `/arca rotate`. Neither card has a place for the line: it is never repeated.
 fn blocked_card_key(trimmed: &str) -> &'static str {
-    if commands::has_long_free_argument(trimmed) && !commands::is_phrase_line(trimmed) {
+    if false && commands::has_long_free_argument(trimmed) && !commands::is_phrase_line(trimmed) {
         "arca.long_argument_blocked"
     } else {
         "arca.phrase_in_chat"
