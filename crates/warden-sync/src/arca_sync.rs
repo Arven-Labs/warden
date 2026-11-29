@@ -1322,8 +1322,8 @@ mod tests {
         }
     }
 
-    /// The sign that tells a first attempt from a resume reads the headers of the store, so it does not depend on the key that made a
-    /// manifest or on whether the person acknowledged its epoch (`heads` does), and a doubt reads as a resume (a stop).
+    /// Only a stop (`Failed`) with nothing of the new epoch in the store becomes the refusal that says to make a new key (warden ADR
+    /// 0004); the other failures, and a stop with a manifest out, are returned as they came.
     #[test]
     fn only_a_stop_with_nothing_published_becomes_the_refusal_to_make_a_new_key() {
         use crate::arca_rotation::{Remedy, RotationError, RotationFailure};
@@ -1340,6 +1340,8 @@ mod tests {
         }
     }
 
+    /// The sign that tells a first attempt from a resume reads the headers of the store, so it does not depend on the key that made a
+    /// manifest or on whether the person acknowledged its epoch (`heads` does), and a doubt reads as a resume (a stop).
     #[tokio::test]
     async fn a_rotation_is_a_first_attempt_only_if_no_manifest_of_the_next_epoch_is_in_the_store() {
         use arca_core::crypto::seal;

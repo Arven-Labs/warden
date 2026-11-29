@@ -91,7 +91,8 @@ pub enum Remedy {
     ClassEmptied,
     /// No manifest of the new epoch is in the local store, so there is nothing to finish (warden ADR 0004, option 3): a resume by a
     /// typed phrase is refused, and so is a first attempt that stopped before its manifest was out. **A refusal**: nothing was
-    /// written. The way out is a new key (or, if the words are the key another device of the person already uses, pairing).
+    /// written (a first attempt that stopped may have left blobs that no manifest cites: inert, a new key seals others). The way out is
+    /// a new key (or, if the words are the key another device of the person already uses, pairing).
     NothingToResume,
 }
 
