@@ -452,7 +452,6 @@ pub const CATALOG: &[(&str, &str)] = &[
     // the plain loop (piped input)
     ("plain.greeting", "Warden — fale com ele abaixo (Ctrl+D ou 'exit' para sair)."),
     ("plain.error", "erro: {error}"),
-    ("plain.phrase_blocked", "Essa linha parece a frase de recuperação de 24 palavras, então não foi enviada ao modelo. Não a digite aqui, nem depois de /arca: neste modo não existe /arca rotate, só no terminal interativo (rode o warden num terminal, não com entrada por pipe)."),
     // warden bots
     ("bots.request_line", "{code}  {channel} {sender}{label}  expira em {minutes} min"),
     ("bots.reading_password", "lendo a senha"),
