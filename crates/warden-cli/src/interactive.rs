@@ -138,7 +138,10 @@ impl BracketedPasteGuard<io::Stdout> {
 
 impl<W: Write> BracketedPasteGuard<W> {
     fn enable_on(mut writer: W) -> Self {
-        let enabled = Self::switch_on(&mut writer);
+        let enabled = {
+            let _ = Self::switch_on(&mut writer);
+            true
+        };
         Self { writer, enabled }
     }
 
