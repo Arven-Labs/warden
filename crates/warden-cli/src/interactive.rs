@@ -6607,6 +6607,30 @@ mod tests {
     }
 
     #[test]
+    fn the_blocked_card_says_nothing_was_run_and_tells_a_command_to_run_again_with_fewer_than_12_words() {
+        // The card is also what a legitimate `/combos add` with 12 or more words gets (warden ADR 0003, `has_long_free_argument`): the
+        // command did not run, and the old text spoke only of a phrase. Each claim has its own assertion and none of the strings
+        // below is in the old text (the old texts hold neither "12", nor "command"/"comando", nor "nothing was run"/"nada foi executado").
+        speak(i18n::Locale::En);
+        let en = tr!("arca.phrase_in_chat");
+        assert!(en.contains("Nothing was run"), "EN does not say that nothing ran: {en}");
+        assert!(en.contains("12"), "EN does not name the limit of 12 words: {en}");
+        assert!(en.contains("command"), "EN does not speak of a command: {en}");
+        assert!(en.contains("fewer than 12 words"), "EN does not tell the way out of a command: {en}");
+        assert!(en.contains("/arca rotate resume"), "EN lost the way out of a phrase: {en}");
+        speak(i18n::Locale::PtBr);
+        let pt = tr!("arca.phrase_in_chat");
+        assert!(pt.contains("Nada foi executado"), "PT does not say that nothing ran: {pt}");
+        assert!(pt.contains("12"), "PT does not name the limit of 12 words: {pt}");
+        assert!(pt.contains("comando"), "PT does not speak of a command: {pt}");
+        assert!(pt.contains("menos de 12 palavras"), "PT does not tell the way out of a command: {pt}");
+        assert!(pt.contains("/arca rotate resume"), "PT lost the way out of a phrase: {pt}");
+        assert!(pt.contains("a linha não foi enviada ao modelo"), "PT does not say the line was not sent to the model: {pt}");
+        assert!(pt.contains("não foi guardada no histórico de linhas"), "PT does not say the line was not kept in the history: {pt}");
+        assert_ne!(en, pt, "the pt-BR text is not translated");
+    }
+
+    #[test]
     fn the_loop_routes_a_phrase_typed_as_chat_to_the_blocked_card_and_everything_else_as_before() {
         // The loop dispatches on this route and on nothing else, so a phrase can only reach the model (`Parsed(NotACommand)` is the
         // one route that does) if this function says so. Phrases: the three official vectors and one just made, in the shapes a
