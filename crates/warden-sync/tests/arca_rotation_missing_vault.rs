@@ -34,7 +34,7 @@ use arca_core::manifest::Manifest;
 use arca_core::object::ObjectKind;
 use arca_core::store::BlobStore;
 use warden_sync::arca_mode::{state_path_for, store_path_for};
-use warden_sync::arca_rotation::{PendingRotation, RotationError, RotationFailure};
+use warden_sync::arca_rotation::{PendingRotation, Remedy, RotationError, RotationFailure};
 use warden_sync::manifest::{load_secrets, SyncSecrets};
 use warden_sync::{ArweaveClient, SyncEngine};
 
@@ -287,9 +287,69 @@ async fn a_resume_with_nothing_published_is_refused_and_writes_nothing() {
     let after = device.store_view(&premise.old_key, &other_key).await;
     let failure = result.as_ref().expect_err(&format!("the resume was accepted, and the store now holds (epoch, files): {after:?}"));
     assert!(matches!(failure.error, RotationError::Refused(_)), "expected a refusal (nothing was written), got {failure:?}");
+    assert_eq!(failure.remedy, Some(Remedy::NothingToResume), "the refusal is the one of this rule, not another one: {failure:?}");
     assert_eq!(after, vec![(0, vec!["note.md".to_string()])], "the refusal left a manifest behind");
     assert_eq!(std::fs::read(device.base.join("sync_secrets.json")).unwrap(), premise.secrets_bytes, "the saved key or epoch changed");
     assert_eq!(device.folder_pointer(), premise.folder_pointer, "the folder pointer moved");
     assert_eq!(device.state_bytes(), premise.state_bytes, "the anti-rollback state file changed");
     assert_eq!(device.listing(), premise.listing, "files or folders appeared or vanished under the device's folder");
+}
+
+/// The order the refusal promises: it comes before the engine opens and before the vault folder could be created, so over a folder
+/// that is gone a typed phrase gets THIS refusal (not the emptied-folder one) and no folder appears (warden ADR 0004, option 3).
+#[tokio::test]
+async fn a_resume_with_nothing_published_over_a_folder_that_is_gone_is_this_refusal_and_creates_no_folder() {
+    let device = device_in_arca_mode("resume-folder-gone").await;
+    std::fs::remove_dir_all(device.vault()).unwrap();
+    assert!(!device.vault().exists(), "premise: the vault folder is gone when the resume is called");
+    let premise = assert_first_attempt_premise(&device).await;
+    let other = PendingRotation::generate().unwrap();
+    let other_phrase = other.phrase().unwrap().expose().to_string();
+    let other_key = VaultKey::from_phrase(&other_phrase).unwrap();
+
+    let result = PendingRotation::from_phrase(&other_phrase).unwrap().confirm_detailed(&[], true, &device.engine, 100).await;
+
+    let after = device.store_view(&premise.old_key, &other_key).await;
+    let failure = result.as_ref().expect_err(&format!("the resume was accepted, and the store now holds (epoch, files): {after:?}"));
+    assert_eq!(failure.remedy, Some(Remedy::NothingToResume), "not the refusal of the emptied folder: {failure:?}");
+    assert!(!device.vault().exists(), "the refusal created the vault folder");
+    assert_eq!(after, vec![(0, vec!["note.md".to_string()])]);
+    assert_eq!(std::fs::read(device.base.join("sync_secrets.json")).unwrap(), premise.secrets_bytes, "the saved key or epoch changed");
+}
+
+/// A failure BEFORE anything is published (here a vault folder the scan cannot read, on a vault whose head lists no file, so the
+/// emptied-folder check steps aside and the engine meets the folder itself) wrote nothing, so the way out is a new key, not "type the
+/// same 24 words": a resume of it would be refused (`NothingToResume`) with nothing to finish. It must come back as that refusal and
+/// not as a stop half way (`Failed`), whose text sends the person to the resume. Unix only (a mode that denies the read).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failure_before_anything_is_published_is_a_refusal_and_does_not_send_the_person_to_a_resume_that_would_be_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let device = device("fails-before-publish");
+    device.engine.init_fresh().unwrap();
+    device.engine.arca_enable_after_pull(false, false, 7).await.unwrap();
+    let old_key = VaultKey::from_bytes(device.secrets().vault_key);
+    let secrets_before = std::fs::read(device.base.join("sync_secrets.json")).unwrap();
+    let locked = device.vault().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let pending = PendingRotation::generate().unwrap();
+    let phrase = pending.phrase().unwrap().expose().to_string();
+    let new_key = VaultKey::from_phrase(&phrase).unwrap();
+    let words: Vec<String> = pending.positions().iter().map(|position| phrase.split(' ').nth(position - 1).unwrap().to_string()).collect();
+    let typed: Vec<&str> = words.iter().map(String::as_str).collect();
+    let first = pending.confirm_detailed(&typed, true, &device.engine, 100).await;
+    let resumed = PendingRotation::from_phrase(&phrase).unwrap().confirm_detailed(&[], true, &device.engine, 101).await;
+    // Put the mode back before anything walks the folder again (the helpers below, and the drop of the test).
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let after = device.store_view(&old_key, &new_key).await;
+    let first_failure = first.as_ref().expect_err(&format!("the first attempt was accepted, and the store now holds (epoch, files): {after:?}"));
+    assert!(matches!(first_failure.error, RotationError::Refused(_)), "a failure before the manifest is out wrote nothing, so it is a refusal, not a stop half way: {first_failure:?}");
+    assert_eq!(first_failure.remedy, Some(Remedy::NothingToResume), "{first_failure:?}");
+    let resumed_failure = resumed.as_ref().expect_err("the resume was accepted");
+    assert_eq!(resumed_failure.remedy, Some(Remedy::NothingToResume), "the resume of a rotation that published nothing is refused, and says so: {resumed_failure:?}");
+    assert_eq!(after, vec![(0, Vec::<String>::new())], "nothing of the new epoch is in the store");
+    assert_eq!(std::fs::read(device.base.join("sync_secrets.json")).unwrap(), secrets_before, "the saved key or epoch changed");
 }
