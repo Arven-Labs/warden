@@ -7586,11 +7586,40 @@ mod tests {
         assert_key_untouched(&device, &before, "a resume with nothing published");
         // The core's English hint is not repeated: only its cause stays, so the card is in the CLI's own words.
         assert!(!cause.contains(Remedy::NothingToResume.hint()), "{cause}");
-        for (locale, forbidden) in [(i18n::Locale::En, "rotate resume again"), (i18n::Locale::PtBr, "rotate resume de novo")] {
+        for locale in [i18n::Locale::En, i18n::Locale::PtBr] {
             speak(locale);
             let text = nothing_to_resume_lines(cause, true).join("\n");
-            assert!(text.contains("/arca rotate") && !text.contains(forbidden), "{locale:?}: {text}");
-            assert!(!text.contains(&other_phrase), "the card never shows the phrase: {text}");
+            // Never the command that was just refused, in any form ("run it again" or not): the way out is another command.
+            assert!(!text.contains("rotate resume"), "{locale:?}: {text}");
+            assert!(text.contains("/arca rotate.") && text.contains("/arca swap offer"), "{locale:?}: {text}");
+        }
+    }
+
+    /// A first try (a key just made, `/arca rotate`) that fails before anything is published, here a vault folder the scan cannot read on
+    /// a vault whose head lists no file: the outcome carries the REAL cause of the failure (not an empty text, not the core's English
+    /// hint), and the card for it says so and never sends the person to a resume. Unix only (a mode that denies the read).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_first_try_that_fails_before_publishing_carries_its_real_cause_and_never_sends_to_a_resume() {
+        use std::os::unix::fs::PermissionsExt;
+        let device = arca_device("rotate-fails-before-publishing", true, false);
+        assert_eq!(arca_on_run(&device.engine, Some("s"), 1).await, ArcaOn::Done { needs_reload: false });
+        let before = secrets_of(&device);
+        let locked = device.base.join("vault").join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let pending = PendingRotation::generate().unwrap();
+        let words = words_asked(&pending);
+        let outcome = arca_rotate_run(&device.engine, pending, &words, Some("y"), Some("y"), 7).await;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ArcaRotate::NothingToResume(cause) = &outcome else { panic!("expected nothing to resume, got {outcome:?}") };
+        assert!(cause.contains("starting the new key epoch"), "the real cause stays: {cause}");
+        assert!(!cause.contains(Remedy::NothingToResume.hint()), "{cause}");
+        assert_key_untouched(&device, &before, "a first try that failed before publishing");
+        for locale in [i18n::Locale::En, i18n::Locale::PtBr] {
+            speak(locale);
+            let text = nothing_to_resume_lines(cause, false).join("\n");
+            assert!(text.contains(cause.as_str()) && !text.contains("rotate resume"), "{locale:?}: {text}");
         }
     }
 
@@ -7606,13 +7635,13 @@ mod tests {
         // `/arca rotate resume`: the cause is always the same sentence of the core, so it is not shown; nothing says "discarded" (no phrase was shown).
         speak(i18n::Locale::En);
         let resume = nothing_to_resume_lines(cause, true).join("\n");
-        assert!(!resume.contains(cause) && !resume.contains("discarded") && resume.contains("pair this device"), "{resume}");
+        assert!(!resume.contains(cause) && !resume.contains("discarded") && resume.contains("/arca swap offer") && !resume.contains("has been published"), "{resume}");
         // `/arca rotate`: a first try that failed before publishing: the real cause, the phrase void, another `/arca rotate`.
         let first = nothing_to_resume_lines(cause, false).join("\n");
         assert!(first.contains(cause) && first.contains("discarded") && first.contains("run /arca rotate again") && !first.contains("resume again"), "{first}");
         speak(i18n::Locale::PtBr);
         let resume_pt = nothing_to_resume_lines(cause, true).join("\n");
-        assert!(!resume_pt.contains(cause) && !resume_pt.contains("descartada") && resume_pt.contains("pareie este dispositivo"), "{resume_pt}");
+        assert!(!resume_pt.contains(cause) && !resume_pt.contains("descartada") && resume_pt.contains("/arca swap offer") && !resume_pt.contains("foi publicada"), "{resume_pt}");
         let first_pt = nothing_to_resume_lines(cause, false).join("\n");
         assert!(first_pt.contains(cause) && first_pt.contains("descartada") && first_pt.contains("rode /arca rotate de novo") && !first_pt.contains("retomar de novo"), "{first_pt}");
     }
