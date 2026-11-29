@@ -81,7 +81,7 @@ use warden_sync::arca_pairing::{HubAccess, PendingOffer};
 use warden_sync::arca_sync::{is_auth_rejected, ArcaSyncReport, PendingEpoch};
 use warden_sync::arca_key_swap::{run_grant_replacing, run_replace_key, KeySwapError};
 use warden_sync::arca_pairing_flow::{run_grant, run_offer, Ask, FlowError, PairingPrompts, Shown, Wait};
-use warden_sync::arca_rotation::{PendingRotation, RotationError};
+use warden_sync::arca_rotation::{PendingRotation, Remedy, RotationError};
 
 use crate::commands::{self, Command, ParseOutcome};
 use crate::{i18n, tr};
@@ -4119,6 +4119,9 @@ enum ArcaRotate {
     Cancelled,
     Done,
     Refused(RotationError),
+    /// A refusal with `Remedy::NothingToResume` (warden ADR 0004): no manifest of a new key is in the local store, so there is nothing
+    /// to resume. The text is the cause the core gave, without its English hint; it says what to do in the CLI's own words.
+    NothingToResume(String),
 }
 
 /// The part of a rotation that writes: it goes through `PendingRotation::confirm`, which checks the declaration and the words
@@ -4132,9 +4135,18 @@ async fn arca_rotate_run(engine: &warden_sync::SyncEngine, pending: PendingRotat
         return ArcaRotate::Cancelled;
     }
     let typed: Vec<&str> = typed_words.iter().map(String::as_str).collect();
-    match pending.confirm(&typed, declared, engine, now_ms).await {
+    match pending.confirm_detailed(&typed, declared, engine, now_ms).await {
         Ok(()) => ArcaRotate::Done,
-        Err(error) => ArcaRotate::Refused(error),
+        Err(failure) if failure.remedy == Some(Remedy::NothingToResume) => {
+            let text = match &failure.error {
+                RotationError::Refused(text) => text.clone(),
+                other => other.to_string(),
+            };
+            // The core's text is "<cause>; <hint in English>"; the terminal says the hint in its own words, so only the cause stays.
+            let cause = text.split_once(&format!("; {}", Remedy::NothingToResume.hint())).map_or(text.as_str(), |(cause, _)| cause);
+            ArcaRotate::NothingToResume(cause.to_string())
+        }
+        Err(failure) => ArcaRotate::Refused(failure.error),
     }
 }
 
@@ -4162,6 +4174,19 @@ fn rotation_error_lines(error: &RotationError, resuming: bool) -> Vec<String> {
         lines.push(tr!("arca.rotate_discarded"));
     }
     lines
+}
+
+/// What the terminal says when nothing was published (warden ADR 0004, `Remedy::NothingToResume`). In `/arca rotate resume` the
+/// words the person typed complete nothing: the core's cause is always the same sentence, so it is not shown, and the way out is
+/// to make a new key or, if the words are the key of another device, to pair (the generic `rotate_refused` would say "run
+/// /arca rotate resume again", which is refused again). In `/arca rotate` it is a first try that failed before publishing: the
+/// cause is shown, the phrase that was shown is void, and the way out is another `/arca rotate`.
+fn nothing_to_resume_lines(cause: &str, resuming: bool) -> Vec<String> {
+    if resuming {
+        vec![tr!("arca.rotate_nothing_to_resume")]
+    } else {
+        vec![tr!("arca.rotate_failed_before_publishing", why = cause), tr!("arca.rotate_discarded")]
+    }
 }
 
 /// The card of a rotation that worked: whether the new epoch reached the hub. A rotation writes only on this computer; the normal
@@ -4372,6 +4397,7 @@ async fn finish_arca_rotate(terminal: &mut CliTerminal, engine: &warden_sync::Sy
     match outcome {
         ArcaRotate::Cancelled => rotation_cancelled_card(terminal, resuming),
         ArcaRotate::Refused(error) => render_message_card(terminal, "arca", error_style(), rotation_error_lines(&error, resuming).into_iter().map(|line| (line, error_style())).collect()),
+        ArcaRotate::NothingToResume(cause) => render_message_card(terminal, "arca", error_style(), nothing_to_resume_lines(&cause, resuming).into_iter().map(|line| (line, error_style())).collect()),
         ArcaRotate::Done => {
             let _ = render_message_card(terminal, "arca", accent_style(), vec![(tr!("arca.rotate_sending"), Style::default())]);
             let sent = match send_the_new_epoch(terminal, engine).await {
@@ -7545,6 +7571,50 @@ mod tests {
         let after = secrets_of(&device);
         assert_ne!(after.vault_key, before.vault_key, "the saved key changed");
         assert_eq!(after.key_epoch, 1);
+    }
+
+    /// Warden ADR 0004: a resume with no manifest of a new key in the store is "nothing to resume", not the generic refusal whose text
+    /// says to run `/arca rotate resume` again (which would be refused again).
+    #[tokio::test]
+    async fn a_resume_with_nothing_published_is_nothing_to_resume_and_never_says_to_resume_again() {
+        let device = device_in_arca_mode("rotate-resume-nothing").await;
+        let before = secrets_of(&device);
+        let other_phrase = PendingRotation::generate().unwrap().phrase().unwrap().expose().to_string();
+        let pending = PendingRotation::from_phrase(&other_phrase).unwrap();
+        let outcome = arca_rotate_run(&device.engine, pending, &[], Some("y"), Some("y"), 8).await;
+        let ArcaRotate::NothingToResume(cause) = &outcome else { panic!("expected nothing to resume, got {outcome:?}") };
+        assert_key_untouched(&device, &before, "a resume with nothing published");
+        // The core's English hint is not repeated: only its cause stays, so the card is in the CLI's own words.
+        assert!(!cause.contains(Remedy::NothingToResume.hint()), "{cause}");
+        for (locale, forbidden) in [(i18n::Locale::En, "rotate resume again"), (i18n::Locale::PtBr, "rotate resume de novo")] {
+            speak(locale);
+            let text = nothing_to_resume_lines(cause, true).join("\n");
+            assert!(text.contains("/arca rotate") && !text.contains(forbidden), "{locale:?}: {text}");
+            assert!(!text.contains(&other_phrase), "the card never shows the phrase: {text}");
+        }
+    }
+
+    #[test]
+    fn the_nothing_to_resume_cards_say_what_to_do_in_both_languages_and_show_the_cause_only_for_a_first_try() {
+        for locale in [i18n::Locale::En, i18n::Locale::PtBr] {
+            speak(locale);
+            for key in ["arca.rotate_nothing_to_resume", "arca.rotate_failed_before_publishing"] {
+                assert_ne!(tr!(key), key, "{key} is missing from the catalog of {locale:?}");
+            }
+        }
+        let cause = "the vault folder cannot be read";
+        // `/arca rotate resume`: the cause is always the same sentence of the core, so it is not shown; nothing says "discarded" (no phrase was shown).
+        speak(i18n::Locale::En);
+        let resume = nothing_to_resume_lines(cause, true).join("\n");
+        assert!(!resume.contains(cause) && !resume.contains("discarded") && resume.contains("pair this device"), "{resume}");
+        // `/arca rotate`: a first try that failed before publishing: the real cause, the phrase void, another `/arca rotate`.
+        let first = nothing_to_resume_lines(cause, false).join("\n");
+        assert!(first.contains(cause) && first.contains("discarded") && first.contains("run /arca rotate again") && !first.contains("resume again"), "{first}");
+        speak(i18n::Locale::PtBr);
+        let resume_pt = nothing_to_resume_lines(cause, true).join("\n");
+        assert!(!resume_pt.contains(cause) && !resume_pt.contains("descartada") && resume_pt.contains("pareie este dispositivo"), "{resume_pt}");
+        let first_pt = nothing_to_resume_lines(cause, false).join("\n");
+        assert!(first_pt.contains(cause) && first_pt.contains("descartada") && first_pt.contains("rode /arca rotate de novo") && !first_pt.contains("retomar de novo"), "{first_pt}");
     }
 
     // ---------- `/arca on` ----------
