@@ -6,6 +6,14 @@
 
 ---
 
+### 2026-11-29 — rodada 15 do P-49 no Warden: o cartão do bloqueio diz que nada rodou, e o `Drop` do guard do bracketed paste tem teste (warden#328 e #332, mesclados; o detalhe está no `SESSIONS.md` da arca, Sessão 143)
+
+- **warden#328** (CI verde em `dff0a545`, mesclado como `57c01af8`): o texto de `arca.phrase_in_chat` (en e pt-BR) diz "Nada foi executado" e aconselha, para um comando, rodar de novo com menos de 12 palavras no argumento (limiar lido em `commands.rs`, `>= PHRASE_LINE_TOKENS`). O ADR 0003 ganhou uma "Atualização" (o item "Cartão" deixou de valer). Provas: o controle (#329) caiu na 1ª asserção; duas mutações (sem "not shown here" no EN, sem "não aparece aqui" no PT) derrubaram só o teste novo.
+- **warden#332** (CI verde em `33912e98`, mesclado como `105980a2`): `BracketedPasteGuard` virou genérico sobre o writer (seam; `enable()` segue chamando `io::stdout()`), com 6 testes em memória: ligar, desligar uma vez e descarregado (flush), `?`-return, pânico com unwinding, writer que recusa o "ligar" e writer que recusa o "desligar" (o `let _ =` engole). 4 mutações pegas pelo nome (sem o "desligar": 4 testes; `enabled` sempre `true`: 1; `queue!` no lugar de `execute!`: 3, pelo flush; `.unwrap()` no `Drop`: 1, sem abort).
+- **Sem prova:** o laço do REPL despachar o cartão e dar `continue` (decisão do dono: "ligação sem prova", testar pede refator do terminal ou pty com dependência nova); `read_phrase_field` manter o guard vivo (`let _ =` no lugar de `let _bracketed_paste =`); o terminal real sair do modo; o ramo `cfg(not(unix))`.
+
+---
+
 ### 2026-11-29 — rodada 14 do P-49 no Warden: o ADR 0003 implementado (argumento de 12 ou mais tokens fora do histórico e do cartão) e o e2e de `on:false` (warden#319 e #317, mesclados; o detalhe está no `SESSIONS.md` da arca, Sessão 142)
 
 - **warden#319** (CI verde em `aca08b12`, mesclado como `c19c0584`): `commands::has_long_free_argument` vale para `/folder`, `/combos add` e `/skills attach` com 12 ou mais tokens **do argumento** (o id de `/combos add`, a skill e o arquivo de `/skills attach` não contam); `keep_in_history`, `classify_line` (cartão fixo `arca.phrase_in_chat`, o comando não roda) e `load_history` a usam. **Só vale com espaço entre as palavras**: 24 palavras coladas por vírgula, hífen ou ZWSP sem espaço são 1 token e passam (risco aceito pelo dono, teste de caracterização). Não cobre chat nem `run_plain`. Corrige no ADR 0003 a frase "cobre vírgula" e o piso efetivo.
