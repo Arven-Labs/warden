@@ -122,24 +122,41 @@ impl Drop for RawModeGuard {
 /// that wrapped a paste in the markers there could deliver them as keys. There, and on a terminal that does not know the
 /// sequence, nothing changes: a paste is typed key by key, as before. A terminal that refuses the command (`execute!` fails)
 /// leaves the guard off.
-struct BracketedPasteGuard {
+///
+/// The guard owns the writer it sends the two commands to (`enable` hands it the stdout), so that a test can give it a writer in
+/// memory and read what the drop wrote.
+struct BracketedPasteGuard<W: Write> {
+    writer: W,
     enabled: bool,
 }
 
-impl BracketedPasteGuard {
+impl BracketedPasteGuard<io::Stdout> {
     fn enable() -> Self {
-        #[cfg(unix)]
-        let enabled = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste).is_ok();
-        #[cfg(not(unix))]
-        let enabled = false;
-        Self { enabled }
+        Self::enable_on(io::stdout())
     }
 }
 
-impl Drop for BracketedPasteGuard {
+impl<W: Write> BracketedPasteGuard<W> {
+    fn enable_on(mut writer: W) -> Self {
+        let enabled = Self::switch_on(&mut writer);
+        Self { writer, enabled }
+    }
+
+    #[cfg(unix)]
+    fn switch_on(writer: &mut W) -> bool {
+        crossterm::execute!(writer, crossterm::event::EnableBracketedPaste).is_ok()
+    }
+
+    #[cfg(not(unix))]
+    fn switch_on(_writer: &mut W) -> bool {
+        false
+    }
+}
+
+impl<W: Write> Drop for BracketedPasteGuard<W> {
     fn drop(&mut self) {
         if self.enabled {
-            let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableBracketedPaste);
+            let _ = crossterm::execute!(&mut self.writer, crossterm::event::DisableBracketedPaste);
         }
     }
 }
