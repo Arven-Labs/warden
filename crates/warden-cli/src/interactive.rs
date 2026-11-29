@@ -7593,4 +7593,115 @@ mod tests {
             assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
         }
     }
+
+    /// `BracketedPasteGuard`: what it writes, and above all that the drop turns the mode off again on every way out (a terminal left
+    /// in bracketed paste would hand the next paste in the user's shell over wrapped in the markers). Unix only, like the guard.
+    #[cfg(unix)]
+    mod bracketed_paste_guard {
+        use super::*;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        /// What crossterm 0.29 writes for `EnableBracketedPaste` (`src/event.rs:426`, `csi!("?2004h")`).
+        const ON: &[u8] = b"\x1b[?2004h";
+        /// What crossterm 0.29 writes for `DisableBracketedPaste` (`src/event.rs:446`, `csi!("?2004l")`).
+        const OFF: &[u8] = b"\x1b[?2004l";
+
+        /// A writer in memory the test keeps a handle of, because the guard owns the one it is given.
+        #[derive(Clone, Default)]
+        struct Wire(Rc<RefCell<Vec<u8>>>);
+
+        impl Wire {
+            fn written(&self) -> Vec<u8> {
+                self.0.borrow().clone()
+            }
+        }
+
+        impl Write for Wire {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.0.borrow_mut().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        /// A writer that refuses every write, but keeps what it was offered: "nothing was written" is then "nothing was offered".
+        #[derive(Clone, Default)]
+        struct Refusing {
+            offered: Rc<RefCell<Vec<u8>>>,
+        }
+
+        impl Write for Refusing {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.offered.borrow_mut().extend_from_slice(buf);
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, "terminal gone"))
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        fn step_that_fails() -> Result<(), String> {
+            Err("the step failed".to_owned())
+        }
+
+        /// The shape of `read_phrase_field`: the guard is made, then a `?` can leave the function before its end.
+        fn field_that_leaves_early(wire: &Wire) -> Result<(), String> {
+            let _guard = BracketedPasteGuard::enable_on(wire.clone());
+            step_that_fails()?;
+            Ok(())
+        }
+
+        #[test]
+        fn making_the_guard_turns_the_mode_on_and_nothing_else_until_it_drops() {
+            let wire = Wire::default();
+            let guard = BracketedPasteGuard::enable_on(wire.clone());
+            assert!(guard.enabled);
+            assert_eq!(wire.written(), ON);
+            drop(guard);
+        }
+
+        #[test]
+        fn dropping_the_guard_turns_the_mode_off_once_after_it_was_turned_on() {
+            let wire = Wire::default();
+            let guard = BracketedPasteGuard::enable_on(wire.clone());
+            drop(guard);
+            assert_eq!(wire.written(), [ON, OFF].concat());
+        }
+
+        #[test]
+        fn leaving_the_function_by_a_question_mark_return_turns_the_mode_off() {
+            let wire = Wire::default();
+            let result = field_that_leaves_early(&wire);
+            assert_eq!(result, Err("the step failed".to_owned()));
+            assert_eq!(wire.written(), [ON, OFF].concat());
+        }
+
+        #[test]
+        fn a_panic_that_unwinds_through_the_guard_turns_the_mode_off() {
+            let wire = Wire::default();
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _guard = BracketedPasteGuard::enable_on(wire.clone());
+                panic!("the field panicked");
+            }));
+            assert!(outcome.is_err());
+            assert_eq!(wire.written(), [ON, OFF].concat());
+        }
+
+        /// The case that does not follow the others: the terminal refused the command, so the mode never went on, and the drop must
+        /// not send the "off" either (the guard is off: `enabled` is false and no byte is written for it).
+        #[test]
+        fn a_writer_that_refuses_the_on_leaves_the_guard_off_and_the_drop_silent() {
+            let refusing = Refusing::default();
+            let guard = BracketedPasteGuard::enable_on(refusing.clone());
+            assert!(!guard.enabled);
+            assert_eq!(*refusing.offered.borrow(), ON);
+            drop(guard);
+            assert_eq!(*refusing.offered.borrow(), ON);
+        }
+    }
 }
