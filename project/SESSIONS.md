@@ -6,6 +6,15 @@
 
 ---
 
+### 2026-11-29 — rodada 14 do P-49 no Warden: o ADR 0003 implementado (argumento de 12 ou mais tokens fora do histórico e do cartão) e o e2e de `on:false` (warden#319 e #317, mesclados; o detalhe está no `SESSIONS.md` da arca, Sessão 142)
+
+- **warden#319** (CI verde em `aca08b12`, mesclado como `c19c0584`): `commands::has_long_free_argument` vale para `/folder`, `/combos add` e `/skills attach` com 12 ou mais tokens **do argumento** (o id de `/combos add`, a skill e o arquivo de `/skills attach` não contam); `keep_in_history`, `classify_line` (cartão fixo `arca.phrase_in_chat`, o comando não roda) e `load_history` a usam. **Só vale com espaço entre as palavras**: 24 palavras coladas por vírgula, hífen ou ZWSP sem espaço são 1 token e passam (risco aceito pelo dono, teste de caracterização). Não cobre chat nem `run_plain`. Corrige no ADR 0003 a frase "cobre vírgula" e o piso efetivo.
+- **warden#317** (CI verde em `09469a2c`, mesclado como `f8faf3df`): teste e2e de que, com o modo desligado, `rotationHalfDone` não mostra a linha de pausa nem o bloco de rotação (fecha o T3).
+- **Provas**: 6 mutações no #319 (`>=`→`>`, limiar 11, `keep_in_history`, `classify_line`, `refused_a_phrase`, `/skills attach`) e 1 no #317 (sem `status.on`), todas pegas por teste, pelo nome. Sem prova: o laço do REPL despachar o cartão e dar `continue`.
+- **Abertas, de decisão do dono**: o cartão `arca.phrase_in_chat` não diz que o comando não rodou (falso alarme para `/combos add` com 12 ou mais provedores); palavras coladas sem espaço; chat e `run_plain`.
+
+---
+
 ### 2026-11-29 — rodada 13 do P-49 no Warden: a frase de 24 palavras em `/folder` e no laço simples, e o botão Cancelar no passo inicial do desktop (warden#302 e #304, mesclados; o detalhe está no `SESSIONS.md` da arca, Sessão 141)
 
 - **warden#304** (CI verde em `34716198`, mesclado como `7e8b4feb`): `commands::is_phrase_line` vale para a frase sozinha e para `/folder <frase>` (a frase perfeita: 24 palavras BIP-39 com checksum válido); `classify_line`, `keep_in_history` e `load_history` a usam, então a linha não vai ao histórico, ao modelo nem ao cartão `folder.missing`, e uma linha antiga do arquivo é apagada. `run_plain` (stdin sem TTY) ganhou `classify_plain_line` e recusa a frase **sozinha** com o texto próprio `plain.phrase_blocked` (o do REPL aconselhava `/arca rotate`, que não existe nesse modo). **Isto corrige a linha "`/folder <frase>` e `run_plain` sem guarda" do #242, só para a frase perfeita.**
