@@ -89,6 +89,10 @@ pub enum Remedy {
     /// A resume found a class that the already published manifest has, empty in the folder (arca `ClassEmptied`; only reachable when
     /// a manifest of the new epoch is out). **A stop, not a refusal**: put a file of that class back and finish with the SAME 24 words.
     ClassEmptied,
+    /// A resume by a typed phrase found no manifest of the new epoch in the local store, so no earlier attempt published anything
+    /// and there is nothing to finish (warden ADR 0004, option 3). **A refusal**: nothing was written. The typed words were never
+    /// the key of this vault; make a new key instead.
+    NothingToResume,
 }
 
 impl Remedy {
@@ -101,6 +105,7 @@ impl Remedy {
             Remedy::StorageChanged => "the storage no longer continues the history this device accepted: check the hub or folder it syncs with before trying again (a new key does not fix it). Do not delete state files to get around it: that turns off the protection against the storage going back in time",
             Remedy::NeedsRepair => "something this device needs cannot be used (the arca's state or journal file is damaged, a manifest in the local storage cannot be read, the logins folder is not usable, or no next key epoch exists): this screen cannot fix it, and a new key does not either. Do not delete state files to get around it: that turns off the protection against the storage going back in time",
             Remedy::ClassEmptied => "a class that the already published manifest has is empty in the folder (it can be the logins class, not only the vault): put back ALL the files of that class that you did not mean to delete, only files that were there when the change started (for example from the trash) and NEVER an old backup as a whole, because files deleted on purpose would come back and be published to every device, credentials included. One file is only the minimum the program demands: the rest would be published as removed on every device. Then finish with the SAME 24 words (a new key would meet the epoch already published). If you emptied it on purpose: put any one file back, finish the change with the same 24 words, and only then delete it and sync",
+            Remedy::NothingToResume => "no earlier attempt published a new key, so there is nothing to finish and these 24 words were never the key of this vault: do not use them. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (a phrase you wrote down for the interrupted attempt is not needed any more)",
         }
     }
 }
@@ -149,8 +154,10 @@ impl PendingRotation {
         Ok(PendingRotation { key, positions: draw_positions() })
     }
 
-    /// Resumes a rotation that stopped half way (or rotates to a phrase the person already has): the 24 words typed are the
-    /// confirmation, so no positions are asked.
+    /// Resumes a rotation that stopped half way: the 24 words typed are the confirmation, so no positions are asked. It only works
+    /// when an earlier attempt already published the manifest of the new epoch; with none in the local store `confirm_detailed` is
+    /// refused (`Remedy::NothingToResume`, warden ADR 0004), because the words would not be the key of anything yet. It no longer
+    /// rotates to "a phrase the person already has" (no screen offered that).
     pub fn from_phrase(phrase: &str) -> Result<PendingRotation, RotationError> {
         let key = VaultKey::from_phrase(phrase).map_err(|_| RotationError::BadPhrase)?;
         Ok(PendingRotation { key, positions: Vec::new() })
@@ -190,7 +197,8 @@ impl PendingRotation {
                 return Err(RotationError::WordMismatch.into());
             }
         }
-        engine.arca_rotate_to(&self.key, now_ms).await
+        // No positions means the whole phrase was typed (`from_phrase`): a resume, not a rotation this device just generated.
+        engine.arca_rotate_to(&self.key, self.positions.is_empty(), now_ms).await
     }
 }
 
@@ -221,7 +229,7 @@ fn draw_positions() -> Vec<usize> {
 mod tests {
     use super::*;
 
-    const REMEDIES: [Remedy; 6] = [Remedy::SameKey, Remedy::Busy, Remedy::SyncFirst, Remedy::StorageChanged, Remedy::NeedsRepair, Remedy::ClassEmptied];
+    const REMEDIES: [Remedy; 7] = [Remedy::SameKey, Remedy::Busy, Remedy::SyncFirst, Remedy::StorageChanged, Remedy::NeedsRepair, Remedy::ClassEmptied, Remedy::NothingToResume];
 
     #[test]
     fn a_newer_epoch_says_what_to_do_for_each_of_its_two_causes() {
@@ -254,7 +262,8 @@ mod tests {
     /// that is dropped) fails here, and a new remedy is a compile error in `hint` until it is written down here too.
     #[test]
     fn each_remedy_says_exactly_what_resolves_it() {
-        let expected: [(Remedy, &str); 6] = [
+        let expected: [(Remedy, &str); 7] = [
+            (Remedy::NothingToResume, "no earlier attempt published a new key, so there is nothing to finish and these 24 words were never the key of this vault: do not use them. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (a phrase you wrote down for the interrupted attempt is not needed any more)"),
             (Remedy::SameKey, "that key is already the one in use: if you were finishing a change, it is already done. If an earlier change stopped half way with ANOTHER phrase, type the 24 words of that one (a new key meets the epoch already published). Otherwise make a new key"),
             (Remedy::Busy, "another program is using this vault's folder or Warden's sync state: close it and try again in a while (a new key is not needed)"),
             (Remedy::SyncFirst, "run a sync first: it joins diverging copies and finishes an interrupted apply; then try again (a new key is not needed)"),
