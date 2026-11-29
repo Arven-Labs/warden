@@ -275,9 +275,25 @@ pub fn is_phrase_line(input: &str) -> bool {
     is_bare_phrase(input) || matches!(parse_command(input), ParseOutcome::Recognized(Command::FolderSet(path)) if is_bare_phrase(&path))
 }
 
-/// Skeleton (warden ADR 0003): the rule is not written yet, so nothing is "long" and the tests that fix it fail by assertion.
-pub fn has_long_free_argument(_input: &str) -> bool {
-    false
+/// Whether a submitted line is one of the three commands that take "the rest of the line" (`/folder <path>`, `/combos add <id>
+/// <members...>`, `/skills attach <skill> <file> <source...>`, see `parse_command`) with 12 or more tokens (`PHRASE_LINE_TOKENS`)
+/// in that rest: the path, the members, the source. The REPL keeps such a line out of the line history (saved in clear text), out of
+/// the history on load, and never runs the command, whose error cards repeat the argument (warden ADR 0003). The rule looks at the
+/// size and not at the words, so a phrase with a typo, quotes, commas, a byte order mark or zero-width spaces glued to the words (all
+/// of which make `is_phrase_line` false) is caught as well. It is a floor under `is_phrase_line`, not a replacement.
+///
+/// The tokens are the ones `parse_command` makes (`split_whitespace`, the Unicode White_Space property: it has the no-break space but
+/// neither U+FEFF nor U+200B), so the case of the command, tabs and runs of spaces do not matter. Limit of the rule: words joined by
+/// a zero-width space and no space at all are one token. Chat, another command and a line the parser refuses are never "long
+/// arguments" here (the last is `may_hold_a_phrase`'s business; chat is outside the decision).
+pub fn has_long_free_argument(input: &str) -> bool {
+    let tokens = match parse_command(input) {
+        ParseOutcome::Recognized(Command::FolderSet(path)) => path.split_whitespace().count(),
+        ParseOutcome::Recognized(Command::CombosAdd(_, members)) => members.len(),
+        ParseOutcome::Recognized(Command::SkillsAttach { source, .. }) => source.split_whitespace().count(),
+        _ => 0,
+    };
+    tokens >= PHRASE_LINE_TOKENS
 }
 
 /// Parses a provider `kind` the way a user would type it (matching the config file's own

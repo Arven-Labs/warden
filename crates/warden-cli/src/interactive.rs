@@ -367,7 +367,8 @@ enum HistoryScrub {
     /// A line that is, by itself, a valid phrase was erased from the file: the phrase on its own, or `/folder <valid phrase>` (the
     /// whole argument of `/folder`), both `commands::is_phrase_line`.
     BarePhrase,
-    /// A line that may hold a phrase (`may_hold_a_phrase`) was erased from the file, and none of the erased lines is a phrase by
+    /// A line that may hold a phrase (`may_hold_a_phrase`, or `/folder`, `/combos add`, `/skills attach` with 12 or more tokens of
+    /// argument: `has_long_free_argument`) was erased from the file, and none of the erased lines is a phrase by
     /// itself (`is_phrase_line` is false for all of them). That includes `/arca rotate resume <24 words>`: the line has a prefix, so
     /// `is_phrase_line` is false for it, but it very likely is the phrase. The card for this state is the doubtful one: it still says to treat the phrase as exposed if it was
     /// one. A line with a BOM (U+FEFF) before the words, or with a loose `\r` among them, is not something `is_bare_phrase` is
@@ -1069,9 +1070,11 @@ async fn read_line(line_history: &mut Vec<String>, terminal: &mut CliTerminal) -
 /// Whether a submitted line may go into the line history, which is saved in clear text (`save_history`) and recalled with the arrow
 /// keys. A blank line does not, and neither does `/arca rotate ...` with anything after it: that is where the 24 words of a
 /// `resume` end up when typed on the line (the text of a stop half way tells the person to run `resume`). Nor does a line that is
-/// the phrase on its own, typed as chat, or as the whole argument of `/folder` (`commands::is_phrase_line`).
+/// the phrase on its own, typed as chat, or as the whole argument of `/folder` (`commands::is_phrase_line`), nor `/folder`, `/combos
+/// add` or `/skills attach` with an argument of 12 or more tokens, whatever the words (`commands::has_long_free_argument`, warden ADR
+/// 0003): a phrase with a typo is not a phrase line, and would otherwise be kept. `load_history` asks this too, so the old lines go.
 fn keep_in_history(line: &str) -> bool {
-    !line.trim().is_empty() && !commands::may_hold_a_phrase(line) && !commands::is_phrase_line(line)
+    !line.trim().is_empty() && !commands::may_hold_a_phrase(line) && !commands::is_phrase_line(line) && !commands::has_long_free_argument(line)
 }
 
 fn remember_line(history: &mut Vec<String>, line: &str) {
@@ -1087,8 +1090,9 @@ enum LineRoute {
     Blank,
     /// `exit` or `quit` without a slash.
     Exit,
-    /// The line is the 24-word recovery phrase on its own, or the whole argument of `/folder` (`commands::is_phrase_line`): a fixed
-    /// card, never the model, never echoed, and `/folder` is not run.
+    /// The line is the 24-word recovery phrase on its own, or the whole argument of `/folder` (`commands::is_phrase_line`), or
+    /// `/folder`, `/combos add` or `/skills attach` with an argument of 12 or more tokens (`commands::has_long_free_argument`): a
+    /// fixed card, never the model, never echoed, and the command is not run (its own error cards would repeat the argument).
     BlockedPhrase,
     /// A command, an unknown command, or chat.
     Parsed(ParseOutcome),
@@ -1099,7 +1103,7 @@ fn classify_line(trimmed: &str) -> LineRoute {
         LineRoute::Blank
     } else if trimmed == "exit" || trimmed == "quit" {
         LineRoute::Exit
-    } else if commands::is_phrase_line(trimmed) {
+    } else if commands::is_phrase_line(trimmed) || commands::has_long_free_argument(trimmed) {
         LineRoute::BlockedPhrase
     } else {
         LineRoute::Parsed(commands::parse_command(trimmed))
