@@ -334,7 +334,7 @@ impl SyncEngine {
                 // cannot be written) left nothing to finish: its text would send the person to a resume that this function refuses
                 // (`NothingToResume`) just above. Read the store again: if there is still no manifest of the new epoch, it is a refusal.
                 let nothing_published = first_attempt && matches!(failure.error, RotationError::Failed(_)) && no_manifest_of_the_next_epoch(store_path_for(&self.manifest_path), current_epoch).await;
-                return Err(a_stop_that_published_nothing_is_a_refusal(failure, nothing_published));
+                return Err(a_stop_that_published_nothing_is_a_refusal(failure, nothing_published && !first_attempt));
             }
         };
         let published = match snapshot {
