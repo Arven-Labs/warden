@@ -348,10 +348,18 @@ mod tests {
     #[test]
     fn a_rotation_resumed_from_the_phrase_needs_no_words_typed_back() {
         let paths = phone_in_arca_mode("resume");
-        let phrase = phrase_of_another_key();
         let slot = RotationSlot::default();
-        resume_with(&engine_of(&paths), &slot, &phrase).unwrap();
-        confirm(&paths, &slot, &[], true, 2).unwrap();
+        // A resume has something to finish only after an earlier attempt published the new manifest (warden ADR 0004): a folder where
+        // the temporary of the secrets file goes makes the save fail after the manifest is out, a stop half way.
+        let start = begin_with(&engine_of(&paths), &slot).unwrap();
+        let tmp = Path::new(&paths[2]).with_extension("tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        let stopped = confirm(&paths, &slot, &asked(&start), true, 2).unwrap_err();
+        assert_eq!(stopped.kind, ArcaRotationErrorKind::Failed, "the premise: the confirmation stopped half way: {}", stopped.detail);
+        std::fs::remove_dir(&tmp).unwrap();
+
+        resume_with(&engine_of(&paths), &slot, &start.phrase.join(" ")).unwrap();
+        confirm(&paths, &slot, &[], true, 3).unwrap();
         let after = secrets_of(&paths);
         assert_eq!(after.key_epoch, 1);
     }

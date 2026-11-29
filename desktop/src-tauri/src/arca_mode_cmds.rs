@@ -1091,10 +1091,12 @@ mod tests {
     #[tokio::test]
     async fn a_rotation_resumed_from_the_phrase_needs_no_words_typed_back() {
         let device = device_in_arca_mode("rotation-resume").await;
-        let phrase = VaultKey::generate().unwrap().to_phrase().unwrap().expose().to_string();
         let slot = RotationSlot::default();
+        // A resume has something to finish only after an earlier attempt published the new manifest (warden ADR 0004): stop half way first.
+        let start = stop_half_way(&device, &slot).await;
+        let phrase = start.phrase.join(" ");
         rotation_resume(&device.engine, &device.runner, &slot, &phrase).unwrap();
-        rotation_confirm(&device.engine, &device.runner, &slot, &[], true, 2).await.unwrap();
+        rotation_confirm(&device.engine, &device.runner, &slot, &[], true, 3).await.unwrap();
         let after = secrets_of(&device);
         assert_eq!(after.vault_key, *VaultKey::from_phrase(&phrase).unwrap().export_bytes());
         assert_eq!(after.key_epoch, 1);
@@ -1820,13 +1822,18 @@ mod tests {
         assert!(rotation_resume(&device.engine, &device.runner, &slot, "not a phrase").is_err());
         assert!(!device.runner.rotation_in_progress(), "nothing was waiting");
 
-        let phrase = VaultKey::generate().unwrap().to_phrase().unwrap().expose().to_string();
+        // A resume has something to finish only after an earlier attempt published the new manifest (warden ADR 0004). The person gave
+        // up that stop (cancel) and now resumes it from the phrase: the loop is free again until the resume puts a key in the slot.
+        let start = stop_half_way(&device, &slot).await;
+        rotation_cancel(&device.runner, &slot);
+        assert!(!device.runner.rotation_in_progress(), "the premise: nothing waits after the cancel");
+        let phrase = start.phrase.join(" ");
         rotation_resume(&device.engine, &device.runner, &slot, &phrase).unwrap();
         assert!(device.runner.rotation_in_progress(), "the resumed rotation waits for its confirmation");
 
         assert!(rotation_resume(&device.engine, &device.runner, &slot, "not a phrase").is_err());
         assert!(device.runner.rotation_in_progress(), "the rotation that was waiting is still there");
-        rotation_confirm(&device.engine, &device.runner, &slot, &[], true, 2).await.unwrap();
+        rotation_confirm(&device.engine, &device.runner, &slot, &[], true, 3).await.unwrap();
         assert!(!device.runner.rotation_in_progress());
     }
 

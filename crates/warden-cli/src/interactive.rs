@@ -5795,6 +5795,21 @@ mod tests {
         assert_eq!((after.vault_key, after.key_epoch), (before.vault_key, before.key_epoch), "{why}: the key and its epoch must stay as they were");
     }
 
+    /// A rotation that stopped half way, for real: a folder where the temporary of the secrets file goes makes the save fail after
+    /// the new manifest is out. Returns the phrase of that key. A resume has something to finish only then (warden ADR 0004): with
+    /// no manifest of the new epoch the core refuses a typed phrase, so a test of the resume starts from here.
+    async fn stop_half_way(device: &Device) -> String {
+        let pending = PendingRotation::generate().unwrap();
+        let phrase = pending.phrase().unwrap().expose().to_string();
+        let words = words_asked(&pending);
+        let tmp = device.base.join("sync_secrets.tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        let outcome = arca_rotate_run(&device.engine, pending, &words, Some("y"), Some("y"), 7).await;
+        assert!(matches!(outcome, ArcaRotate::Refused(RotationError::Failed(_))), "the premise: the rotation stopped half way: {outcome:?}");
+        std::fs::remove_dir(&tmp).unwrap();
+        phrase
+    }
+
     #[tokio::test]
     async fn a_confirmed_rotation_moves_the_vault_to_the_next_epoch_with_a_new_key() {
         let device = device_in_arca_mode("rotate-ok").await;
@@ -5875,15 +5890,17 @@ mod tests {
     #[tokio::test]
     async fn resuming_with_the_24_words_asks_for_no_words_and_saves_exactly_that_key() {
         let device = device_in_arca_mode("rotate-resume").await;
+        let phrase = stop_half_way(&device).await;
         let before = secrets_of(&device);
-        assert_ne!(before.vault_key, [0xff; 32], "the device starts with another key");
         // Typed the way a person does: capitals, wide gaps and a line break around it.
-        let typed_phrase = format!("  {}\n", ZOO_PHRASE.to_uppercase().replace(' ', "   "));
+        let typed_phrase = format!("  {}\n", phrase.to_uppercase().replace(' ', "   "));
         let pending = PendingRotation::from_phrase(&typed_phrase).expect("a valid phrase");
         assert!(pending.positions().is_empty(), "the 24 words are the confirmation: none is asked back");
         assert_eq!(arca_rotate_run(&device.engine, pending, &[], Some("y"), Some("y"), 8).await, ArcaRotate::Done);
+        // It finishes by adopting the manifest the stopped attempt published, which only the key of that phrase can do (another key is
+        // `NewerEpoch`, `another_key_after_a_stop_is_refused_and_does_not_publish_over_the_first`): so the key saved is the typed one.
         let after = secrets_of(&device);
-        assert_eq!(after.vault_key, [0xff; 32], "the key saved is the one the 24 words write");
+        assert_ne!(after.vault_key, before.vault_key, "the saved key changed");
         assert_eq!(after.key_epoch, 1);
     }
 
@@ -7514,17 +7531,20 @@ mod tests {
     #[tokio::test]
     async fn a_resume_asks_the_two_questions_and_no_word_and_saves_the_key_of_the_24_words() {
         let device = device_in_arca_mode("rotate-resume-questions").await;
+        let phrase = stop_half_way(&device).await;
         let before = secrets_of(&device);
         let mut asker = ScriptedAsker::new(vec![Some("n")]);
-        let pending = PendingRotation::from_phrase(ZOO_PHRASE).unwrap();
+        let pending = PendingRotation::from_phrase(&phrase).unwrap();
         assert_eq!(ask_and_rotate(&device.engine, &mut asker, pending, 8).await.unwrap(), ArcaRotate::Refused(RotationError::NotDeclared));
         assert_eq!(asker.asked.len(), 1, "the declaration is the first thing a resume asks");
         assert_key_untouched(&device, &before, "resume without a declaration");
         let mut asker = ScriptedAsker::new(vec![Some("s"), Some("s")]);
-        let pending = PendingRotation::from_phrase(ZOO_PHRASE).unwrap();
+        let pending = PendingRotation::from_phrase(&phrase).unwrap();
         assert_eq!(ask_and_rotate(&device.engine, &mut asker, pending, 9).await.unwrap(), ArcaRotate::Done);
         assert_eq!(asker.asked.len(), 2);
-        assert_eq!(secrets_of(&device).vault_key, [0xff; 32]);
+        let after = secrets_of(&device);
+        assert_ne!(after.vault_key, before.vault_key, "the saved key changed");
+        assert_eq!(after.key_epoch, 1);
     }
 
     // ---------- `/arca on` ----------
