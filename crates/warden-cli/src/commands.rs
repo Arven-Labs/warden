@@ -296,7 +296,7 @@ pub fn has_long_free_argument(input: &str) -> bool {
     let tokens = match parse_command(input) {
         ParseOutcome::Recognized(Command::FolderSet(path)) => path.split_whitespace().count(),
         ParseOutcome::Recognized(Command::CombosAdd(_, members)) => members.len(),
-        ParseOutcome::Recognized(Command::SkillsAttach { source, .. }) => source.split_whitespace().count(),
+        ParseOutcome::Recognized(Command::SkillsAttach { .. }) => 0,
         _ => 0,
     };
     tokens >= PHRASE_LINE_TOKENS
