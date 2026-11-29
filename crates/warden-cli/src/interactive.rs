@@ -1104,7 +1104,7 @@ fn classify_line(trimmed: &str) -> LineRoute {
         LineRoute::Blank
     } else if trimmed == "exit" || trimmed == "quit" {
         LineRoute::Exit
-    } else if commands::is_phrase_line(trimmed) || commands::has_long_free_argument(trimmed) {
+    } else if commands::is_phrase_line(trimmed) {
         LineRoute::BlockedPhrase
     } else {
         LineRoute::Parsed(commands::parse_command(trimmed))
