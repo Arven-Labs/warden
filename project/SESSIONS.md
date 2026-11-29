@@ -6,6 +6,14 @@
 
 ---
 
+### 2026-11-29 — rodada 16 do P-49 no Warden: dois cartões para a linha bloqueada (warden#338, mesclado; o detalhe está no `SESSIONS.md` da arca, Sessão 145)
+
+- **warden#338** (CI verde em `1650a0de`, mesclado como `d659b880`): `arca.phrase_in_chat` passa a falar só da frase e a chave nova `arca.long_argument_blocked` atende o comando de argumento livre com 12 ou mais tokens, com saída para `/combos add` com 12 ou mais provedores e um conselho para quem colou a frase dentro do comando. `blocked_card_key` (`interactive.rs:1136`) escolhe o cartão; `LineRoute` não mudou. O ADR 0003 ganhou a "Atualização (rodada 16)".
+- **Provas:** controle em 1 teste (`7c5bbe4f`) e 6 mutações, todas pegas pelo nome do teste (ver o ADR 0003).
+- **Sem prova:** o laço do REPL chamar `blocked_card_key`; `read_phrase_field` manter o guard vivo (decisão do dono: ligação sem prova, mesmo problema da T1 da rodada 15); asserções do cartão do comando que o teste não alcança (ele para na primeira que falha).
+
+---
+
 ### 2026-11-29 — rodada 15 do P-49 no Warden: o cartão do bloqueio diz que nada rodou, e o `Drop` do guard do bracketed paste tem teste (warden#328 e #332, mesclados; o detalhe está no `SESSIONS.md` da arca, Sessão 143)
 
 - **warden#328** (CI verde em `dff0a545`, mesclado como `57c01af8`): o texto de `arca.phrase_in_chat` (en e pt-BR) diz "Nada foi executado" e aconselha, para um comando, rodar de novo com menos de 12 palavras no argumento (limiar lido em `commands.rs`, `>= PHRASE_LINE_TOKENS`). O ADR 0003 ganhou uma "Atualização" (o item "Cartão" deixou de valer). Provas: o controle (#329) caiu na 1ª asserção; duas mutações (sem "not shown here" no EN, sem "não aparece aqui" no PT) derrubaram só o teste novo.
