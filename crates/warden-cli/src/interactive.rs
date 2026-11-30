@@ -4137,7 +4137,7 @@ async fn arca_rotate_run(engine: &warden_sync::SyncEngine, pending: PendingRotat
     let typed: Vec<&str> = typed_words.iter().map(String::as_str).collect();
     match pending.confirm_detailed(&typed, declared, engine, now_ms).await {
         Ok(()) => ArcaRotate::Done,
-        Err(failure) if failure.remedy == Some(Remedy::NothingToResume) => {
+        Err(failure) if failure.remedy == Some(Remedy::SameKey) => {
             let text = match &failure.error {
                 RotationError::Refused(text) => text.clone(),
                 other => other.to_string(),
