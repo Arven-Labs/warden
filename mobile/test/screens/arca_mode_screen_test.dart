@@ -769,6 +769,37 @@ void main() {
       }
     });
 
+    test('nothing to resume, on typed words: nothing was written, the words complete nothing, pair or make a new key, and never "type the same 24 words again"', () {
+      final text = arcaRotationErrorText(en, bridge_rot.ArcaRotationErrorKind.nothingToResume, resuming: true);
+      expect(text, contains('Nothing was written'), reason: text);
+      expect(text, contains('nothing to resume'), reason: text);
+      expect(text, contains('complete nothing here'), reason: text);
+      expect(text, contains('pair this device with it'), reason: text);
+      expect(text, contains('Change the key'), reason: text);
+      expect(text.toLowerCase(), isNot(contains('same 24 words')), reason: text);
+      expect(text.toLowerCase(), isNot(contains('sync state')), reason: 'it is not the repair text');
+      final textPt = arcaRotationErrorText(pt, bridge_rot.ArcaRotationErrorKind.nothingToResume, resuming: true);
+      expect(textPt, contains('Nada foi gravado'), reason: textPt);
+      expect(textPt, contains('não há o que retomar'), reason: textPt);
+      expect(textPt, contains('não completam nada aqui'), reason: textPt);
+      expect(textPt, contains('pareie este dispositivo com ele'), reason: textPt);
+      expect(textPt, contains('Trocar a chave'), reason: textPt);
+      expect(textPt, isNot(contains('mesmas 24 palavras')), reason: textPt);
+    });
+
+    test('nothing to resume, on a key just made: no key was published and it was discarded, so the way on is a new key', () {
+      final text = arcaRotationErrorText(en, bridge_rot.ArcaRotationErrorKind.nothingToResume);
+      expect(text, contains('no key was published'), reason: text);
+      expect(text, contains('discarded'), reason: text);
+      expect(text, contains('new key'), reason: text);
+      expect(text, isNot(contains('nothing to resume')), reason: 'that is the text of typed words');
+      final textPt = arcaRotationErrorText(pt, bridge_rot.ArcaRotationErrorKind.nothingToResume);
+      expect(textPt, contains('nenhuma chave foi publicada'), reason: textPt);
+      expect(textPt, contains('descartada'), reason: textPt);
+      expect(textPt, contains('chave nova'), reason: textPt);
+      expect(textPt, isNot(contains('não há o que retomar')), reason: textPt);
+    });
+
     test('an emptied class names the class that can be the logins, asks for ALL the files that were not meant to be deleted (one is only the minimum) and never a whole old backup, and gives the way out of who emptied it on purpose', () {
       final text = arcaRotationErrorText(en, bridge_rot.ArcaRotationErrorKind.classEmptied);
       expect(text, contains('logins'), reason: text);
@@ -939,6 +970,28 @@ void main() {
       await tester.pumpWidget(testApp(home: ArcaModeScreen(backend: backend, pairBackend: FakePairBackend())));
       await _settle(tester);
       expect(find.byKey(const Key('arca-mode-rotate')), findsNothing, reason: 'no token for the hub');
+    });
+
+    testWidgets('a key change that stopped after publishing is resumed from its own button, shown only while a newer key is pending', (tester) async {
+      await shown(tester);
+      expect(find.byKey(const Key('arca-mode-rotate-resume')), findsNothing, reason: 'nothing pending: there is no stopped change to resume');
+
+      await shown(tester, epochs: [_epoch(1, _hex1)]);
+      expect(find.byKey(const Key('arca-mode-rotate-resume')), findsOneWidget);
+      expect(find.byKey(const Key('arca-mode-rotate')), findsNothing, reason: 'a NEW key meets the pending epoch: still hidden');
+
+      await shown(tester, on: false, epochs: [_epoch(1, _hex1)]);
+      expect(find.byKey(const Key('arca-mode-rotate-resume')), findsNothing, reason: 'mode off');
+    });
+
+    testWidgets('the resume button opens the rotation screen already asking for the 24 words, and generates nothing', (tester) async {
+      final backend = await shown(tester, epochs: [_epoch(1, _hex1)]);
+
+      await tapRoute(tester, 'arca-mode-rotate-resume');
+
+      expect(find.byKey(const Key('arca-rotation-resume-field')), findsOneWidget);
+      expect(find.byKey(const Key('arca-rotation-begin')), findsNothing, reason: 'it did not go through the idle step');
+      expect(backend.beginCalls, 0);
     });
 
     testWidgets('opening the screen generates nothing: the key is made only on "begin"', (tester) async {
@@ -1121,6 +1174,22 @@ void main() {
       expect(backend.syncCalls, isEmpty);
     });
 
+    testWidgets('resuming from the pending-key button: nothing to resume says the words complete nothing, keeps them, and syncs nothing', (tester) async {
+      final backend = await shown(tester, epochs: [_epoch(1, _hex1)]);
+      backend.confirmFailure = _rotationFailure(bridge_rot.ArcaRotationErrorKind.nothingToResume);
+      await tapRoute(tester, 'arca-mode-rotate-resume');
+
+      await typeInto(tester, 'arca-rotation-resume-field', backend.rotationStart.phrase.join(' '));
+      await tapRoute(tester, 'arca-rotation-revoked');
+      await tapRoute(tester, 'arca-rotation-resume-confirm');
+      await tapRoute(tester, 'arca-rotation-confirm-yes');
+
+      expect(find.text(arcaRotationErrorText(en, bridge_rot.ArcaRotationErrorKind.nothingToResume, resuming: true)), findsOneWidget);
+      expect(find.text(arcaRotationErrorText(en, bridge_rot.ArcaRotationErrorKind.nothingToResume)), findsNothing, reason: 'the "discarded" text is for a key just made');
+      expect(find.byKey(const Key('arca-rotation-resume-field')), findsOneWidget);
+      expect(backend.syncCalls, isEmpty);
+    });
+
     testWidgets('resuming: a newer epoch says the phrase is not the one of the change that stopped, and keeps the words to be fixed', (tester) async {
       final backend = await shown(tester);
       backend.confirmFailure = _rotationFailure(bridge_rot.ArcaRotationErrorKind.newerEpoch);
@@ -1204,6 +1273,7 @@ void main() {
         bridge_rot.ArcaRotationErrorKind.syncFirst,
         bridge_rot.ArcaRotationErrorKind.storageChanged,
         bridge_rot.ArcaRotationErrorKind.needsRepair,
+        bridge_rot.ArcaRotationErrorKind.nothingToResume,
         bridge_rot.ArcaRotationErrorKind.newerEpoch,
       ]) {
         // A fresh tree: the screen of the last turn must not stay open on top of the next one.

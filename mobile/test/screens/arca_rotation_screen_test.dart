@@ -305,6 +305,17 @@ void main() {
       expect(window.protected, isFalse);
     });
 
+    testWidgets('opened asking to resume, the 24 words field is there at once and the window is protected before anything is typed', (tester) async {
+      final window = _FakeSecureWindow();
+      await tester.pumpWidget(testApp(home: ArcaRotationScreen(backend: _Backend(), secureWindow: window, startResuming: true)));
+      await _settle(tester);
+
+      expect(find.byKey(const Key('arca-rotation-resume-field')), findsOneWidget);
+      expect(find.byKey(const Key('arca-rotation-begin')), findsNothing, reason: 'not the idle step');
+      expect(window.calls, ['enable'], reason: 'the words are typed in a field that shows them');
+      expect(window.protected, isTrue);
+    });
+
     testWidgets('leaving the "resume" step by going back releases the window', (tester) async {
       final window = _FakeSecureWindow();
       await _open(tester, _Backend(), window);
