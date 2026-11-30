@@ -434,6 +434,10 @@ void main() {
       final backend = FakeBackend(on: true)
         ..epochs = [_epoch(1, _hex1), _epoch(2, _hex2)]
         ..acknowledgeReturns = 2;
+      // The resume button (P-49) sits above the list: on the default 800x600 window the ack button would be off screen and the tap would miss.
+      tester.view.physicalSize = const Size(800, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await _show(tester, backend);
 
       await _tap(tester, 'arca-mode-ack');
@@ -976,10 +980,13 @@ void main() {
       await shown(tester);
       expect(find.byKey(const Key('arca-mode-rotate-resume')), findsNothing, reason: 'nothing pending: there is no stopped change to resume');
 
+      // A fresh tree each time: the same screen type at the root would keep the state (and the backend) of the last turn.
+      await tester.pumpWidget(const SizedBox());
       await shown(tester, epochs: [_epoch(1, _hex1)]);
       expect(find.byKey(const Key('arca-mode-rotate-resume')), findsOneWidget);
       expect(find.byKey(const Key('arca-mode-rotate')), findsNothing, reason: 'a NEW key meets the pending epoch: still hidden');
 
+      await tester.pumpWidget(const SizedBox());
       await shown(tester, on: false, epochs: [_epoch(1, _hex1)]);
       expect(find.byKey(const Key('arca-mode-rotate-resume')), findsNothing, reason: 'mode off');
     });
