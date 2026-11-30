@@ -131,6 +131,11 @@ impl RotationFailure {
         Self { error: RotationError::Refused(format!("{why}; {}", remedy.hint())), remedy: Some(remedy) }
     }
 
+    /// What went wrong without the remedy's hint, for a screen that says the hint in its own words (the CLI and the desktop).
+    pub fn cause(&self) -> String {
+        self.error.to_string()
+    }
+
     /// A stop that may have written something, with the remedy for the one cause that has a clear one.
     pub(crate) fn stopped(remedy: Option<Remedy>, why: impl std::fmt::Display) -> Self {
         let why = match remedy {
@@ -277,6 +282,35 @@ mod tests {
             assert!(REMEDIES.contains(&remedy), "{remedy:?}");
             assert_eq!(remedy.hint(), hint, "{remedy:?}");
         }
+    }
+
+    /// `refused` and `stopped` write "<cause>; <hint>", and `cause` takes the hint back off: the two live side by side so the format
+    /// and the way to undo it cannot drift apart (the CLI and the desktop used to cut it each with their own copy).
+    #[test]
+    fn the_cause_is_what_refused_and_stopped_put_before_the_hint() {
+        for remedy in REMEDIES {
+            let refused = RotationFailure::refused(remedy, "the folder is busy");
+            assert!(refused.error.to_string().contains(remedy.hint()), "premise: the hint is in the text, {remedy:?}");
+            assert_eq!(refused.cause(), "the folder is busy", "{remedy:?}");
+
+            let stopped = RotationFailure::stopped(Some(remedy), "disk full");
+            assert!(stopped.error.to_string().contains(remedy.hint()), "premise: the hint is in the text, {remedy:?}");
+            assert_eq!(stopped.cause(), "the key was not rotated: disk full", "{remedy:?}");
+        }
+    }
+
+    #[test]
+    fn a_cause_that_has_a_semicolon_keeps_it_and_only_the_hint_at_the_end_goes() {
+        let failure = RotationFailure::refused(Remedy::NothingToResume, "first; second");
+        assert_eq!(failure.cause(), "first; second");
+    }
+
+    #[test]
+    fn without_a_remedy_the_cause_is_the_whole_text_of_the_error() {
+        // Nothing to take off: a "; " in the text is the text's own, never a hint.
+        assert_eq!(RotationFailure::stopped(None, "disk full; try later").cause(), "the key was not rotated: disk full; try later");
+        assert_eq!(RotationFailure::from(RotationError::Refused("plain; text".to_string())).cause(), "plain; text");
+        assert_eq!(RotationFailure::from(RotationError::WordMismatch).cause(), RotationError::WordMismatch.to_string());
     }
 
     #[test]
