@@ -4182,7 +4182,7 @@ fn rotation_error_lines(error: &RotationError, resuming: bool) -> Vec<String> {
 /// /arca rotate resume again", which is refused again). In `/arca rotate` it is a first try that failed before publishing: the
 /// cause is shown, the phrase that was shown is void, and the way out is another `/arca rotate`.
 fn nothing_to_resume_lines(cause: &str, resuming: bool) -> Vec<String> {
-    if resuming {
+    if !resuming {
         vec![tr!("arca.rotate_nothing_to_resume")]
     } else {
         vec![tr!("arca.rotate_failed_before_publishing", why = cause), tr!("arca.rotate_discarded")]
