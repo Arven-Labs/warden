@@ -2485,6 +2485,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Nothing was written. These 24 words may not be the ones of the change that stopped half way (a forged object of a newer epoch causes the same error): check the pending key changes. If a change on this device did stop, type the 24 words of that change and do not accept its epoch. If it was you or a device you trust that changed the key, pair this device again. If you do not recognise it, look at the pending key changes first and only then accept them: the epoch of a stored object is not authenticated, so anyone who holds the old key can forge one.';
 
   @override
+  String get arcaRotationErrNothingToResume =>
+      'Nothing was written, and no key change is waiting to be finished on this phone, so there is nothing to resume: these 24 words complete nothing here. If they are the key another of your devices already uses, keep them and pair this device with it. Otherwise go back and use \"Lost a device? Change the key\" to make a new key (the button is only shown while no newer key is pending; if one is, replace this device\'s key first).';
+
+  @override
+  String get arcaRotationErrNothingPublished =>
+      'Nothing was written and no key was published. That key was discarded. Fix what stopped it and start again to make a new key.';
+
+  @override
   String get arcaRotationErrFailed =>
       'The change stopped half way and may have been partly saved. Type the same 24 words to finish it. Do not make a new key.';
 

@@ -99,6 +99,11 @@ enum ArcaRotationErrorKind {
   /// screen fixes it, and the state files must not be deleted to get around it.
   needsRepair,
 
+  /// Refused before this attempt wrote anything, and nothing of a new key is in this device's local storage (warden ADR 0004):
+  /// on a resume the typed 24 words complete nothing here (pair with the device that uses that key, or make a new key); on a first
+  /// try the key was discarded because publishing failed before anything was published.
+  nothingToResume,
+
   /// A newer key epoch is already stored and was not acknowledged. Nothing was written, and a new key meets the same wall: type the
   /// 24 words of an earlier rotation of this device that stopped, or pair again / look at the pending epochs.
   newerEpoch,
