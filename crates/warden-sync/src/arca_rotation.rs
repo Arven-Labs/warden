@@ -138,7 +138,7 @@ impl RotationFailure {
             other => other.to_string(),
         };
         match self.remedy {
-            Some(remedy) => text.strip_suffix(&format!("; {}", remedy.hint())).unwrap_or(&text).to_string(),
+            Some(remedy) => text.strip_suffix(&format!("; {}", remedy.hint())).unwrap_or("").to_string(),
             None => text,
         }
     }
