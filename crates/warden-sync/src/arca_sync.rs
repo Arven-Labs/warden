@@ -1840,12 +1840,16 @@ mod tests {
 
     #[tokio::test]
     async fn rotating_to_the_key_already_in_use_is_refused() {
+        use crate::arca_rotation::Remedy;
         let device = device_in_arca_mode("rotate-same-key").await;
         let old = secrets_of(&device);
         let phrase = VaultKey::from_bytes(old.vault_key).to_phrase().unwrap();
         let same = PendingRotation::from_phrase(phrase.expose()).unwrap();
         // refused before the first write: the person can simply make another key, so it must not read as "stopped half way"
-        assert!(matches!(confirm_with(same, &device, &[], true).await, Err(RotationError::Refused(_))));
+        let failure = confirm_detailed_with(same, &device, &[]).await.unwrap_err();
+        assert!(matches!(failure.error, RotationError::Refused(_)), "{failure:?}");
+        // the cause, not just "a refusal": any other refusal (busy, sync first...) would also be `Refused`
+        assert_eq!(failure.remedy, Some(Remedy::SameKey), "{failure:?}");
         let after = secrets_of(&device);
         assert_eq!((after.vault_key, after.key_epoch), (old.vault_key, 0));
         assert_eq!(epochs_of(&manifests_in_store(&device).await), vec![0]);
