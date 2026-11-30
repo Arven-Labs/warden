@@ -390,13 +390,8 @@ impl From<RotationError> for RotationFailure {
 impl From<CoreFailure> for RotationFailure {
     fn from(failure: CoreFailure) -> Self {
         if failure.remedy == Some(Remedy::NothingToResume) {
-            let text = match &failure.error {
-                RotationError::Refused(text) => text.clone(),
-                other => other.to_string(),
-            };
             // The core's text is "<cause>; <hint in English>": the screen says the hint in its own words, so only the cause stays.
-            let cause = text.split_once(&format!("; {}", Remedy::NothingToResume.hint())).map_or(text.as_str(), |(cause, _)| cause).to_string();
-            return Self { partial: false, message: cause, newer_epoch: false, nothing_to_resume: true };
+            return Self { partial: false, message: failure.cause(), newer_epoch: false, nothing_to_resume: true };
         }
         Self::from(failure.error)
     }
