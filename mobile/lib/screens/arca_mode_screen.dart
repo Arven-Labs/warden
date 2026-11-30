@@ -370,7 +370,7 @@ class _ArcaModeScreenState extends State<ArcaModeScreen> {
           FilledButton(key: const Key('arca-mode-sync'), onPressed: _busy ? null : _syncNow, child: Text(l10n.arcaModeSyncNow)),
         if (!_on && _hubOrigin == null) ...[const SizedBox(height: 8), Text(l10n.arcaModeNoHub)],
         // The key swap (P-49): hand the new key over any time the mode is on; replace this device's key only while a newer one is pending.
-        if (_on && _hubOrigin != null) ...[
+        if (_on && (_hubOrigin != null || _on)) ...[
           const SizedBox(height: 8),
           // With a newer key pending this device is the stranded one: its own key is the old one, so it must not hand it over.
           if (_epochs.isEmpty) ...[
