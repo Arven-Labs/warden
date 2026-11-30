@@ -1717,10 +1717,11 @@ impl SseDecode for crate::api::arca_rotation::ArcaRotationErrorKind {
             7 => crate::api::arca_rotation::ArcaRotationErrorKind::SyncFirst,
             8 => crate::api::arca_rotation::ArcaRotationErrorKind::StorageChanged,
             9 => crate::api::arca_rotation::ArcaRotationErrorKind::NeedsRepair,
-            10 => crate::api::arca_rotation::ArcaRotationErrorKind::NewerEpoch,
-            11 => crate::api::arca_rotation::ArcaRotationErrorKind::Failed,
-            12 => crate::api::arca_rotation::ArcaRotationErrorKind::ClassEmptied,
-            13 => crate::api::arca_rotation::ArcaRotationErrorKind::Other,
+            10 => crate::api::arca_rotation::ArcaRotationErrorKind::NothingToResume,
+            11 => crate::api::arca_rotation::ArcaRotationErrorKind::NewerEpoch,
+            12 => crate::api::arca_rotation::ArcaRotationErrorKind::Failed,
+            13 => crate::api::arca_rotation::ArcaRotationErrorKind::ClassEmptied,
+            14 => crate::api::arca_rotation::ArcaRotationErrorKind::Other,
             _ => unreachable!("Invalid variant for ArcaRotationErrorKind: {}", inner),
         };
     }
@@ -2486,10 +2487,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::arca_rotation::ArcaRotationEr
             Self::SyncFirst => 7.into_dart(),
             Self::StorageChanged => 8.into_dart(),
             Self::NeedsRepair => 9.into_dart(),
-            Self::NewerEpoch => 10.into_dart(),
-            Self::Failed => 11.into_dart(),
-            Self::ClassEmptied => 12.into_dart(),
-            Self::Other => 13.into_dart(),
+            Self::NothingToResume => 10.into_dart(),
+            Self::NewerEpoch => 11.into_dart(),
+            Self::Failed => 12.into_dart(),
+            Self::ClassEmptied => 13.into_dart(),
+            Self::Other => 14.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -2935,10 +2937,11 @@ impl SseEncode for crate::api::arca_rotation::ArcaRotationErrorKind {
                 crate::api::arca_rotation::ArcaRotationErrorKind::SyncFirst => 7,
                 crate::api::arca_rotation::ArcaRotationErrorKind::StorageChanged => 8,
                 crate::api::arca_rotation::ArcaRotationErrorKind::NeedsRepair => 9,
-                crate::api::arca_rotation::ArcaRotationErrorKind::NewerEpoch => 10,
-                crate::api::arca_rotation::ArcaRotationErrorKind::Failed => 11,
-                crate::api::arca_rotation::ArcaRotationErrorKind::ClassEmptied => 12,
-                crate::api::arca_rotation::ArcaRotationErrorKind::Other => 13,
+                crate::api::arca_rotation::ArcaRotationErrorKind::NothingToResume => 10,
+                crate::api::arca_rotation::ArcaRotationErrorKind::NewerEpoch => 11,
+                crate::api::arca_rotation::ArcaRotationErrorKind::Failed => 12,
+                crate::api::arca_rotation::ArcaRotationErrorKind::ClassEmptied => 13,
+                crate::api::arca_rotation::ArcaRotationErrorKind::Other => 14,
                 _ => {
                     unimplemented!("");
                 }

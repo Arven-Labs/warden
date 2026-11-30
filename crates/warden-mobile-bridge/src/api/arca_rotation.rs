@@ -52,6 +52,10 @@ pub enum ArcaRotationErrorKind {
     /// a stored manifest cannot be read, the vault could not be opened, there is no next key epoch). Neither a new key nor this
     /// screen fixes it, and the state files must not be deleted to get around it.
     NeedsRepair,
+    /// Refused before this attempt wrote anything, and nothing of a new key is in this device's local storage (warden ADR 0004):
+    /// on a resume the typed 24 words complete nothing here (pair with the device that uses that key, or make a new key); on a first
+    /// try the key was discarded because publishing failed before anything was published.
+    NothingToResume,
     /// A newer key epoch is already stored and was not acknowledged. Nothing was written, and a new key meets the same wall: type the
     /// 24 words of an earlier rotation of this device that stopped, or pair again / look at the pending epochs.
     NewerEpoch,
@@ -97,6 +101,7 @@ pub(crate) fn kind_of(failure: &RotationFailure) -> ArcaRotationErrorKind {
         (RotationError::Refused(_), Some(Remedy::Busy)) => ArcaRotationErrorKind::Busy,
         (RotationError::Refused(_), Some(Remedy::SyncFirst)) => ArcaRotationErrorKind::SyncFirst,
         (RotationError::Refused(_), Some(Remedy::StorageChanged)) => ArcaRotationErrorKind::StorageChanged,
+        (RotationError::Refused(_), Some(Remedy::NothingToResume)) => ArcaRotationErrorKind::NothingToResume,
         // Nothing cured by a new key: a refusal with no remedy (or the remedy of a stop) is the repair kind, never "start again".
         (RotationError::Refused(_), _) => ArcaRotationErrorKind::NeedsRepair,
         (RotationError::Failed(_), Some(Remedy::ClassEmptied)) => ArcaRotationErrorKind::ClassEmptied,
@@ -411,6 +416,8 @@ mod tests {
             (refused(Remedy::SyncFirst), ArcaRotationErrorKind::SyncFirst),
             (refused(Remedy::StorageChanged), ArcaRotationErrorKind::StorageChanged),
             (refused(Remedy::NeedsRepair), ArcaRotationErrorKind::NeedsRepair),
+            // nothing was published, so the typed words complete nothing: not a repair ("do not delete the state") and not "resume again"
+            (refused(Remedy::NothingToResume), ArcaRotationErrorKind::NothingToResume),
             // a refusal nobody gave a remedy to is not "start again with a new key" either
             (RotationFailure::from(RotationError::Refused("why".to_string())), ArcaRotationErrorKind::NeedsRepair),
             (RotationFailure { error: RotationError::Failed("class".to_string()), remedy: Some(Remedy::ClassEmptied) }, ArcaRotationErrorKind::ClassEmptied),

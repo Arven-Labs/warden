@@ -2493,6 +2493,14 @@ class AppLocalizationsPt extends AppLocalizations {
       'Nada foi gravado. Estas 24 palavras podem não ser as da troca que parou no meio (um objeto forjado de uma época mais nova causa o mesmo erro): confira as trocas de chave pendentes. Se uma troca neste dispositivo parou mesmo, digite as 24 palavras dela e não aceite a época dela. Se foi você ou um dispositivo de confiança que trocou a chave, pareie este dispositivo de novo. Se você não reconhece a troca, veja primeiro as trocas de chave pendentes e só então aceite-as: a época de um objeto guardado não é autenticada, então quem tem a chave antiga pode forjar uma.';
 
   @override
+  String get arcaRotationErrNothingToResume =>
+      'Nada foi gravado, e nenhuma troca de chave está esperando para ser terminada neste celular, então não há o que retomar: essas 24 palavras não completam nada aqui. Se elas forem a chave que outro dispositivo seu já usa, guarde-as e use \"Trocar a chave deste dispositivo pela mais nova\", depois de ver as trocas de chave pendentes (a época de um objeto guardado não é autenticada: se você não reconhece a troca, não a aceite). Para fazer uma chave nova, volte e use \"Perdeu um dispositivo? Troque a chave\" (o botão só aparece sem chave mais nova pendente).';
+
+  @override
+  String get arcaRotationErrNothingPublished =>
+      'Nenhuma chave foi publicada, e essa chave foi descartada. Recomece para fazer uma chave nova.';
+
+  @override
   String get arcaRotationErrFailed =>
       'A troca parou no meio e pode ter sido gravada em parte. Digite as mesmas 24 palavras para terminá-la. Não crie uma chave nova.';
 
