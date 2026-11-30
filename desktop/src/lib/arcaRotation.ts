@@ -11,6 +11,9 @@ export interface RotationFailure {
   partial: boolean;
   message: string;
   newerEpoch: boolean;
+  /** No manifest of a new key is in the local store, so nothing was published and there is nothing to resume (warden ADR 0004). A
+   * refusal; `message` is only its cause. */
+  nothingToResume: boolean;
   unknown: boolean;
 }
 
@@ -32,16 +35,19 @@ export interface FailureView {
  * else (a plain string) is `unknown`: `arca_rotation_resume` rejects with strings too, and `failureView` tells the two calls apart. */
 export function failureOf(e: unknown): RotationFailure {
   if (typeof e === "object" && e !== null && "message" in e) {
-    const { partial, message, newerEpoch } = e as { partial?: unknown; message: unknown; newerEpoch?: unknown };
-    return { partial: partial === true, message: String(message), newerEpoch: newerEpoch === true, unknown: false };
+    const { partial, message, newerEpoch, nothingToResume } = e as { partial?: unknown; message: unknown; newerEpoch?: unknown; nothingToResume?: unknown };
+    return { partial: partial === true, message: String(message), newerEpoch: newerEpoch === true, nothingToResume: nothingToResume === true, unknown: false };
   }
-  return { partial: false, message: String(e), newerEpoch: false, unknown: true };
+  return { partial: false, message: String(e), newerEpoch: false, nothingToResume: false, unknown: true };
 }
 
 /** What to do and say after `phase` of a rotation at `step` failed.
  *
  * - A stop that may have written something (`partial`), or an `unknown` rejection of the **confirm** (the same rule as the phone: the
  *   unknown may have written something), goes to the resume with the same 24 words.
+ * - Nothing to resume (`nothingToResume`, warden ADR 0004): nothing was published, so the words typed to resume complete nothing, and a
+ *   key just made that failed before publishing is void. Both go back to the start (the words are dropped from the box: they may be
+ *   the key of another device), with a text that says what to do, not "an earlier attempt may have published this key".
  * - A key just made (`shown`) that was refused is spent: start again, with the plain text.
  * - On a resume, a refusal of the **confirm** is about THIS attempt: an earlier one may have published the key, so the text does not
  *   say "not changed" and the words stay. A newer epoch there suggests the phrase may not be the published one (it is not proof), and
@@ -50,6 +56,7 @@ export function failureOf(e: unknown): RotationFailure {
  *   plain text, words kept. Saying "an earlier attempt may have published this key" about a phrase that is not even valid would be false. */
 export function failureView(step: RotationStep, phase: RotationPhase, failure: RotationFailure): FailureView {
   if (failure.partial || (phase === "confirm" && failure.unknown)) return { next: "resume", key: "arca.rotationPartial" };
+  if (failure.nothingToResume) return { next: "reset", key: step === "shown" ? "arca.rotationNothingPublished" : "arca.rotationNothingToResume" };
   if (step === "shown") return { next: "reset", key: "arca.rotationFailed" };
   if (phase === "resume") return { next: "keep", key: "arca.rotationFailed" };
   return { next: "keep", key: failure.newerEpoch ? "arca.rotationResumeNewerEpoch" : "arca.rotationResumeNotWritten" };
