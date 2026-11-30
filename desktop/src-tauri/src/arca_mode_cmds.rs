@@ -389,7 +389,7 @@ impl From<RotationError> for RotationFailure {
 
 impl From<CoreFailure> for RotationFailure {
     fn from(failure: CoreFailure) -> Self {
-        if failure.remedy == Some(Remedy::NothingToResume) {
+        if failure.remedy == Some(Remedy::SameKey) {
             let text = match &failure.error {
                 RotationError::Refused(text) => text.clone(),
                 other => other.to_string(),
