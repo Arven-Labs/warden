@@ -313,6 +313,13 @@ mod tests {
     }
 
     #[test]
+    fn a_remedy_whose_hint_is_not_in_the_text_leaves_the_text_whole() {
+        // A failure built by hand (or by a future constructor that forgets the hint): nothing to take off, and nothing is lost.
+        let failure = RotationFailure { error: RotationError::Refused("the folder is busy".to_string()), remedy: Some(Remedy::Busy) };
+        assert_eq!(failure.cause(), "the folder is busy");
+    }
+
+    #[test]
     fn without_a_remedy_the_cause_is_the_whole_text_of_the_error() {
         // Nothing to take off: a "; " in the text is the text's own, never a hint.
         assert_eq!(RotationFailure::stopped(None, "disk full; try later").cause(), "the key was not rotated: disk full; try later");
