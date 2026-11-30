@@ -162,7 +162,7 @@ class _ArcaRotationScreenState extends State<ArcaRotationScreen> with WidgetsBin
   Future<void> _cancel() async {
     if (_busy) return;
     // Opened straight on "resume" (a newer key is pending), the idle step has nothing to offer: "make the key" would be refused.
-    final leave = widget.startResuming;
+    final leave = widget.startResuming && _phrase.isNotEmpty;
     setState(() {
       _error = null;
       _wipe();
