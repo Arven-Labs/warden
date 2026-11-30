@@ -385,7 +385,7 @@ class _ArcaModeScreenState extends State<ArcaModeScreen> {
             OutlinedButton(key: const Key('arca-mode-swap-replace'), onPressed: _busy ? null : _replaceKey, child: Text(l10n.arcaSwapReplaceOpen)),
             // A change of this device that stopped after publishing is in this list too: its own 24 words finish it (a new key would be refused).
             const SizedBox(height: 8),
-            OutlinedButton(key: const Key('arca-mode-rotate-resume'), onPressed: _busy ? null : () => _openRotation(resuming: true), child: Text(l10n.arcaRotationResumeOpen)),
+            OutlinedButton(key: const Key('arca-mode-rotate-resume'), onPressed: _busy ? null : () => _openRotation(resuming: false), child: Text(l10n.arcaRotationResumeOpen)),
           ],
         ],
       ],
