@@ -778,27 +778,32 @@ void main() {
       expect(text, contains('Nothing was written'), reason: text);
       expect(text, contains('nothing to resume'), reason: text);
       expect(text, contains('complete nothing here'), reason: text);
-      expect(text, contains('pair this device with it'), reason: text);
-      expect(text, contains('Change the key'), reason: text);
+      // The buttons it names are the ones on the screen the person came from (the labels are read from the app, not copied).
+      expect(text, contains('"${en.arcaSwapReplaceOpen}"'), reason: text);
+      expect(text, contains('"${en.arcaRotationOpen}"'), reason: text);
+      expect(text, contains('do not accept it'), reason: 'the epoch of a stored object is not authenticated: ${text}');
       expect(text.toLowerCase(), isNot(contains('same 24 words')), reason: text);
       expect(text.toLowerCase(), isNot(contains('sync state')), reason: 'it is not the repair text');
       final textPt = arcaRotationErrorText(pt, bridge_rot.ArcaRotationErrorKind.nothingToResume, resuming: true);
       expect(textPt, contains('Nada foi gravado'), reason: textPt);
       expect(textPt, contains('não há o que retomar'), reason: textPt);
       expect(textPt, contains('não completam nada aqui'), reason: textPt);
-      expect(textPt, contains('pareie este dispositivo com ele'), reason: textPt);
-      expect(textPt, contains('Troque a chave'), reason: textPt);
+      expect(textPt, contains('"${pt.arcaSwapReplaceOpen}"'), reason: textPt);
+      expect(textPt, contains('"${pt.arcaRotationOpen}"'), reason: textPt);
+      expect(textPt, contains('não a aceite'), reason: textPt);
       expect(textPt, isNot(contains('mesmas 24 palavras')), reason: textPt);
     });
 
     test('nothing to resume, on a key just made: no key was published and it was discarded, so the way on is a new key', () {
       final text = arcaRotationErrorText(en, bridge_rot.ArcaRotationErrorKind.nothingToResume);
-      expect(text, contains('no key was published'), reason: text);
+      expect(text, contains('No key was published'), reason: text);
+      expect(text, isNot(contains('Nothing was written')), reason: 'what the first try wrote before it stopped is not known to the phone: $text');
       expect(text, contains('discarded'), reason: text);
       expect(text, contains('new key'), reason: text);
       expect(text, isNot(contains('nothing to resume')), reason: 'that is the text of typed words');
       final textPt = arcaRotationErrorText(pt, bridge_rot.ArcaRotationErrorKind.nothingToResume);
-      expect(textPt, contains('nenhuma chave foi publicada'), reason: textPt);
+      expect(textPt, contains('Nenhuma chave foi publicada'), reason: textPt);
+      expect(textPt, isNot(contains('Nada foi gravado')), reason: textPt);
       expect(textPt, contains('descartada'), reason: textPt);
       expect(textPt, contains('chave nova'), reason: textPt);
       expect(textPt, isNot(contains('não há o que retomar')), reason: textPt);
@@ -999,6 +1004,31 @@ void main() {
       expect(find.byKey(const Key('arca-rotation-resume-field')), findsOneWidget);
       expect(find.byKey(const Key('arca-rotation-begin')), findsNothing, reason: 'it did not go through the idle step');
       expect(backend.beginCalls, 0);
+    });
+
+    testWidgets('there is no resume button without a usable hub, even with a newer key pending', (tester) async {
+      SharedPreferences.setMockInitialValues({'connection.host': 'hub.local', 'connection.port': 7420, 'connection.authKey': 'key', 'connection.useTls': true});
+      final backend = FakeBackend(on: true)..epochs = [_epoch(1, _hex1)];
+      tester.view.physicalSize = const Size(800, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(testApp(home: ArcaModeScreen(backend: backend, pairBackend: FakePairBackend())));
+      await _settle(tester);
+
+      expect(find.byKey(const Key('arca-mode-ack')), findsOneWidget, reason: 'premise: the pending key is listed');
+      expect(find.byKey(const Key('arca-mode-rotate-resume')), findsNothing);
+    });
+
+    testWidgets('cancelling on a screen opened straight on "resume" leaves it, instead of showing a "make the key" that would be refused', (tester) async {
+      await shown(tester, epochs: [_epoch(1, _hex1)]);
+      await tapRoute(tester, 'arca-mode-rotate-resume');
+      expect(find.byKey(const Key('arca-rotation-resume-field')), findsOneWidget, reason: 'premise');
+
+      await tapRoute(tester, 'arca-rotation-cancel');
+
+      expect(find.byKey(const Key('arca-rotation-resume-field')), findsNothing);
+      expect(find.byKey(const Key('arca-rotation-begin')), findsNothing);
+      expect(find.byKey(const Key('arca-mode-rotate-resume')), findsOneWidget, reason: 'back on the Arca screen');
     });
 
     testWidgets('opening the screen generates nothing: the key is made only on "begin"', (tester) async {

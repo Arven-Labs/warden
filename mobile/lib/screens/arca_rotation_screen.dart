@@ -51,7 +51,7 @@ class _ArcaRotationScreenState extends State<ArcaRotationScreen> with WidgetsBin
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (widget.startResuming) {
-      // Straight to the 24 words typed back: the window is protected from the first frame, as in `_openResume`.
+      // Straight to the 24 words typed back: the window is asked for in the first frame, before anything is typed (as in `_openResume`).
       _step = _Step.resuming;
       unawaited(_syncSecure());
     }
@@ -161,6 +161,8 @@ class _ArcaRotationScreenState extends State<ArcaRotationScreen> with WidgetsBin
 
   Future<void> _cancel() async {
     if (_busy) return;
+    // Opened straight on "resume" (a newer key is pending), the idle step has nothing to offer: "make the key" would be refused.
+    final leave = widget.startResuming;
     setState(() {
       _error = null;
       _wipe();
@@ -172,6 +174,7 @@ class _ArcaRotationScreenState extends State<ArcaRotationScreen> with WidgetsBin
     } catch (_) {
       // Nothing was written, and the bridge drops it again when this screen closes.
     }
+    if (leave && mounted) Navigator.of(context).pop(false);
   }
 
   /// Only an explicit "yes" goes on: the dialog cannot be dismissed by tapping outside, and the back button answers `null`.
