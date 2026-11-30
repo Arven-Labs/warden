@@ -968,16 +968,24 @@ void main() {
     });
 
     testWidgets('no way to rotate with the mode off, without a usable hub, or while a newer key is pending', (tester) async {
+      // A fresh tree before each turn: the same screen type at the root keeps the state (and the backend) of the last turn, and a
+      // `findsNothing` on a screen that was not rebuilt proves nothing. Each turn also checks that it is the state it claims to be.
       await shown(tester, on: false);
+      expect(find.byKey(const Key('arca-mode-enable')), findsOneWidget, reason: 'premise: the mode is off');
       expect(find.byKey(const Key('arca-mode-rotate')), findsNothing, reason: 'mode off');
 
+      await tester.pumpWidget(const SizedBox());
       await shown(tester, epochs: [_epoch(1, _hex1)]);
+      expect(find.byKey(const Key('arca-mode-swap-replace')), findsOneWidget, reason: 'premise: the newer key is listed and the mode is on');
       expect(find.byKey(const Key('arca-mode-rotate')), findsNothing, reason: 'this device holds the old key: it is the one that must replace it');
 
+      await tester.pumpWidget(const SizedBox());
       SharedPreferences.setMockInitialValues({'connection.host': 'hub.local', 'connection.port': 7420, 'connection.authKey': 'key', 'connection.useTls': true});
       final backend = FakeBackend(on: true);
       await tester.pumpWidget(testApp(home: ArcaModeScreen(backend: backend, pairBackend: FakePairBackend())));
       await _settle(tester);
+      expect(find.byKey(const Key('arca-mode-enable')), findsNothing, reason: 'premise: the mode is on');
+      expect(find.byKey(const Key('arca-mode-sync')), findsNothing, reason: 'premise: there is no usable hub');
       expect(find.byKey(const Key('arca-mode-rotate')), findsNothing, reason: 'no token for the hub');
     });
 
