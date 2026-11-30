@@ -4138,13 +4138,8 @@ async fn arca_rotate_run(engine: &warden_sync::SyncEngine, pending: PendingRotat
     match pending.confirm_detailed(&typed, declared, engine, now_ms).await {
         Ok(()) => ArcaRotate::Done,
         Err(failure) if failure.remedy == Some(Remedy::NothingToResume) => {
-            let text = match &failure.error {
-                RotationError::Refused(text) => text.clone(),
-                other => other.to_string(),
-            };
             // The core's text is "<cause>; <hint in English>"; the terminal says the hint in its own words, so only the cause stays.
-            let cause = text.split_once(&format!("; {}", Remedy::NothingToResume.hint())).map_or(text.as_str(), |(cause, _)| cause);
-            ArcaRotate::NothingToResume(cause.to_string())
+            ArcaRotate::NothingToResume(failure.cause())
         }
         Err(failure) => ArcaRotate::Refused(failure.error),
     }
