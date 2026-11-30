@@ -50,5 +50,8 @@ O que o código já faz (lido, não executado):
 - **Provas fracas:** `rotating_to_the_key_already_in_use_is_refused` só confere `Refused(_)` (a M3 passa por ele); dois testes novos de permissão só valem em Unix e não como root; "pareie este dispositivo" no `hint` não foi conferido ponta a ponta.
 - **Perde-se** "rotacionar para uma frase que eu já tenho" (nenhum caminho de produto que eu tenha lido o oferecia).
 
+## Atualização (2026-11-30): os "pendentes de texto" T2, T3 e T4 foram feitos
+Segundo os registros das Sessões 148 a 150 do arca (não reli os textos nesta atualização): T2 (CLI, #359), T3 (desktop, #360) e T4 (celular, #366: kind `NothingToResume`, textos e botão de retomar) estão na `main`; o corte do hint do remédio virou `RotationFailure::cause()` no núcleo (#378). A "prova fraca" de `rotating_to_the_key_already_in_use_is_refused` passou a afirmar `Remedy::SameKey` (#384), e o teste do celular "no way to rotate…" passou a remontar a árvore e afirmar a premissa de cada trecho (#385). Continuam abertos: o `hint` único para dois contextos (não reavaliado aqui), o caminho "parear" / `/arca swap offer` sem conferência ponta a ponta e o roteamento do `resuming` em `finish_arca_rotate` no CLI (`CliTerminal` é concreto, sem teste direto dos 3 pontos de chamada).
+
 ## Não validado
 ~~A recusa da chave errada com manifest publicado (hipótese)~~ provada, ver a atualização acima; que nenhum caminho de produto ofereça rotação para frase já existente (só li o doc de `from_phrase`); a chance de 1/256, que vale para uma entrada aleatória e não para um erro de digitação típico.
