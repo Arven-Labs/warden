@@ -138,8 +138,8 @@ impl RotationFailure {
             other => other.to_string(),
         };
         match self.remedy {
-            Some(remedy) => text.strip_suffix(&format!("; {}", remedy.hint())).unwrap_or(&text).to_string(),
-            None => text,
+            Some(Remedy::NothingToResume) => text.strip_suffix(&format!("; {}", Remedy::NothingToResume.hint())).unwrap_or(&text).to_string(),
+            Some(_) | None => text,
         }
     }
 
