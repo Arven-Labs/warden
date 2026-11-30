@@ -4067,13 +4067,13 @@ abstract class AppLocalizations {
   /// No description provided for @arcaRotationErrNothingToResume.
   ///
   /// In en, this message translates to:
-  /// **'Nothing was written, and no key change is waiting to be finished on this phone, so there is nothing to resume: these 24 words complete nothing here. If they are the key another of your devices already uses, keep them and pair this device with it. Otherwise go back and use \"Lost a device? Change the key\" to make a new key (the button is only shown while no newer key is pending; if one is, replace this device\'s key first).'**
+  /// **'Nothing was written, and no key change is waiting to be finished on this phone, so there is nothing to resume: these 24 words complete nothing here. If they are the key another of your devices already uses, keep them and use \"Replace this device\'s key with the newer one\", after looking at the pending key changes (the epoch of a stored object is not authenticated: if you do not recognise the change, do not accept it). To make a new key instead, go back and use \"Lost a device? Change the key\" (it is only shown while no newer key is pending).'**
   String get arcaRotationErrNothingToResume;
 
   /// No description provided for @arcaRotationErrNothingPublished.
   ///
   /// In en, this message translates to:
-  /// **'Nothing was written and no key was published. That key was discarded. Fix what stopped it and start again to make a new key.'**
+  /// **'No key was published, and that key was discarded. Start again to make a new key.'**
   String get arcaRotationErrNothingPublished;
 
   /// No description provided for @arcaRotationErrFailed.

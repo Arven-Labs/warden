@@ -2494,11 +2494,11 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaRotationErrNothingToResume =>
-      'Nada foi gravado, e nenhuma troca de chave está esperando para ser terminada neste celular, então não há o que retomar: essas 24 palavras não completam nada aqui. Se elas forem a chave que outro dispositivo seu já usa, guarde-as e pareie este dispositivo com ele. Senão, volte e use \"Perdeu um dispositivo? Troque a chave\" para fazer uma chave nova (o botão só aparece sem chave mais nova pendente; se houver uma, troque primeiro a chave deste dispositivo).';
+      'Nada foi gravado, e nenhuma troca de chave está esperando para ser terminada neste celular, então não há o que retomar: essas 24 palavras não completam nada aqui. Se elas forem a chave que outro dispositivo seu já usa, guarde-as e use \"Trocar a chave deste dispositivo pela mais nova\", depois de ver as trocas de chave pendentes (a época de um objeto guardado não é autenticada: se você não reconhece a troca, não a aceite). Para fazer uma chave nova, volte e use \"Perdeu um dispositivo? Troque a chave\" (o botão só aparece sem chave mais nova pendente).';
 
   @override
   String get arcaRotationErrNothingPublished =>
-      'Nada foi gravado e nenhuma chave foi publicada. Essa chave foi descartada. Corrija o que a interrompeu e recomece para fazer uma chave nova.';
+      'Nenhuma chave foi publicada, e essa chave foi descartada. Recomece para fazer uma chave nova.';
 
   @override
   String get arcaRotationErrFailed =>
