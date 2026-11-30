@@ -133,10 +133,7 @@ impl RotationFailure {
 
     /// What went wrong without the remedy's hint, for a screen that says the hint in its own words (the CLI and the desktop).
     pub fn cause(&self) -> String {
-        let text = match &self.error {
-            RotationError::Refused(why) => why.clone(),
-            other => other.to_string(),
-        };
+        let text = self.error.to_string();
         match self.remedy {
             Some(remedy) => text.strip_suffix(&format!("; {}", remedy.hint())).unwrap_or(&text).to_string(),
             None => text,
