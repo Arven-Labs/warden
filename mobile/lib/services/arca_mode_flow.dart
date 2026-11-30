@@ -52,7 +52,7 @@ String arcaRotationErrorText(AppLocalizations l10n, bridge_rotation.ArcaRotation
     bridge_rotation.ArcaRotationErrorKind.storageChanged => refusal(l10n.arcaRotationCauseStorageChanged),
     bridge_rotation.ArcaRotationErrorKind.needsRepair => refusal(l10n.arcaRotationCauseNeedsRepair),
     // Nothing of a new key is stored here (warden ADR 0004). Typed words complete nothing; a key just made was never published.
-    bridge_rotation.ArcaRotationErrorKind.nothingToResume => resuming ? l10n.arcaRotationErrNothingToResume : l10n.arcaRotationErrNothingPublished,
+    bridge_rotation.ArcaRotationErrorKind.nothingToResume => refusal(l10n.arcaRotationCauseNeedsRepair),
     // On a resume a newer epoch suggests the phrase may NOT be the one an earlier attempt published (that one would have been adopted),
     // so the sentence about an earlier attempt would not hold: its own text, with no context prefix. It is not proof: a forged object of
     // a greater epoch (its header is not authenticated) gives the same error with the right phrase, and the text says so.
