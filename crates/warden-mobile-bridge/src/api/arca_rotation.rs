@@ -101,6 +101,7 @@ pub(crate) fn kind_of(failure: &RotationFailure) -> ArcaRotationErrorKind {
         (RotationError::Refused(_), Some(Remedy::Busy)) => ArcaRotationErrorKind::Busy,
         (RotationError::Refused(_), Some(Remedy::SyncFirst)) => ArcaRotationErrorKind::SyncFirst,
         (RotationError::Refused(_), Some(Remedy::StorageChanged)) => ArcaRotationErrorKind::StorageChanged,
+        (RotationError::Refused(_), Some(Remedy::NothingToResume)) => ArcaRotationErrorKind::NothingToResume,
         // Nothing cured by a new key: a refusal with no remedy (or the remedy of a stop) is the repair kind, never "start again".
         (RotationError::Refused(_), _) => ArcaRotationErrorKind::NeedsRepair,
         (RotationError::Failed(_), Some(Remedy::ClassEmptied)) => ArcaRotationErrorKind::ClassEmptied,

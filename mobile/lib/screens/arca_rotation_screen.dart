@@ -13,9 +13,13 @@ import '../src/rust/api/arca_rotation.dart' as bridge_rotation;
 /// The new key lives in the bridge, never here: this screen only holds the 24 words it was shown (in memory, never written) until the
 /// person confirms, cancels or leaves. Every way out drops the key in the bridge. Nothing here can paste: the words are typed.
 class ArcaRotationScreen extends StatefulWidget {
-  const ArcaRotationScreen({super.key, required this.backend, this.secureWindow = const PlatformSecureWindow()});
+  const ArcaRotationScreen({super.key, required this.backend, this.secureWindow = const PlatformSecureWindow(), this.startResuming = false});
 
   final ArcaModeBackend backend;
+
+  /// Opens on the step where the 24 words of a change that stopped are typed, with no key made. Used when a newer key is pending
+  /// here: a change that stopped after publishing leaves its own epoch in the list, and only its own phrase completes it.
+  final bool startResuming;
 
   /// Blocks screenshots and the recent-apps thumbnail while the 24 words are showing.
   final SecureWindow secureWindow;
@@ -46,6 +50,11 @@ class _ArcaRotationScreenState extends State<ArcaRotationScreen> with WidgetsBin
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.startResuming) {
+      // Straight to the 24 words typed back: the window is protected from the first frame, as in `_openResume`.
+      _step = _Step.resuming;
+      unawaited(_syncSecure());
+    }
   }
 
   @override

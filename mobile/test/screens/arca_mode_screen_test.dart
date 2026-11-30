@@ -783,7 +783,7 @@ void main() {
       expect(textPt, contains('não há o que retomar'), reason: textPt);
       expect(textPt, contains('não completam nada aqui'), reason: textPt);
       expect(textPt, contains('pareie este dispositivo com ele'), reason: textPt);
-      expect(textPt, contains('Trocar a chave'), reason: textPt);
+      expect(textPt, contains('Troque a chave'), reason: textPt);
       expect(textPt, isNot(contains('mesmas 24 palavras')), reason: textPt);
     });
 
