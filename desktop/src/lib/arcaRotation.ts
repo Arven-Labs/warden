@@ -56,7 +56,7 @@ export function failureOf(e: unknown): RotationFailure {
  *   plain text, words kept. Saying "an earlier attempt may have published this key" about a phrase that is not even valid would be false. */
 export function failureView(step: RotationStep, phase: RotationPhase, failure: RotationFailure): FailureView {
   if (failure.partial || (phase === "confirm" && failure.unknown)) return { next: "resume", key: "arca.rotationPartial" };
-  if (failure.nothingToResume) return { next: "reset", key: step === "shown" ? "arca.rotationNothingPublished" : "arca.rotationNothingToResume" };
+  if (failure.nothingToResume && failure.partial) return { next: "reset", key: step === "shown" ? "arca.rotationNothingPublished" : "arca.rotationNothingToResume" };
   if (step === "shown") return { next: "reset", key: "arca.rotationFailed" };
   if (phase === "resume") return { next: "keep", key: "arca.rotationFailed" };
   return { next: "keep", key: failure.newerEpoch ? "arca.rotationResumeNewerEpoch" : "arca.rotationResumeNotWritten" };
