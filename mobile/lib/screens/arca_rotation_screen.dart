@@ -50,7 +50,7 @@ class _ArcaRotationScreenState extends State<ArcaRotationScreen> with WidgetsBin
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (widget.startResuming) {
+    if (widget.startResuming && _phrase.isNotEmpty) {
       // Straight to the 24 words typed back: the window is protected from the first frame, as in `_openResume`.
       _step = _Step.resuming;
       unawaited(_syncSecure());
