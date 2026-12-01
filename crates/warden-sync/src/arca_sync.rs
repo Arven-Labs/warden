@@ -1014,6 +1014,11 @@ fn ensure_complete(report: &ReplicateReport, what: &str) -> anyhow::Result<()> {
 /// - `HeadNotAccepted`: only `begin_epoch` returns it, on the first attempt. The way out is a sync, but a sync accepts the newest
 ///   manifest as it is, even one that the lost device forged with its token. Revoking the token only stops NEW publications: a
 ///   manifest already pulled stays in the store, so a person who does not recognise the change must not sync.
+/// - `CleanupBlocked` (P-44): only the `recover` at the start of a cycle returns it, when the old copy of a file the arca replaced
+///   cannot be checked or removed (usually a folder without write permission). The arca keeps its journal, so every cycle stops here
+///   until the cause is gone, and the person is told so: before the arca kept the journal this was silent. The error carries only
+///   the `kind` (never a path), so the folder is not named. The text does not say to delete the leftover by hand: if the file beside
+///   it was edited, the recovery sets the old copy aside by itself and a hand would not.
 fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
     match error {
         EngineError::Busy => anyhow::anyhow!("{what}: another program is using this vault or Warden's sync state, so this cycle did nothing; the next one tries again"),
@@ -1023,6 +1028,9 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         ),
         EngineError::HeadNotAccepted { class } => anyhow::anyhow!(
             "{what}: the newest manifest in this device's store lists entries of class {class:?} that this device has no folder for, and it is not the manifest this device accepted, so nothing was published. If you do not recognise a change made by another device, do not sync: revoke the lost device's token on the hub (that only stops new publications, a manifest already pulled stays in this device's store) and look at the newest manifest on the hub first. A sync accepts the newest manifest as it is, even a forged one, and the new key epoch would carry what it lists"
+        ),
+        EngineError::CleanupBlocked(kind) => anyhow::anyhow!(
+            "{what}: a leftover copy of an old file in one of this vault's folders cannot be checked or removed ({kind}), so the interrupted apply was not finished. Nothing was lost, and this device does not sync until it is fixed. Fix the folder's permissions (or the disk problem) and the next cycle finishes it"
         ),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
