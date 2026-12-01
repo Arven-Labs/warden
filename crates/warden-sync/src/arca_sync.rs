@@ -800,7 +800,7 @@ impl SyncEngine {
             folder = tip.id;
             save_folder(&folder_path, &folder)?;
             report.files_changed = applied.created + applied.updated + applied.removed;
-            report.entries_skipped = applied.skipped;
+            report.entries_skipped = applied.created;
         }
 
         let pushed = engine.push(hub).await.context("pushing to the hub")?;
