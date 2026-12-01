@@ -1970,6 +1970,7 @@ async fn an_old_copy_the_cycle_cannot_remove_stops_it_with_the_cause_and_the_nex
     std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o500)).unwrap();
     if std::fs::write(sub.join("probe"), "").is_ok() {
         // running as root: the permission stops nothing, so the test proves nothing
+        eprintln!("skipped: running as root, so the folder stays writable");
         std::fs::remove_file(sub.join("probe")).unwrap();
         std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o700)).unwrap();
         return;

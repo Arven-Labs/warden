@@ -1018,7 +1018,8 @@ fn ensure_complete(report: &ReplicateReport, what: &str) -> anyhow::Result<()> {
 ///   cannot be checked or removed (usually a folder without write permission). The arca keeps its journal, so every cycle stops here
 ///   until the cause is gone, and the person is told so: before the arca kept the journal this was silent. The error carries only
 ///   the `kind` (never a path), so the folder is not named. The text does not say to delete the leftover by hand: if the file beside
-///   it was edited, the recovery sets the old copy aside by itself and a hand would not.
+///   it was edited, the recovery sets the old copy aside by itself and a hand would not. The same stop with a generic text remains
+///   for an `Io` that the recovery returns before it reaches the old copy (a folder it cannot even open): the journal is kept too.
 fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
     match error {
         EngineError::Busy => anyhow::anyhow!("{what}: another program is using this vault or Warden's sync state, so this cycle did nothing; the next one tries again"),
@@ -1030,7 +1031,7 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
             "{what}: the newest manifest in this device's store lists entries of class {class:?} that this device has no folder for, and it is not the manifest this device accepted, so nothing was published. If you do not recognise a change made by another device, do not sync: revoke the lost device's token on the hub (that only stops new publications, a manifest already pulled stays in this device's store) and look at the newest manifest on the hub first. A sync accepts the newest manifest as it is, even a forged one, and the new key epoch would carry what it lists"
         ),
         EngineError::CleanupBlocked(kind) => anyhow::anyhow!(
-            "{what}: a leftover copy of an old file in one of this vault's folders cannot be checked or removed ({kind}), so the interrupted apply was not finished. Nothing was lost, and this device does not sync until it is fixed. Fix the folder's permissions (or the disk problem) and the next cycle finishes it"
+            "{what}: a leftover copy of an old file cannot be checked or removed ({kind}), so the interrupted apply was not finished. It is in the vault folder or in the MCP logins folder: look for a file named `.arca-old-<number>` and fix the permissions of the folder that holds it (or the disk problem). Nothing was lost, and this device does not sync until it is fixed; the next cycle finishes it by itself"
         ),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
@@ -1205,6 +1206,8 @@ mod tests {
             assert!(text.contains("Nothing was lost"), "{text}");
             assert!(text.contains("this device does not sync until it is fixed"), "{text}");
             assert!(text.contains("the next cycle finishes it"), "{text}");
+            assert!(text.contains("the vault folder or in the MCP logins folder"), "both roots the cycle recovers: {text}");
+            assert!(text.contains("`.arca-old-<number>`"), "a way to find the folder, since the error carries no path: {text}");
             assert!(!text.contains("recover"), "the arca's word, not the person's: {text}");
             assert!(!text.to_lowercase().contains("delete"), "no hand deletion: {text}");
         }
