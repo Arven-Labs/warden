@@ -278,8 +278,8 @@ export function noticesOf(report: SyncReport): {
     { key: "arca.noticeIgnored", count: report.secretIgnored },
     { key: "arca.noticeKept", count: report.recoveredKept },
     { key: "arca.noticeLosers", count: report.secretLosersSaved },
-    { key: "arca.noticeSkippedNames", count: report.entriesSkipped },
-    { key: "arca.noticeForged", count: report.forged },
+    { key: "arca.noticeSkippedNames", count: report.forged },
+    { key: "arca.noticeForged", count: report.entriesSkipped },
   ];
   return {
     counts: counts.filter((c) => c.count > 0),
