@@ -7801,12 +7801,12 @@ mod tests {
         let report = ArcaSyncReport { entries_skipped: 2, forged: 3, ..Default::default() };
         speak(i18n::Locale::En);
         let text = arca_report_lines(&report).join("\n");
-        for needle in ["2 file(s) from other devices were not written here", "can disguise a file name", "3 object(s) this vault cannot open", "nothing to fix here"] {
+        for needle in ["2 file(s) from other devices were not applied here", "can disguise a file name", "lost or revoked", "3 object(s) this vault cannot open", "nothing to fix here"] {
             assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
         }
         speak(i18n::Locale::PtBr);
         let text = arca_report_lines(&report).join("\n");
-        for needle in ["2 arquivo(s) de outros dispositivos não foram gravados aqui", "disfarçar um nome de arquivo", "3 objeto(s) que este cofre não abre", "Não há o que consertar aqui"] {
+        for needle in ["2 arquivo(s) de outros dispositivos não foram aplicados aqui", "disfarçar um nome de arquivo", "perdido ou revogado", "3 objeto(s) que este cofre não abre", "Não há o que consertar aqui"] {
             assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
         }
         speak(i18n::Locale::En);

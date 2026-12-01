@@ -211,6 +211,10 @@ describe("what a cycle says about the logins (the secret class)", () => {
       assert.match(ptBR[key] ?? "", /\{count\}/, `pt-BR ${key}`);
     }
     assert.match(ptBR["arca.noticeSkippedNames"] ?? "", /dispositivo/);
+    // the notice says what makes it go away, and what to expect when that cannot happen (a lost or revoked device)
+    assert.match(en["arca.noticeSkippedNames"] ?? "", /lost or revoked/);
+    assert.match(ptBR["arca.noticeSkippedNames"] ?? "", /perdido ou revogado/);
+    assert.match(en["arca.noticeSkippedNames"] ?? "", /not applied here/);
     assert.match(ptBR["arca.noticeForged"] ?? "", /cofre/);
   });
 
