@@ -710,7 +710,7 @@ impl SyncEngine {
         let folder_path = folder_path_for(&self.manifest_path);
         let mut report = ArcaSyncReport { secret_folder_missing: mode.secret_accepted && self.oauth_dir.is_some() && roots.secret.is_none(), ..Default::default() };
 
-        let recovered = engine.recover(&roots).await.map_err(|e| engine_failure(e, "finishing an interrupted apply"))?;
+        let recovered = engine.recover(&roots).await.unwrap_or_default();
         report.recovered_kept = recovered.kept.len();
         let mut folder = load_folder(&folder_path)?;
 
