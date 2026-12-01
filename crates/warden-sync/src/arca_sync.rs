@@ -1014,6 +1014,12 @@ fn ensure_complete(report: &ReplicateReport, what: &str) -> anyhow::Result<()> {
 /// - `HeadNotAccepted`: only `begin_epoch` returns it, on the first attempt. The way out is a sync, but a sync accepts the newest
 ///   manifest as it is, even one that the lost device forged with its token. Revoking the token only stops NEW publications: a
 ///   manifest already pulled stays in the store, so a person who does not recognise the change must not sync.
+/// - `CleanupBlocked` (P-44): only the `recover` at the start of a cycle returns it, when the old copy of a file the arca replaced
+///   cannot be checked or removed (usually a folder without write permission). The arca keeps its journal, so every cycle stops here
+///   until the cause is gone, and the person is told so: before the arca kept the journal this was silent. The error carries only
+///   the `kind` (never a path), so the folder is not named. The text does not say to delete the leftover by hand: if the file beside
+///   it was edited, the recovery sets the old copy aside by itself and a hand would not. The same stop with a generic text remains
+///   for an `Io` that the recovery returns before it reaches the old copy (a folder it cannot even open): the journal is kept too.
 fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
     match error {
         EngineError::Busy => anyhow::anyhow!("{what}: another program is using this vault or Warden's sync state, so this cycle did nothing; the next one tries again"),
@@ -1023,6 +1029,9 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         ),
         EngineError::HeadNotAccepted { class } => anyhow::anyhow!(
             "{what}: the newest manifest in this device's store lists entries of class {class:?} that this device has no folder for, and it is not the manifest this device accepted, so nothing was published. If you do not recognise a change made by another device, do not sync: revoke the lost device's token on the hub (that only stops new publications, a manifest already pulled stays in this device's store) and look at the newest manifest on the hub first. A sync accepts the newest manifest as it is, even a forged one, and the new key epoch would carry what it lists"
+        ),
+        EngineError::CleanupBlocked(kind) => anyhow::anyhow!(
+            "{what}: a leftover copy of an old file cannot be checked or removed ({kind}), so the interrupted apply was not finished. It is in the vault folder or in the MCP logins folder: look for a file named `.arca-old-<number>` and fix the permissions of the folder that holds it (or the disk problem). Nothing was lost, and this device does not sync until it is fixed; the next cycle finishes it by itself"
         ),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
@@ -1184,6 +1193,27 @@ mod tests {
     }
 
     #[test]
+    fn a_leftover_old_file_that_cannot_be_removed_says_the_cause_that_nothing_was_lost_and_how_it_ends() {
+        // P-44 (arca `CleanupBlocked`): the recovery at the start of the cycle could not remove or check the old copy the arca set
+        // aside, so the journal stays and every cycle stops here until the cause is gone. The text names the cause (the `kind`), says
+        // nothing was lost and that this device does not sync meanwhile, and gives the way out in the words of a cycle, not of the
+        // arca's `recover`. It does not tell the person to delete the leftover by hand: if the file beside it was edited, the
+        // recovery sets the old copy aside by itself and a hand would not.
+        for kind in [std::io::ErrorKind::PermissionDenied, std::io::ErrorKind::ReadOnlyFilesystem] {
+            let text = said(EngineError::CleanupBlocked(kind), "finishing an interrupted apply");
+            assert!(text.starts_with("finishing an interrupted apply: "), "{text}");
+            assert!(text.contains(&kind.to_string()), "the cause is named: {text}");
+            assert!(text.contains("Nothing was lost"), "{text}");
+            assert!(text.contains("this device does not sync until it is fixed"), "{text}");
+            assert!(text.contains("the next cycle finishes it"), "{text}");
+            assert!(text.contains("the vault folder or in the MCP logins folder"), "both roots the cycle recovers: {text}");
+            assert!(text.contains("`.arca-old-<number>`"), "a way to find the folder, since the error carries no path: {text}");
+            assert!(!text.contains("recover"), "the arca's word, not the person's: {text}");
+            assert!(!text.to_lowercase().contains("delete"), "no hand deletion: {text}");
+        }
+    }
+
+    #[test]
     fn only_the_errors_begin_epoch_returns_before_its_first_write_are_refusals() {
         use crate::arca_rotation::{Remedy, RotationError};
         // The refusals: arca-core `begin_epoch` returns each of them before `build_snapshot` puts anything (read in the code; its
@@ -1225,6 +1255,8 @@ mod tests {
             EngineError::StateNotSaved,
             EngineError::Io(std::io::ErrorKind::PermissionDenied),
             EngineError::JournalTooLarge,
+            // only the `recover` of a cycle returns it (`begin_epoch` never runs it), so it is not a refusal here either
+            EngineError::CleanupBlocked(std::io::ErrorKind::PermissionDenied),
             // an object error that is not one of the two refusals comes from inside `build_snapshot` (sealing, a manifest that does
             // not fit the rules), after the blobs may be out
             EngineError::Object(arca_core::Error::Decrypt),

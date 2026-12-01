@@ -1941,6 +1941,55 @@ async fn an_apply_whose_login_a_person_edited_afterwards_is_not_overwritten_and_
     assert_eq!(logins(&b), map(&[("github.json", "edited by hand")]), "the set-aside old login did not travel");
 }
 
+/// P-44 (arca `CleanupBlocked`): the arca committed the swap of `sub/note.md` and was cut before it removed the old copy it set aside
+/// (the journal stays `committed`; the journal format is the arca's own, `journal.rs`, so this test is tied to it, like
+/// `plant_interrupted_apply`). While the folder cannot be written the recovery at the start of every cycle fails, and the text says the
+/// cause and how it ends; once the folder is writable again the next cycle finishes it by itself.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_old_copy_the_cycle_cannot_remove_stops_it_with_the_cause_and_the_next_cycle_finishes_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let hub = hub().await;
+    let (a, _) = first_device("a-blocked-cleanup");
+    write(&a, "sub/note.md", "old");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    a.engine.arca_sync(&hub.store("dev-a"), 2).await.unwrap();
+
+    let journal = format!(
+        r#"{{"version":1,"phase":"committed","entries":[{{"n":0,"kind":"update","path":"sub/note.md","from_sha":"{}","to_sha":"{}"}}]}}"#,
+        sha256_hex("old"),
+        sha256_hex("new")
+    );
+    let journal_path = a.vault.join(".arca-apply-journal");
+    std::fs::write(&journal_path, journal).unwrap();
+    std::fs::set_permissions(&journal_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let sub = a.vault.join("sub");
+    std::fs::write(sub.join("note.md"), "new").unwrap();
+    std::fs::write(sub.join(".arca-old-0"), "old").unwrap();
+    // The folder loses its write permission (the journal lives in the vault's root, which stays writable), so the old copy stays.
+    std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::write(sub.join("probe"), "").is_ok() {
+        // running as root: the permission stops nothing, so the test proves nothing
+        eprintln!("skipped: running as root, so the folder stays writable");
+        std::fs::remove_file(sub.join("probe")).unwrap();
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o700)).unwrap();
+        return;
+    }
+
+    let blocked = a.engine.arca_sync(&hub.store("dev-a"), 3).await;
+    std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let error = format!("{:#}", blocked.expect_err("a cycle that cannot finish the interrupted apply stops"));
+    assert!(error.contains(&std::io::ErrorKind::PermissionDenied.to_string()), "the cause is named: {error}");
+    assert!(error.contains("this device does not sync until it is fixed"), "the person is told it stops, and what ends it: {error}");
+    assert!(journal_path.exists(), "the journal stays: it is what says the old copy is the arca's");
+    assert_eq!(std::fs::read_to_string(sub.join(".arca-old-0")).unwrap(), "old", "nothing was lost");
+
+    a.engine.arca_sync(&hub.store("dev-a"), 4).await.expect("the next cycle finishes it once the folder can be written");
+    assert!(!journal_path.exists(), "the journal went with the old copy");
+    assert!(!sub.join(".arca-old-0").exists());
+    assert_eq!(std::fs::read_to_string(sub.join("note.md")).unwrap(), "new");
+}
+
 #[tokio::test]
 async fn turning_the_mode_on_with_a_work_file_of_the_arca_in_the_logins_folder_does_not_send_it() {
     let (a, key) = first_device("a-enable-work-file");
