@@ -48,6 +48,10 @@ export interface SyncReport {
   /** Empty also when the cycle made no snapshot: empty is not "nothing was skipped". */
   secretSkipped: { path: string; reason: string }[];
   recoveredKept: number;
+  /** Entries other devices sent that were not applied here (written or removed): their name can disguise a file name. */
+  entriesSkipped: number;
+  /** Hub objects this vault cannot open; the pull sets them aside again every cycle. */
+  forged: number;
   /** The logins were accepted but their folder is gone: the class was left out of the cycle and nothing was removed. */
   secretFolderMissing: boolean;
   /** Every file of the vault is gone from this computer: the vault was left out of the cycle, nothing was removed elsewhere. */
@@ -251,7 +255,7 @@ export function viewOf(status: ModeStatus | null): ModeView {
 /** The classes the person can empty on purpose, as the backend names them (`arca_sync_allow_empty`). */
 export type EmptyableClass = "vault" | "secret";
 
-export type NoticeKey = "arca.noticeIgnored" | "arca.noticeKept" | "arca.noticeLosers";
+export type NoticeKey = "arca.noticeIgnored" | "arca.noticeKept" | "arca.noticeLosers" | "arca.noticeSkippedNames" | "arca.noticeForged";
 export type SkipKey = "arca.skipNotAccepted" | "arca.skipReserved" | "arca.skipCase";
 
 // The reasons `arca-core` gives for leaving a login out, in its own words (the screen translates the ones it knows).
@@ -274,6 +278,8 @@ export function noticesOf(report: SyncReport): {
     { key: "arca.noticeIgnored", count: report.secretIgnored },
     { key: "arca.noticeKept", count: report.recoveredKept },
     { key: "arca.noticeLosers", count: report.secretLosersSaved },
+    { key: "arca.noticeSkippedNames", count: report.entriesSkipped },
+    { key: "arca.noticeForged", count: report.forged },
   ];
   return {
     counts: counts.filter((c) => c.count > 0),

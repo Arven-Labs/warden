@@ -8,7 +8,7 @@ import { deferred, launchBrowser, openApp, serveDist, snap } from "./harness.mjs
 
 const TIMEOUT = 120_000;
 // What `arca_sync_run` answers when nothing moved and nothing needs a warning (the shape of `SyncPayload`).
-const CLEAN_CYCLE = { snapshotCreated: false, pulled: 0, merges: 0, conflicts: 0, filesChanged: 0, pushed: 0, secretLosersSaved: 0, secretIgnored: 0, secretSkipped: [], recoveredKept: 0, secretFolderMissing: false, vaultEmptied: false, secretEmptied: false };
+const CLEAN_CYCLE = { snapshotCreated: false, pulled: 0, merges: 0, conflicts: 0, filesChanged: 0, pushed: 0, secretLosersSaved: 0, secretIgnored: 0, secretSkipped: [], recoveredKept: 0, entriesSkipped: 0, forged: 0, secretFolderMissing: false, vaultEmptied: false, secretEmptied: false };
 const HUB = { id: "hub-1", name: "Home hub", url: "https://hub.example.test", open: false };
 const WORK = { id: "hub-2", name: "Work hub", url: "https://work.example.test", open: false };
 

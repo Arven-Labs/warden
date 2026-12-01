@@ -111,6 +111,10 @@ pub struct SyncPayload {
     pub secret_skipped: Vec<SkippedLoginPayload>,
     /// Files an interrupted update left in the logins folder, kept for the person to decide.
     pub recovered_kept: usize,
+    /// Entries other devices sent that were not written here because their name can disguise a file name (only the count).
+    pub entries_skipped: usize,
+    /// Hub objects this vault cannot open, set aside by the pull (only the count; they come back every cycle).
+    pub forged: usize,
     /// The logins were accepted but their folder is gone: the class was left out of the cycle and nothing was removed.
     pub secret_folder_missing: bool,
     /// Every file of the vault is gone from this computer: the arca refuses to publish that, so the vault was left out of the cycle.
@@ -140,6 +144,8 @@ impl From<ArcaSyncReport> for SyncPayload {
             secret_ignored: report.secret_ignored,
             secret_skipped: report.secret_skipped.into_iter().map(|s| SkippedLoginPayload { path: s.path, reason: s.reason.to_string() }).collect(),
             recovered_kept: report.recovered_kept,
+            entries_skipped: report.entries_skipped,
+            forged: report.forged,
             secret_folder_missing: report.secret_folder_missing,
             vault_emptied: report.vault_emptied,
             secret_emptied: report.secret_emptied,
@@ -2519,13 +2525,15 @@ mod tests {
         let sync = SyncPayload::from(ArcaSyncReport { snapshot_created: true, pulled: 3, merges: 1, conflicts: 2, files_changed: 4, pushed: 5, ..Default::default() });
         assert_eq!(
             serde_json::to_string(&sync).unwrap(),
-            r#"{"snapshotCreated":true,"pulled":3,"merges":1,"conflicts":2,"filesChanged":4,"pushed":5,"secretLosersSaved":0,"secretIgnored":0,"secretSkipped":[],"recoveredKept":0,"secretFolderMissing":false,"vaultEmptied":false,"secretEmptied":false}"#
+            r#"{"snapshotCreated":true,"pulled":3,"merges":1,"conflicts":2,"filesChanged":4,"pushed":5,"secretLosersSaved":0,"secretIgnored":0,"secretSkipped":[],"recoveredKept":0,"entriesSkipped":0,"forged":0,"secretFolderMissing":false,"vaultEmptied":false,"secretEmptied":false}"#
         );
         let notices = SyncPayload::from(ArcaSyncReport {
             secret_losers_saved: 1,
             secret_ignored: 2,
             secret_skipped: vec![SkippedLogin { path: "notes.txt".into(), reason: "not accepted by this device" }],
             recovered_kept: 3,
+            entries_skipped: 4,
+            forged: 5,
             secret_folder_missing: true,
             vault_emptied: true,
             secret_emptied: true,
@@ -2533,7 +2541,7 @@ mod tests {
         });
         assert_eq!(
             serde_json::to_string(&notices).unwrap(),
-            r#"{"snapshotCreated":false,"pulled":0,"merges":0,"conflicts":0,"filesChanged":0,"pushed":0,"secretLosersSaved":1,"secretIgnored":2,"secretSkipped":[{"path":"notes.txt","reason":"not accepted by this device"}],"recoveredKept":3,"secretFolderMissing":true,"vaultEmptied":true,"secretEmptied":true}"#
+            r#"{"snapshotCreated":false,"pulled":0,"merges":0,"conflicts":0,"filesChanged":0,"pushed":0,"secretLosersSaved":1,"secretIgnored":2,"secretSkipped":[{"path":"notes.txt","reason":"not accepted by this device"}],"recoveredKept":3,"entriesSkipped":4,"forged":5,"secretFolderMissing":true,"vaultEmptied":true,"secretEmptied":true}"#
         );
         assert_eq!(serde_json::to_string(&Enabled { needs_reload: false }).unwrap(), r#"{"needsReload":false}"#);
     }

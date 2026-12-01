@@ -211,6 +211,8 @@ export const syncPt: Record<keyof typeof sync, string> = {
   "arca.noticeIgnored": "Arquivos de login de outros dispositivos ignorados: {count}.",
   "arca.noticeKept": "Arquivos deixados por uma atualização interrompida: {count}. Estão na lista \"Arquivos guardados\" para você conferir.",
   "arca.noticeLosers": "Conflitos de login guardados como cópias: {count}.",
+  "arca.noticeSkippedNames": "Arquivos de outros dispositivos não aplicados aqui: {count}. O nome tem caracteres que podem disfarçar um nome de arquivo (como uma marca invisível ou uma inversão de direção). Nada se perdeu. Este aviso some quando o dispositivo que os tem sincronizar de novo com esta versão; se esse dispositivo foi perdido ou revogado, o aviso fica, e não há o que consertar aqui.",
+  "arca.noticeForged": "Objetos no hub que este cofre não abre: {count} (de outro cofre, de uma versão antiga ou forjados). Eles são ignorados e nada se perdeu. Não há o que consertar aqui.",
   "arca.skippedTitle": "Fora da sincronização (continuam neste computador):",
   "arca.skipItem": "{path}: {reason}",
   "arca.skipNotAccepted": "este arquivo não é um login que este dispositivo sincroniza",
