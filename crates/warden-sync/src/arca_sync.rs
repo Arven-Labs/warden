@@ -1030,9 +1030,6 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         EngineError::HeadNotAccepted { class } => anyhow::anyhow!(
             "{what}: the newest manifest in this device's store lists entries of class {class:?} that this device has no folder for, and it is not the manifest this device accepted, so nothing was published. If you do not recognise a change made by another device, do not sync: revoke the lost device's token on the hub (that only stops new publications, a manifest already pulled stays in this device's store) and look at the newest manifest on the hub first. A sync accepts the newest manifest as it is, even a forged one, and the new key epoch would carry what it lists"
         ),
-        EngineError::CleanupBlocked(kind) => anyhow::anyhow!(
-            "{what}: a leftover copy of an old file cannot be checked or removed ({kind}), so the interrupted apply was not finished. It is in the vault folder or in the MCP logins folder: look for a file named `.arca-old-<number>` and fix the permissions of the folder that holds it (or the disk problem). Nothing was lost, and this device does not sync until it is fixed; the next cycle finishes it by itself"
-        ),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
 }
