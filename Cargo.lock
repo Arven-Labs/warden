@@ -298,7 +298,7 @@ checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
 [[package]]
 name = "arca-core"
 version = "0.0.0"
-source = "git+https://github.com/Arven-Labs/arca?rev=c8e094145adb19abe65ecd51b700a0e6e219d87c#c8e094145adb19abe65ecd51b700a0e6e219d87c"
+source = "git+https://github.com/Arven-Labs/arca?rev=d6be7ea02b06a9776b33075d565f614a55c24a32#d6be7ea02b06a9776b33075d565f614a55c24a32"
 dependencies = [
  "bip39",
  "chacha20poly1305",
