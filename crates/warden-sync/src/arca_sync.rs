@@ -115,7 +115,7 @@ pub struct ArcaSyncReport {
     /// Files the recovery of an interrupted apply left alone because the disk no longer matched its journal: the person decides
     /// (on the `secret` class one can be an old login, still readable).
     pub recovered_kept: usize,
-    /// Entries of the newest manifest that the apply did not write here because their name has a character that can disguise a file
+    /// Entries of the newest manifest that the apply did not apply here (write or remove) because their name has a character that can disguise a file
     /// name (P-42b): a count, never the names.
     pub entries_skipped: usize,
     /// Objects the hub holds that this vault cannot open (another vault's, an old version's, or forged): the pull ignores them and

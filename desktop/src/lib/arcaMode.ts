@@ -48,7 +48,7 @@ export interface SyncReport {
   /** Empty also when the cycle made no snapshot: empty is not "nothing was skipped". */
   secretSkipped: { path: string; reason: string }[];
   recoveredKept: number;
-  /** Entries other devices sent that were not written here: their name can disguise a file name. */
+  /** Entries other devices sent that were not applied here (written or removed): their name can disguise a file name. */
   entriesSkipped: number;
   /** Hub objects this vault cannot open; the pull sets them aside again every cycle. */
   forged: number;
