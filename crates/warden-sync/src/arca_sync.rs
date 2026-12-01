@@ -116,10 +116,10 @@ pub struct ArcaSyncReport {
     /// (on the `secret` class one can be an old login, still readable).
     pub recovered_kept: usize,
     /// Entries of the newest manifest that the apply did not write here because their name has a character that can disguise a file
-    /// name (P-42b): a count, never the names. 0 for now (the field is wired in the next commit).
+    /// name (P-42b): a count, never the names.
     pub entries_skipped: usize,
     /// Objects the hub holds that this vault cannot open (another vault's, an old version's, or forged): the pull ignores them and
-    /// lists them again every cycle. A count, never the ids. 0 for now (the field is wired in the next commit).
+    /// lists them again every cycle. A count, never the ids.
     pub forged: usize,
     /// The person accepted the logins but their folder is gone: the class was left out of this cycle (nothing sent, applied or
     /// removed) and the folder was not recreated empty, which would have removed every login for the group (P-36, 9f).
@@ -758,6 +758,7 @@ impl SyncEngine {
         let pulled = engine.pull(hub).await.map_err(|e| engine_failure(e, "pulling from the hub"))?;
         ensure_complete(&pulled, "pull")?;
         report.pulled = pulled.copied;
+        report.forged = pulled.forged.len();
 
         // The folder has to exist (and be private) before the first merge: the arca saves the losers of config and secret conflicts
         // BEFORE it stores the merge manifest, so a refused folder stops the merge and the next cycle still sees the conflict (M-1).
@@ -799,6 +800,7 @@ impl SyncEngine {
             folder = tip.id;
             save_folder(&folder_path, &folder)?;
             report.files_changed = applied.created + applied.updated + applied.removed;
+            report.entries_skipped = applied.skipped;
         }
 
         let pushed = engine.push(hub).await.context("pushing to the hub")?;

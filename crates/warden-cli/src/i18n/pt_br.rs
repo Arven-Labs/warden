@@ -436,6 +436,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("arca.sync_ignored", "{count} login(s) de outros dispositivos não foram aplicados aqui"),
     ("arca.sync_skipped", "fora do ciclo, ainda no disco e nunca enviados: {files}"),
     ("arca.sync_kept", "{count} arquivo(s) deixados de lado por uma atualização interrompida (liste e apague no desktop)"),
+    ("arca.sync_entries_skipped", "{count} arquivo(s) de outros dispositivos não foram gravados aqui: o nome tem caracteres que podem disfarçar um nome de arquivo (como uma marca invisível ou uma inversão de direção). Nada se perdeu; a entrada deixa de aparecer quando o dispositivo que a tem sincronizar de novo com esta versão"),
+    ("arca.sync_forged", "o hub guarda {count} objeto(s) que este cofre não abre (de outro cofre, de uma versão antiga ou forjados). Eles são ignorados e nada se perdeu. Não há o que consertar aqui"),
     ("arca.sync_vault_emptied", "todos os arquivos do cofre sumiram deste computador: a arca não publica isso, então o cofre ficou fora deste ciclo. Restaure os arquivos, ou confirme a remoção no desktop"),
     ("arca.sync_secret_emptied", "nenhum login sobrou para enviar: os logins ficaram fora deste ciclo e nada foi removido"),
     ("arca.sync_folder_missing", "a pasta dos logins sumiu: os logins ficaram fora deste ciclo e nada foi removido"),

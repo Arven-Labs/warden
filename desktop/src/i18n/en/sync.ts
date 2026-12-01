@@ -210,6 +210,8 @@ export const sync = {
   "arca.noticeIgnored": "Login files from other devices ignored: {count}.",
   "arca.noticeKept": "Files left by an interrupted update: {count}. They are listed under \"Files set aside\" for you to check.",
   "arca.noticeLosers": "Login conflicts kept as copies: {count}.",
+  "arca.noticeSkippedNames": "Files from other devices not written here: {count}. Their names contain characters that can disguise a file name (such as an invisible mark or a right-to-left override). Nothing was lost; they stop being listed once the device that has them syncs again with this version.",
+  "arca.noticeForged": "Objects in the hub that this vault cannot open: {count} (from another vault, an old version, or forged). They are ignored and nothing was lost. There is nothing to fix here.",
   "arca.skippedTitle": "Left out of the sync (still on this computer):",
   "arca.skipItem": "{path}: {reason}",
   "arca.skipNotAccepted": "this file is not a login this device syncs",

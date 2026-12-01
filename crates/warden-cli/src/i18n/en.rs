@@ -436,6 +436,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("arca.sync_ignored", "{count} login(s) from other devices were not applied here"),
     ("arca.sync_skipped", "left out of the cycle, still on disk and never sent: {files}"),
     ("arca.sync_kept", "{count} file(s) left aside by an interrupted update (list and delete them on the desktop)"),
+    ("arca.sync_entries_skipped", "{count} file(s) from other devices were not written here: their names contain characters that can disguise a file name (such as an invisible mark or a right-to-left override). Nothing was lost; the entry stops being listed once the device that has it syncs again with this version"),
+    ("arca.sync_forged", "the hub holds {count} object(s) this vault cannot open (from another vault, an old version, or forged). They are ignored and nothing was lost. There is nothing to fix here"),
     ("arca.sync_vault_emptied", "every vault file is gone from this computer: the arca will not publish that, so the vault was left out of this cycle. Restore the files, or confirm the removal on the desktop"),
     ("arca.sync_secret_emptied", "no login left to send: the logins were left out of this cycle and nothing was removed"),
     ("arca.sync_folder_missing", "the logins folder is gone: the logins were left out of this cycle and nothing was removed"),

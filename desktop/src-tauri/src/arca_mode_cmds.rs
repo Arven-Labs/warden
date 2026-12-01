@@ -111,6 +111,10 @@ pub struct SyncPayload {
     pub secret_skipped: Vec<SkippedLoginPayload>,
     /// Files an interrupted update left in the logins folder, kept for the person to decide.
     pub recovered_kept: usize,
+    /// Entries other devices sent that were not written here because their name can disguise a file name (only the count).
+    pub entries_skipped: usize,
+    /// Hub objects this vault cannot open, set aside by the pull (only the count; they come back every cycle).
+    pub forged: usize,
     /// The logins were accepted but their folder is gone: the class was left out of the cycle and nothing was removed.
     pub secret_folder_missing: bool,
     /// Every file of the vault is gone from this computer: the arca refuses to publish that, so the vault was left out of the cycle.
@@ -140,6 +144,8 @@ impl From<ArcaSyncReport> for SyncPayload {
             secret_ignored: report.secret_ignored,
             secret_skipped: report.secret_skipped.into_iter().map(|s| SkippedLoginPayload { path: s.path, reason: s.reason.to_string() }).collect(),
             recovered_kept: report.recovered_kept,
+            entries_skipped: report.entries_skipped,
+            forged: report.forged,
             secret_folder_missing: report.secret_folder_missing,
             vault_emptied: report.vault_emptied,
             secret_emptied: report.secret_emptied,
