@@ -6,6 +6,14 @@
 
 ---
 
+### 2026-12-01 — P-42b no Warden: o `rev` do `arca-core` sobe para `14d0a2e` (warden#397) e o ciclo diz `skipped` e `forged` (warden#398, empilhado no #397; ambos aguardando merge). O detalhe está no `SESSIONS.md` da arca (Sessão 163)
+
+- **warden#397** (§4, dependência; CI verde em `1f4da84`): `rev` de `d6be7ea` para `14d0a2e` nos 3 `Cargo.toml` (4 linhas) e 1 linha do `Cargo.lock`; entre os dois revs o arca não mudou `Cargo.toml` nem `Cargo.lock`. Traz o P-42b etapa 2 (arca#279) e o P-42b (a) (arca#287).
+- **warden#398** (CI verde em `8a34ca2` e `4a96aba`): `ArcaSyncReport` ganha `entries_skipped` (de `Applied::skipped`) e `forged` (de `pulled.forged.len()`), só contagem, nunca nome nem id. CLI (`arca_report_lines`, chaves `arca.sync_entries_skipped` e `arca.sync_forged`) e desktop (`SyncPayload`, `noticesOf`, chaves `arca.noticeSkippedNames` e `arca.noticeForged`), em en e pt-BR. Mobile não usa esse relatório. Prova "antes" em `19c0d8e`: os 5 testes novos falharam por asserção (o 5º só depois de corrigir o setup do helper: `hub.store(id)` emite um token novo e invalida o anterior). 10 mutações (#399 a #408, fechadas) caíram nos testes previstos; W10 e W9 também derrubaram um teste a mais, e W8 caiu também num teste antigo de catálogo; W11 (`entries_skipped = applied.created`) só caiu depois de o teste ganhar um 2º arquivo real (antes `created` e `skipped` valiam 1).
+- **O que o aviso diz e o que o faz sumir**: `entries_skipped` some quando o dispositivo de origem sincroniza de novo na versão nova (o `scan` pula o arquivo e o snapshot dele deixa de listar a entrada). `forged` **não some pelo app** (o hub o lista de novo a cada ciclo; o teste de integração prova com 2 ciclos), e o texto diz "nada a consertar aqui": virou o P185.
+- **Não verificado**: o build do desktop (`cargo build` do Tauri) e o `vite build` (o CI não os roda; só o PC do dono); o `skipped` no `restore` (o Warden não chama `restore` nesse caminho); a tela do desktop numa janela real.
+- **Abertos, novos**: P184 (arquivos do Vault pulados no snapshot não aparecem) e P185 (o `forged` não some pelo app).
+
 ### 2026-12-01 — P-44 etapa 3b no Warden: o `rev` do `arca-core` sobe para `d6be7ea` (warden#392) e o ciclo diz a causa e a saída do `CleanupBlocked` (warden#393, empilhado no #392; ambos aguardando merge). O detalhe está no `SESSIONS.md` da arca (Sessão 157)
 
 - **warden#392** (§4, dependência; CI verde em `a7992ef`, run `46565849127`): `rev` de `c8e0941` para `d6be7ea` nos 3 `Cargo.toml` (4 linhas) e 1 linha do `Cargo.lock` (o arca não mudou `Cargo.toml` nem `Cargo.lock` entre os dois revs). **Dispensa do dono em 2026-12-01 do bloqueio "o Warden espera o P-42b"**: o bump traz junto o P-42b (arca#248, recusa nomes com caractere de direção ou invisível; a medição **continua pendente**) e o P-44 etapas 2 e 3 (uma sobra de `unlink` passa a parar o sync do dispositivo em vez de ficar calada).
