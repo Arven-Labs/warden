@@ -18,6 +18,8 @@ const report = (over) => ({
   secretIgnored: 0,
   secretSkipped: [],
   recoveredKept: 0,
+  entriesSkipped: 0,
+  forged: 0,
   secretFolderMissing: false,
   vaultEmptied: false,
   secretEmptied: false,
@@ -190,6 +192,26 @@ describe("what a cycle says about the logins (the secret class)", () => {
       { key: "arca.noticeLosers", count: 3 },
     ]);
     assert.deepEqual(noticesOf(report({ recoveredKept: 1 })).counts, [{ key: "arca.noticeKept", count: 1 }]);
+  });
+
+  test("entries other devices sent with a disguising name, and hub objects this vault cannot open, each get a line with its number", () => {
+    const r = report({ entriesSkipped: 2, forged: 3 });
+    assert.deepEqual(noticesOf(r).counts, [
+      { key: "arca.noticeSkippedNames", count: 2 },
+      { key: "arca.noticeForged", count: 3 },
+    ]);
+    assert.deepEqual(noticesOf(report({ entriesSkipped: 1 })).counts, [{ key: "arca.noticeSkippedNames", count: 1 }]);
+    assert.deepEqual(noticesOf(report({ forged: 1 })).counts, [{ key: "arca.noticeForged", count: 1 }]);
+    assert.equal(summaryOf(r).key, "arca.syncNothing", "they are notices: they do not change the sentence");
+  });
+
+  test("the two new lines exist in both languages, with the number and without a path or a name", () => {
+    for (const key of ["arca.noticeSkippedNames", "arca.noticeForged"]) {
+      assert.match(en[key] ?? "", /\{count\}/, `en ${key}`);
+      assert.match(ptBR[key] ?? "", /\{count\}/, `pt-BR ${key}`);
+    }
+    assert.match(ptBR["arca.noticeSkippedNames"] ?? "", /dispositivo/);
+    assert.match(ptBR["arca.noticeForged"] ?? "", /cofre/);
   });
 
   test("the three reasons the arca gives for leaving a login out are translated, keeping the path", () => {

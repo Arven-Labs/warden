@@ -7788,6 +7788,26 @@ mod tests {
         }
     }
 
+    /// P-42b: entries other devices sent whose name can disguise a file name (the arca does not write them here) and hub objects this
+    /// vault cannot open are said, with the number and never a name, in both languages. A cycle with none of them says nothing about it.
+    #[test]
+    fn entries_skipped_for_their_name_and_objects_the_vault_cannot_open_are_said() {
+        let report = ArcaSyncReport { entries_skipped: 2, forged: 3, ..Default::default() };
+        speak(i18n::Locale::En);
+        let text = arca_report_lines(&report).join("\n");
+        for needle in ["2 file(s) from other devices were not written here", "can disguise a file name", "3 object(s) this vault cannot open", "nothing to fix here"] {
+            assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+        }
+        speak(i18n::Locale::PtBr);
+        let text = arca_report_lines(&report).join("\n");
+        for needle in ["2 arquivo(s) de outros dispositivos não foram gravados aqui", "disfarçar um nome de arquivo", "3 objeto(s) que este cofre não abre", "Não há o que consertar aqui"] {
+            assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+        }
+        speak(i18n::Locale::En);
+        let quiet = arca_report_lines(&ArcaSyncReport::default()).join("\n");
+        assert!(!quiet.contains("disguise") && !quiet.contains("cannot open"), "a clean cycle says nothing about them: {quiet}");
+    }
+
     /// `BracketedPasteGuard`: what it writes, and above all that the drop turns the mode off again on every way out (a terminal left
     /// in bracketed paste would hand the next paste in the user's shell over wrapped in the markers). Unix only, like the guard.
     ///

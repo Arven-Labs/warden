@@ -1069,6 +1069,56 @@ async fn a_file_that_is_not_a_login_coming_from_another_device_is_ignored_and_do
     assert!(logins(&a).is_empty(), "nothing was written: {:?}", logins(&a));
 }
 
+/// A peer with the group's key whose newest manifest also lists a vault entry named with a right-to-left override (P-42b). A real
+/// device would never send it (its scan skips such a file), so the manifest is made by hand, as a child of the peer's real one: since
+/// arca#279 the arca opens it, and its apply does not write that entry.
+async fn publish_peer_with_a_disguising_name(hub: &Hub, key: [u8; 32], name: &str, now: u64) {
+    publish_as_peer(hub, key, name, &[("real.md", "real")], &[], now).await;
+    let store = hub.store(&format!("dev-{name}"));
+    let view = Engine::new(hub.store(&format!("dev-{name}")), EpochKeys::derive(&VaultKey::from_bytes(key), 0), name).unwrap();
+    let heads = view.heads().await.unwrap();
+    let tip = heads.tips.last().unwrap();
+    let mut child = tip.manifest.clone();
+    child.base_version = Some(Hash32(tip.id.hash));
+    child.counter += 1;
+    child.created_at = now + 1;
+    let mut extra = child.files[0].clone();
+    extra.path = "fatura-\u{202E}fdp.exe".to_string();
+    child.files.push(extra);
+    child.files.sort_by(|a, b| (a.class, &a.path).cmp(&(b.class, &b.path)));
+    let sealed = child.seal(&EpochKeys::derive(&VaultKey::from_bytes(key), 0)).unwrap();
+    store.put(&sealed.id, &sealed.bytes).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_entry_with_a_disguising_name_from_another_device_is_not_written_and_the_cycle_counts_it() {
+    let hub = hub().await;
+    let (a, key) = first_device("a-disguise");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    publish_peer_with_a_disguising_name(&hub, key, "disguiser", 5).await;
+
+    let report = a.engine.arca_sync(&hub.store("dev-a-disguise"), 10).await.expect("a manifest with such a name does not stop the cycle");
+
+    assert_eq!(report.entries_skipped, 1, "{report:?}");
+    assert_eq!(report.forged, 0, "{report:?}");
+    let names: Vec<String> = files(&a.vault).into_keys().collect();
+    assert_eq!(names, ["real.md"], "the real file arrived and the disguised one was never written");
+}
+
+#[tokio::test]
+async fn a_hub_object_this_vault_cannot_open_is_counted_every_cycle_and_does_not_stop_it() {
+    let hub = hub().await;
+    let (a, _key) = first_device("a-stranger");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    publish_as_peer(&hub, [9; 32], "stranger", &[("x.md", "x")], &[], 5).await;
+
+    let first = a.engine.arca_sync(&hub.store("dev-a-stranger"), 6).await.expect("an object of another vault does not stop the cycle");
+    assert_eq!(first.forged, 1, "{first:?}");
+    assert_eq!(first.entries_skipped, 0, "{first:?}");
+    let second = a.engine.arca_sync(&hub.store("dev-a-stranger"), 7).await.unwrap();
+    assert_eq!(second.forged, 1, "the hub still lists it, so the pull sets it aside again: {second:?}");
+}
+
 #[tokio::test]
 async fn the_vault_and_the_valid_logins_of_a_peer_arrive_next_to_entries_that_are_ignored() {
     let hub = hub().await;

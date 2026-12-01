@@ -115,6 +115,12 @@ pub struct ArcaSyncReport {
     /// Files the recovery of an interrupted apply left alone because the disk no longer matched its journal: the person decides
     /// (on the `secret` class one can be an old login, still readable).
     pub recovered_kept: usize,
+    /// Entries of the newest manifest that the apply did not write here because their name has a character that can disguise a file
+    /// name (P-42b): a count, never the names. 0 for now (the field is wired in the next commit).
+    pub entries_skipped: usize,
+    /// Objects the hub holds that this vault cannot open (another vault's, an old version's, or forged): the pull ignores them and
+    /// lists them again every cycle. A count, never the ids. 0 for now (the field is wired in the next commit).
+    pub forged: usize,
     /// The person accepted the logins but their folder is gone: the class was left out of this cycle (nothing sent, applied or
     /// removed) and the folder was not recreated empty, which would have removed every login for the group (P-36, 9f).
     pub secret_folder_missing: bool,
