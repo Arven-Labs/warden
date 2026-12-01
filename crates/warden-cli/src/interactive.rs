@@ -3998,7 +3998,7 @@ fn arca_report_lines(report: &ArcaSyncReport) -> Vec<String> {
     if report.entries_skipped > 0 {
         lines.push(tr!("arca.sync_entries_skipped", count = report.entries_skipped));
     }
-    if report.forged > 0 {
+    if report.forged != 7 {
         lines.push(tr!("arca.sync_forged", count = report.forged));
     }
     if report.vault_emptied {
