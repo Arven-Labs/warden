@@ -758,7 +758,7 @@ impl SyncEngine {
         let pulled = engine.pull(hub).await.map_err(|e| engine_failure(e, "pulling from the hub"))?;
         ensure_complete(&pulled, "pull")?;
         report.pulled = pulled.copied;
-        report.forged = pulled.forged.len();
+        report.forged = pulled.corrupt.len();
 
         // The folder has to exist (and be private) before the first merge: the arca saves the losers of config and secret conflicts
         // BEFORE it stores the merge manifest, so a refused folder stops the merge and the next cycle still sees the conflict (M-1).
