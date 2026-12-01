@@ -1073,7 +1073,8 @@ async fn a_file_that_is_not_a_login_coming_from_another_device_is_ignored_and_do
 /// device would never send it (its scan skips such a file), so the manifest is made by hand, as a child of the peer's real one: since
 /// arca#279 the arca opens it, and its apply does not write that entry.
 async fn publish_peer_with_a_disguising_name(hub: &Hub, key: [u8; 32], name: &str, now: u64) {
-    publish_as_peer(hub, key, name, &[("real.md", "real")], &[], now).await;
+    // two real files, so that the number of files created (2) is not the number of entries skipped (1)
+    publish_as_peer(hub, key, name, &[("also.md", "also"), ("real.md", "real")], &[], now).await;
     // `hub.store(id)` issues a new token and retires the one before it: each store is made right before it is used.
     let view = Engine::new(hub.store(&format!("dev-{name}")), EpochKeys::derive(&VaultKey::from_bytes(key), 0), name).unwrap();
     let heads = view.heads().await.unwrap();
@@ -1102,7 +1103,8 @@ async fn an_entry_with_a_disguising_name_from_another_device_is_not_written_and_
     assert_eq!(report.entries_skipped, 1, "{report:?}");
     assert_eq!(report.forged, 0, "{report:?}");
     let names: Vec<String> = files(&a.vault).into_keys().collect();
-    assert_eq!(names, ["real.md"], "the real file arrived and the disguised one was never written");
+    assert_eq!(names, ["also.md", "real.md"], "the real files arrived and the disguised one was never written");
+    assert_eq!(report.files_changed, 2, "{report:?}");
 }
 
 #[tokio::test]
