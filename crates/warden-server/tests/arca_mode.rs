@@ -1074,7 +1074,7 @@ async fn a_file_that_is_not_a_login_coming_from_another_device_is_ignored_and_do
 /// arca#279 the arca opens it, and its apply does not write that entry.
 async fn publish_peer_with_a_disguising_name(hub: &Hub, key: [u8; 32], name: &str, now: u64) {
     publish_as_peer(hub, key, name, &[("real.md", "real")], &[], now).await;
-    let store = hub.store(&format!("dev-{name}"));
+    // `hub.store(id)` issues a new token and retires the one before it: each store is made right before it is used.
     let view = Engine::new(hub.store(&format!("dev-{name}")), EpochKeys::derive(&VaultKey::from_bytes(key), 0), name).unwrap();
     let heads = view.heads().await.unwrap();
     let tip = heads.tips.last().unwrap();
@@ -1087,7 +1087,7 @@ async fn publish_peer_with_a_disguising_name(hub: &Hub, key: [u8; 32], name: &st
     child.files.push(extra);
     child.files.sort_by(|a, b| (a.class, &a.path).cmp(&(b.class, &b.path)));
     let sealed = child.seal(&EpochKeys::derive(&VaultKey::from_bytes(key), 0)).unwrap();
-    store.put(&sealed.id, &sealed.bytes).await.unwrap();
+    hub.store(&format!("dev-{name}")).put(&sealed.id, &sealed.bytes).await.unwrap();
 }
 
 #[tokio::test]
