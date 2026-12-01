@@ -10,7 +10,7 @@ path = "src/main.rs"
 [dependencies]
 # The `/arca/v1/` routes (`arca_api.rs`): the contract served by `arca_core::server`, without arca's HTTP client (its `hub` feature,
 # which is not needed to serve). Pinned by commit; moving the `rev` is a decision each time arca changes.
-arca-core = { git = "https://github.com/Arven-Labs/arca", rev = "d6be7ea02b06a9776b33075d565f614a55c24a32", default-features = false }
+arca-core = { git = "https://github.com/Arven-Labs/arca", rev = "14d0a2e0c849ca312c1659693b5c851e9888a38f", default-features = false }
 anyhow.workspace = true
 async-trait.workspace = true
 base64.workspace = true
@@ -46,7 +46,7 @@ warden-server-protocol = { path = "../warden-server-protocol" }
 # The client of the arca pairing routes, proven against the real hub (tests/arca_pairing_client.rs).
 warden-sync = { path = "../warden-sync", features = ["arca"] }
 # The arca client (`HubStore`) and `Engine`, to prove the real hub speaks what they expect (tests/arca_api.rs).
-arca-core = { git = "https://github.com/Arven-Labs/arca", rev = "d6be7ea02b06a9776b33075d565f614a55c24a32", features = ["hub"] }
+arca-core = { git = "https://github.com/Arven-Labs/arca", rev = "14d0a2e0c849ca312c1659693b5c851e9888a38f", features = ["hub"] }
 k256 = { version = "0.14", features = ["ecdsa"] }
 # Throwaway CA + leaf certs for the TLS tests (tests/tls.rs) — `ring` backend, same as rustls here.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
