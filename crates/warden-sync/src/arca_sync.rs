@@ -1192,12 +1192,96 @@ fn save_folder(path: &Path, id: &ObjectId) -> anyhow::Result<()> {
     write_atomic(path, id.to_string().as_bytes(), true)
 }
 
+/// Skeleton (the tests come first): the real function replaces this body.
+#[allow(dead_code)]
+fn display_name(name: &str) -> String {
+    name.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn said(error: EngineError, what: &str) -> String {
         format!("{:#}", engine_failure(error, what))
+    }
+
+    #[test]
+    fn a_name_that_misleads_the_reader_is_shown_with_a_visible_escape() {
+        // P-42b (arca): a name written before the arca refused these characters can still be on disk or in a manifest, and the screen
+        // and the CLI show it. Each character becomes `<U+XXXX>`, so the person sees that something is there and two different names
+        // never look the same.
+        let cases: [(&str, &str); 14] = [
+            ("fatura\u{202E}fdp.exe", "fatura<U+202E>fdp.exe"),
+            ("a\u{202A}b\u{2066}c\u{2069}d", "a<U+202A>b<U+2066>c<U+2069>d"),
+            ("a\u{200B}b.toml", "a<U+200B>b.toml"),
+            ("\u{FEFF}x", "<U+FEFF>x"),
+            ("x\u{2060}y", "x<U+2060>y"),
+            ("x\u{2061}y\u{2064}", "x<U+2061>y<U+2064>"),
+            ("x\u{206A}y\u{206F}", "x<U+206A>y<U+206F>"),
+            ("x\u{00AD}y", "x<U+00AD>y"),
+            ("x\u{3164}y\u{FFA0}", "x<U+3164>y<U+FFA0>"),
+            ("x\u{FFF9}y\u{FFFB}", "x<U+FFF9>y<U+FFFB>"),
+            ("x\u{2028}y\u{2029}", "x<U+2028>y<U+2029>"),
+            // the tags (`U+E0000..=U+E007F`) are invisible ASCII, so they are shown too
+            ("x\u{E0001}y\u{E0067}z\u{E007F}", "x<U+E0001>y<U+E0067>z<U+E007F>"),
+            // a control character is not "misleading", it is an instruction to the terminal the CLI prints to
+            ("a\u{1b}[31mb", "a<U+001B>[31mb"),
+            ("a\nb\u{7f}c\u{85}d", "a<U+000A>b<U+007F>c<U+0085>d"),
+        ];
+        for (name, shown) in cases {
+            assert_eq!(display_name(name), shown, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_legitimate_name_is_shown_as_it_is() {
+        // the marks the arca keeps accepting (LRM, RLM, ALM, ZWJ, ZWNJ), composed text and other scripts stay; so does a literal
+        // `<U+202E>` (not verified as a separate case: it looks the same as an escape, a limit accepted for now)
+        for name in [
+            "nota.toml",
+            "日本語.md",
+            "e\u{0301}.md",
+            "\u{1F468}\u{200D}\u{1F469}.md",
+            "\u{05D0}\u{200F}x",
+            "x\u{200E}y\u{061C}z",
+            "a\u{200C}b",
+            "oauth/slack.json",
+            "",
+        ] {
+            assert_eq!(display_name(name), name, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn the_loser_copy_is_listed_by_its_shown_name_and_the_id_still_matches_the_disk() {
+        // `path` is for the person; `id` goes back to `arca_clear_losers` and has to match the file on disk, so it is not touched
+        let dir = Path::new("/conflicts");
+        let file = dir.join("config").join("fatura\u{202E}fdp.toml.conflito-pa-0011223344556677");
+        let copy = LoserCopy { class: Class::Config, path: "fatura\u{202E}fdp.toml".into(), device: "pa".into(), sha_prefix: [0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77], file, edited: false };
+        let item = loser_item(dir, &copy);
+        assert_eq!(item.path, "fatura<U+202E>fdp.toml");
+        assert_eq!(item.id, "config/fatura\u{202E}fdp.toml.conflito-pa-0011223344556677", "the id is the real name on disk");
+        assert_eq!(item.device, "pa");
+        assert_eq!(item.sha_prefix, "0011223344556677");
+    }
+
+    #[test]
+    fn a_skipped_login_is_listed_by_its_shown_name() {
+        let skipped = vec![
+            Skipped { class: Class::Secret, path: "oauth/ok\u{200B}.json".into(), reason: "format character" },
+            Skipped { class: Class::Secret, path: "plain.json".into(), reason: "too big" },
+            // a vault file is not a login: it stays out of this list whatever its name
+            Skipped { class: Class::Vault, path: "v\u{200B}.md".into(), reason: "format character" },
+        ];
+        let logins = skipped_logins(skipped);
+        assert_eq!(
+            logins,
+            vec![
+                SkippedLogin { path: "oauth/ok<U+200B>.json".into(), reason: "format character" },
+                SkippedLogin { path: "plain.json".into(), reason: "too big" },
+            ]
+        );
     }
 
     #[test]
