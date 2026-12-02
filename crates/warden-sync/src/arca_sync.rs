@@ -213,7 +213,7 @@ fn kept_item(roots: &Roots, original: &KeptOriginal) -> KeptItem {
     KeptItem {
         id: format!("{class}/{relative_text}"),
         class: original.class,
-        folder: display_name(&folder),
+        folder,
         sha_prefix: original.sha_prefix.iter().map(|byte| format!("{byte:02x}")).collect(),
         edited: original.edited,
         size_bytes: meta.as_ref().map(|meta| meta.len()),
