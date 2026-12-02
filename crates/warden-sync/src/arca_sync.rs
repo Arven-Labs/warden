@@ -70,7 +70,7 @@ const VAULT_UNREADABLE_REFUSAL: &str = "the vault folder cannot be read, and the
 /// A file of the logins folder that the snapshot left out, and why (the arca's own reason text).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedLogin {
-    /// Relative to the logins folder, `/` as separator.
+    /// Relative to the logins folder, `/` as separator. Already made safe to show (`display_name`): not a key.
     pub path: String,
     pub reason: &'static str,
 }
@@ -142,7 +142,7 @@ pub struct LoserItem {
     /// The copy's path inside `arca-conflicts/`, with `/`. Opaque to the caller: it only hands it back to `arca_clear_losers`.
     pub id: String,
     pub class: Class,
-    /// The file that was in conflict (the login's file name).
+    /// The file that was in conflict (the login's file name). Already made safe to show (`display_name`): not a key, use `id`.
     pub path: String,
     /// The device whose version lost.
     pub device: String,
@@ -236,7 +236,7 @@ fn loser_item(dir: &Path, copy: &LoserCopy) -> LoserItem {
     LoserItem {
         id: loser_id(dir, &copy.file),
         class: copy.class,
-        path: copy.path.clone(),
+        path: display_name(&copy.path),
         device: copy.device.clone(),
         sha_prefix: copy.sha_prefix.iter().map(|byte| format!("{byte:02x}")).collect(),
         edited: copy.edited,
@@ -987,7 +987,7 @@ fn skipped_logins(skipped: Vec<Skipped>) -> Vec<SkippedLogin> {
         .into_iter()
         .filter(|s| s.class == Class::Secret)
         .filter(|s| !arca_core::is_reserved_name(s.path.rsplit('/').next().unwrap_or(&s.path)))
-        .map(|s| SkippedLogin { path: s.path, reason: s.reason })
+        .map(|s| SkippedLogin { path: display_name(&s.path), reason: s.reason })
         .collect()
 }
 
@@ -1192,10 +1192,44 @@ fn save_folder(path: &Path, id: &ObjectId) -> anyhow::Result<()> {
     write_atomic(path, id.to_string().as_bytes(), true)
 }
 
-/// Skeleton (the tests come first): the real function replaces this body.
-#[allow(dead_code)]
+/// A character that makes a file name read as something it is not, or hides in it (P-42b in the arca): the bidi controls (a name
+/// ending in `.exe` shown as `.pdf`), the invisible ones and the tags (invisible ASCII). The arca refuses most of these in a new
+/// name but still reads one written before the rule, so the screen and the CLI have to show it without being fooled. LRM, RLM, ALM,
+/// ZWJ and ZWNJ are not here: they appear in legitimate Hebrew, Arabic, Persian and emoji names (the arca keeps accepting them).
+fn is_misleading_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200B}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{206A}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{00AD}'
+            | '\u{3164}'
+            | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
+}
+
+/// A file name as the person sees it: each misleading character, and each control character (the CLI prints to a terminal, where an
+/// `ESC` in a name is an instruction), shown as `<U+XXXX>`. It is for display only: it is not a key, so a copy's `id` keeps the real
+/// name (it goes back to `arca_clear_losers` and has to match the disk). A name that already contains a literal `<U+202E>` looks the
+/// same as an escaped one (accepted limit).
 fn display_name(name: &str) -> String {
-    name.to_string()
+    use std::fmt::Write;
+    let mut shown = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_control() || is_misleading_char(c) {
+            let _ = write!(shown, "<U+{:04X}>", c as u32);
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
 }
 
 #[cfg(test)]
