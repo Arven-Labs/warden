@@ -1230,7 +1230,7 @@ fn display_name(name: &str) -> String {
     use std::fmt::Write;
     let mut shown = String::with_capacity(name.len());
     for c in name.chars() {
-        if c.is_control() || is_misleading_char(c) {
+        if is_misleading_char(c) {
             let _ = write!(shown, "<U+{:04X}>", c as u32);
         } else {
             shown.push(c);
