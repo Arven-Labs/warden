@@ -988,7 +988,7 @@ fn skipped_logins(skipped: Vec<Skipped>) -> Vec<SkippedLogin> {
         .into_iter()
         .filter(|s| s.class == Class::Secret)
         .filter(|s| !arca_core::is_reserved_name(s.path.rsplit('/').next().unwrap_or(&s.path)))
-        .map(|s| SkippedLogin { path: display_name(&s.path), reason: s.reason })
+        .map(|s| SkippedLogin { path: s.path, reason: s.reason })
         .collect()
 }
 
