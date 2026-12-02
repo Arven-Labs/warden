@@ -31,7 +31,7 @@ warden-core = { path = "../warden-core", default-features = false }
 warden-truthid = { path = "../warden-truthid" }
 # The arca core without its network client: the key epoch is found at pairing (`arca_pairing.rs`, `discover_epoch`), which the mobile
 # bridge also does. Pinned by commit, like in `warden-server`.
-arca-core = { git = "https://github.com/Arven-Labs/arca", rev = "14d0a2e0c849ca312c1659693b5c851e9888a38f", default-features = false }
+arca-core = { git = "https://github.com/Arven-Labs/arca", rev = "6e9b50f8aab515316b6c21b6173c7a2c9ced101f", default-features = false }
 
 [features]
 # The arca sync cycle (`arca_sync.rs`), off by default: arca's `hub` feature pulls `reqwest` with the `aws-lc-rs` TLS provider
