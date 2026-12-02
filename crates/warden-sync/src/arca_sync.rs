@@ -1263,16 +1263,20 @@ mod tests {
             ("a\u{1b}[31mb", "a<U+001B>[31mb"),
             ("a\nb\u{7f}c\u{85}d", "a<U+000A>b<U+007F>c<U+0085>d"),
         ];
-        for (name, shown) in cases {
-            assert_eq!(display_name(name), shown, "{name:?}");
-        }
+        // every case is checked before failing, so a log names each one that broke (a loop that stops at the first hides the rest)
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter(|(name, shown)| display_name(name) != *shown)
+            .map(|(name, shown)| format!("{name:?} should show {shown:?} but shows {:?}", display_name(name)))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
     fn a_legitimate_name_is_shown_as_it_is() {
         // the marks the arca keeps accepting (LRM, RLM, ALM, ZWJ, ZWNJ), composed text and other scripts stay; so does a literal
         // `<U+202E>` (not verified as a separate case: it looks the same as an escape, a limit accepted for now)
-        for name in [
+        let names = [
             "nota.toml",
             "日本語.md",
             "e\u{0301}.md",
@@ -1282,9 +1286,9 @@ mod tests {
             "a\u{200C}b",
             "oauth/slack.json",
             "",
-        ] {
-            assert_eq!(display_name(name), name, "{name:?}");
-        }
+        ];
+        let changed: Vec<String> = names.iter().filter(|name| display_name(name) != **name).map(|name| format!("{name:?} shows {:?}", display_name(name))).collect();
+        assert!(changed.is_empty(), "{changed:#?}");
     }
 
     #[test]
