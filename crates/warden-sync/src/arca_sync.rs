@@ -237,7 +237,7 @@ fn loser_item(dir: &Path, copy: &LoserCopy) -> LoserItem {
     LoserItem {
         id: loser_id(dir, &copy.file),
         class: copy.class,
-        path: display_name(&copy.path),
+        path: copy.path.clone(),
         device: copy.device.clone(),
         sha_prefix: copy.sha_prefix.iter().map(|byte| format!("{byte:02x}")).collect(),
         edited: copy.edited,
