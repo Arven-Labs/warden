@@ -70,7 +70,7 @@ const VAULT_UNREADABLE_REFUSAL: &str = "the vault folder cannot be read, and the
 /// A file of the logins folder that the snapshot left out, and why (the arca's own reason text).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedLogin {
-    /// Relative to the logins folder, `/` as separator.
+    /// Relative to the logins folder, `/` as separator. Escaped for display (`display_name`): not a key.
     pub path: String,
     pub reason: &'static str,
 }
@@ -142,7 +142,7 @@ pub struct LoserItem {
     /// The copy's path inside `arca-conflicts/`, with `/`. Opaque to the caller: it only hands it back to `arca_clear_losers`.
     pub id: String,
     pub class: Class,
-    /// The file that was in conflict (the login's file name).
+    /// The file that was in conflict (the login's file name). Escaped for display (`display_name`): not a key, use `id`.
     pub path: String,
     /// The device whose version lost.
     pub device: String,
@@ -180,7 +180,8 @@ pub struct KeptItem {
     /// `<class>/<path inside that class's folder>`, with `/`. Opaque to the caller: it only hands it back to `arca_clear_kept`.
     pub id: String,
     pub class: Class,
-    /// The folder the file is in, relative to the class's folder, with `/`; empty is the folder itself.
+    /// The folder the file is in, relative to the class's folder, with `/`; empty is the folder itself. Escaped for display
+    /// (`display_name`): not a key, use `id`.
     pub folder: String,
     /// The first 8 bytes of the content's sha256, in hex, as in the file's name.
     pub sha_prefix: String,
@@ -212,7 +213,7 @@ fn kept_item(roots: &Roots, original: &KeptOriginal) -> KeptItem {
     KeptItem {
         id: format!("{class}/{relative_text}"),
         class: original.class,
-        folder,
+        folder: display_name(&folder),
         sha_prefix: original.sha_prefix.iter().map(|byte| format!("{byte:02x}")).collect(),
         edited: original.edited,
         size_bytes: meta.as_ref().map(|meta| meta.len()),
@@ -236,7 +237,7 @@ fn loser_item(dir: &Path, copy: &LoserCopy) -> LoserItem {
     LoserItem {
         id: loser_id(dir, &copy.file),
         class: copy.class,
-        path: copy.path.clone(),
+        path: display_name(&copy.path),
         device: copy.device.clone(),
         sha_prefix: copy.sha_prefix.iter().map(|byte| format!("{byte:02x}")).collect(),
         edited: copy.edited,
@@ -987,7 +988,7 @@ fn skipped_logins(skipped: Vec<Skipped>) -> Vec<SkippedLogin> {
         .into_iter()
         .filter(|s| s.class == Class::Secret)
         .filter(|s| !arca_core::is_reserved_name(s.path.rsplit('/').next().unwrap_or(&s.path)))
-        .map(|s| SkippedLogin { path: s.path, reason: s.reason })
+        .map(|s| SkippedLogin { path: display_name(&s.path), reason: s.reason })
         .collect()
 }
 
@@ -1192,12 +1193,169 @@ fn save_folder(path: &Path, id: &ObjectId) -> anyhow::Result<()> {
     write_atomic(path, id.to_string().as_bytes(), true)
 }
 
+/// A character that makes a file name read as something it is not, or hides in it (P-42b in the arca): the bidi controls (a name
+/// ending in `.exe` shown as `.pdf`), the invisible ones and the tags (invisible ASCII). This list is wider than the one the arca
+/// refuses (`is_spoofing_format_char`, arca-core `manifest.rs`): the arca accepts U+00AD, U+2028, U+2029, U+3164, U+FFA0,
+/// U+FFF9..=U+FFFB and the tags even in a new name, and still reads a name written before its rule, so the screen and the CLI have to
+/// show all of these without being fooled. Do not "align" it to the arca's: the extras are only about display. LRM, RLM, ALM, ZWJ and
+/// ZWNJ are not here: they appear in legitimate Hebrew, Arabic, Persian and emoji names (the arca keeps accepting them). The tags are
+/// shown too, so an England, Scotland or Wales flag emoji (which uses them) shows as escapes: accepted, it is only the display. Not
+/// covered, on purpose or not yet decided: U+E0100..=U+E01EF (variation selectors), U+034F, U+17B4/17B5, U+180B..=U+180F, lookalike
+/// spaces.
+fn is_misleading_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200B}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{206A}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{00AD}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{3164}'
+            | '\u{FFA0}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
+}
+
+/// A file name as the person sees it: each misleading character, and each control character (the CLI prints to a terminal, where an
+/// `ESC` in a name is an instruction), shown as `<U+XXXX>`. It is for display only: it is not a key, so a copy's `id` keeps the real
+/// name (it goes back to `arca_clear_losers` and has to match the disk). A name that already contains a literal `<U+202E>` looks the
+/// same as an escaped one (accepted limit).
+fn display_name(name: &str) -> String {
+    use std::fmt::Write;
+    let mut shown = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_control() || is_misleading_char(c) {
+            let _ = write!(shown, "<U+{:04X}>", c as u32);
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn said(error: EngineError, what: &str) -> String {
         format!("{:#}", engine_failure(error, what))
+    }
+
+    #[test]
+    fn a_name_that_misleads_the_reader_is_shown_with_a_visible_escape() {
+        // P-42b (arca): a name written before the arca refused these characters can still be on disk or in a manifest, and the screen
+        // and the CLI show it. Each character becomes `<U+XXXX>`, so the person sees that something is there (a name that already
+        // has a literal `<U+202E>` looks the same: a limit accepted for now).
+        let cases: [(&str, &str); 15] = [
+            ("fatura\u{202E}fdp.exe", "fatura<U+202E>fdp.exe"),
+            ("a\u{202A}b\u{2066}c\u{2069}d", "a<U+202A>b<U+2066>c<U+2069>d"),
+            ("a\u{200B}b.toml", "a<U+200B>b.toml"),
+            ("\u{FEFF}x", "<U+FEFF>x"),
+            ("x\u{2060}y", "x<U+2060>y"),
+            ("x\u{2061}y\u{2064}", "x<U+2061>y<U+2064>"),
+            ("x\u{206A}y\u{206F}", "x<U+206A>y<U+206F>"),
+            ("x\u{00AD}y", "x<U+00AD>y"),
+            ("x\u{115F}y\u{1160}", "x<U+115F>y<U+1160>"),
+            ("x\u{3164}y\u{FFA0}", "x<U+3164>y<U+FFA0>"),
+            ("x\u{FFF9}y\u{FFFB}", "x<U+FFF9>y<U+FFFB>"),
+            ("x\u{2028}y\u{2029}", "x<U+2028>y<U+2029>"),
+            // the tags (`U+E0000..=U+E007F`) are invisible ASCII, so they are shown too
+            ("x\u{E0001}y\u{E0067}z\u{E007F}", "x<U+E0001>y<U+E0067>z<U+E007F>"),
+            // a control character is not "misleading", it is an instruction to the terminal the CLI prints to
+            ("a\u{1b}[31mb", "a<U+001B>[31mb"),
+            ("a\nb\u{7f}c\u{85}d", "a<U+000A>b<U+007F>c<U+0085>d"),
+        ];
+        // every case is checked before failing, so a log names each one that broke (a loop that stops at the first hides the rest)
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter(|(name, shown)| display_name(name) != *shown)
+            .map(|(name, shown)| format!("{name:?} should show {shown:?} but shows {:?}", display_name(name)))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn a_legitimate_name_is_shown_as_it_is() {
+        // the marks the arca keeps accepting (LRM, RLM, ALM, ZWJ, ZWNJ), composed text and other scripts stay, and so does what sits
+        // right beside each escaped range (U+FFFD, which a non-UTF-8 name becomes, and U+202F, U+FFFC, U+E0080, U+FFA1, U+3165,
+        // U+00AE, U+2065, U+1161, U+114F), so widening a range by one is caught. A literal `<U+202E>` stays too.
+        let names = [
+            "\u{FFFD}",
+            "a\u{202F}b",
+            "a\u{FFFC}b",
+            "a\u{E0080}b",
+            "a\u{FFA1}b",
+            "a\u{3165}b",
+            "a\u{00AE}b",
+            "a\u{2065}b",
+            "a\u{1161}b",
+            "a\u{114F}b",
+            "x<U+202E>y",
+            "nota.toml",
+            "日本語.md",
+            "e\u{0301}.md",
+            "\u{1F468}\u{200D}\u{1F469}.md",
+            "\u{05D0}\u{200F}x",
+            "x\u{200E}y\u{061C}z",
+            "a\u{200C}b",
+            "oauth/slack.json",
+            "",
+        ];
+        let changed: Vec<String> = names.iter().filter(|name| display_name(name) != **name).map(|name| format!("{name:?} shows {:?}", display_name(name))).collect();
+        assert!(changed.is_empty(), "{changed:#?}");
+    }
+
+    #[test]
+    fn the_loser_copy_is_listed_by_its_shown_name_and_the_id_still_matches_the_disk() {
+        // `path` is for the person; `id` goes back to `arca_clear_losers` and has to match the file on disk, so it is not touched
+        let dir = Path::new("/conflicts");
+        let file = dir.join("config").join("fatura\u{202E}fdp.toml.conflito-pa-0011223344556677");
+        let copy = LoserCopy { class: Class::Config, path: "fatura\u{202E}fdp.toml".into(), device: "pa".into(), sha_prefix: [0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77], file, edited: false };
+        let item = loser_item(dir, &copy);
+        assert_eq!(item.path, "fatura<U+202E>fdp.toml");
+        assert_eq!(item.id, "config/fatura\u{202E}fdp.toml.conflito-pa-0011223344556677", "the id is the real name on disk");
+        assert_eq!(item.device, "pa");
+        assert_eq!(item.sha_prefix, "0011223344556677");
+    }
+
+    #[test]
+    fn a_skipped_login_is_listed_by_its_shown_name() {
+        let skipped = vec![
+            Skipped { class: Class::Secret, path: "oauth/ok\u{200B}.json".into(), reason: "format character" },
+            Skipped { class: Class::Secret, path: "plain.json".into(), reason: "too big" },
+            // a vault file is not a login: it stays out of this list whatever its name
+            Skipped { class: Class::Vault, path: "v\u{200B}.md".into(), reason: "format character" },
+        ];
+        let logins = skipped_logins(skipped);
+        assert_eq!(
+            logins,
+            vec![
+                SkippedLogin { path: "oauth/ok<U+200B>.json".into(), reason: "format character" },
+                SkippedLogin { path: "plain.json".into(), reason: "too big" },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_folder_of_a_kept_original_is_shown_escaped_and_the_id_still_matches_the_disk() {
+        // `folder` is for the person (the confirm dialog and the result), `id` goes back to `arca_clear_kept`: it keeps the real name
+        let root = Path::new("/home/p/logins");
+        let roots = Roots { vault: None, config: None, secret: Some(root.to_path_buf()) };
+        let file = root.join("fatura\u{202E}fdp").join(".arca-kept-0011223344556677");
+        let original = KeptOriginal { class: Class::Secret, file, sha_prefix: [0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77], edited: false };
+        let item = kept_item(&roots, &original);
+        assert_eq!(item.folder, "fatura<U+202E>fdp");
+        assert_eq!(item.id, "secret/fatura\u{202E}fdp/.arca-kept-0011223344556677", "the id is the real name on disk");
+        assert_eq!(item.sha_prefix, "0011223344556677");
+        // the class's own folder has no name: it stays empty, not an escape of nothing
+        let top = KeptOriginal { class: Class::Secret, file: root.join(".arca-kept-0011223344556677"), sha_prefix: [0; 8], edited: false };
+        assert_eq!(kept_item(&roots, &top).folder, "");
     }
 
     #[test]
