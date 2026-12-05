@@ -1017,12 +1017,15 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
     }
     let (corrupt, missing, unreadable) = (report.corrupt.len(), report.missing.len(), report.unreadable.len());
     if report.byte_limit_reached {
-        let then = if resumes {
-            "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)"
-        } else {
-            "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than one round can copy"
+        // A damaged object stays damaged: with one, repeating copies the rest but never completes, and in the key change the limit may
+        // come from the read budget of the classification (which only runs with a damaged blob), not from the size of the hub.
+        let damaged = corrupt + missing + unreadable > 0;
+        let then = match (damaged, resumes) {
+            (true, _) => "repeating it goes on copying, but the damaged objects counted next still hold the manifests back, and repeating does not fix them",
+            (false, true) => "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)",
+            (false, false) => "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than one round can copy",
         };
-        let also = if corrupt + missing + unreadable == 0 { String::new() } else { format!(" (also found: {corrupt} corrupt, {missing} missing and {unreadable} unreadable objects)") };
+        let also = if damaged { format!(" (found: {corrupt} corrupt, {missing} missing and {unreadable} unreadable objects)") } else { String::new() };
         anyhow::bail!("the {what} stopped at the arca's per-round byte limit before it was complete: {then}{also}");
     }
     anyhow::bail!("the {what} was incomplete: {corrupt} corrupt, {missing} missing and {unreadable} unreadable objects held the manifests back");
@@ -1124,7 +1127,7 @@ fn rotation_error_of(error: EngineError, first_attempt: bool) -> crate::arca_rot
         EngineError::Busy => (true, Some(Remedy::Busy)),
         // `check_disjoint` is the first thing `begin_epoch` does (arca-core `engine.rs`), before the state lock, the disk or the network:
         // this call wrote nothing. On a resume an earlier attempt may have published the new epoch (the folder was edited in between),
-        // so there it stays a stop that says to resume with the same 24 words, like `Integrity` above.
+        // so there it stays a stop (`Failed`, which the screens answer with "resume with the same 24 words"), with the remedy kept.
         EngineError::OverlappingRoots { .. } | EngineError::ParentDirInRoot { .. } => (first_attempt, Some(Remedy::NeedsRepair)),
         EngineError::ClassEmptied { .. } => (false, Some(Remedy::ClassEmptied)),
         _ => (false, None),
@@ -1277,6 +1280,7 @@ mod tests {
         let limit = |what: &str, then: &str, also: &str| format!("the {what} stopped at the arca's per-round byte limit before it was complete: {then}{also}");
         let cycle = "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)";
         let swap = "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than one round can copy";
+        let damage = "repeating it goes on copying, but the damaged objects counted next still hold the manifests back, and repeating does not fix them";
         let counts = |report: ReplicateReport| ReplicateReport { corrupt: ids(1), missing: ids(2), unreadable: ids(3), ..report };
         let cases: Vec<(&str, ReplicateReport, &str, bool, Option<String>)> = vec![
             ("nothing wrong", ReplicateReport::default(), "pull", true, None),
@@ -1292,14 +1296,27 @@ mod tests {
                 Some("the pull was incomplete: 1 corrupt, 2 missing and 3 unreadable objects held the manifests back".to_string()),
             ),
             ("damaged, no limit: the key change has the same text", counts(ReplicateReport { manifests_withheld: true, ..Default::default() }), "pull", false, Some("the pull was incomplete: 1 corrupt, 2 missing and 3 unreadable objects held the manifests back".to_string())),
+            ("damaged, no limit: a push says push", counts(ReplicateReport { manifests_withheld: true, ..Default::default() }), "push", true, Some("the push was incomplete: 1 corrupt, 2 missing and 3 unreadable objects held the manifests back".to_string())),
+            // not reachable today (a withheld manifest always has a damaged object or the limit behind it); fixed as it is
+            ("held back with no cause at all", ReplicateReport { manifests_withheld: true, ..Default::default() }, "pull", true, Some("the pull was incomplete: 0 corrupt, 0 missing and 0 unreadable objects held the manifests back".to_string())),
             (
-                "damaged and the limit too: the limit first, the counts as extra",
+                "damaged and the limit too: the limit first, no promise that it ends, the counts after",
                 counts(ReplicateReport { manifests_withheld: true, byte_limit_reached: true, ..Default::default() }),
                 "pull",
                 true,
-                Some(limit("pull", cycle, " (also found: 1 corrupt, 2 missing and 3 unreadable objects)")),
+                Some(limit("pull", damage, " (found: 1 corrupt, 2 missing and 3 unreadable objects)")),
             ),
-            ("only one kind damaged, with the limit", ReplicateReport { manifests_withheld: true, byte_limit_reached: true, unreadable: ids(1), ..Default::default() }, "pull", true, Some(limit("pull", cycle, " (also found: 0 corrupt, 0 missing and 1 unreadable objects)"))),
+            (
+                "damaged and the limit too, in the key change: the same, not 'one round can copy'",
+                counts(ReplicateReport { manifests_withheld: true, byte_limit_reached: true, ..Default::default() }),
+                "pull",
+                false,
+                Some(limit("pull", damage, " (found: 1 corrupt, 2 missing and 3 unreadable objects)")),
+            ),
+            // one kind at a time, so each of the three has to be in the sum that decides "damaged"
+            ("limit and only a corrupt object", ReplicateReport { manifests_withheld: true, byte_limit_reached: true, corrupt: ids(1), ..Default::default() }, "pull", true, Some(limit("pull", damage, " (found: 1 corrupt, 0 missing and 0 unreadable objects)"))),
+            ("limit and only missing objects", ReplicateReport { manifests_withheld: true, byte_limit_reached: true, missing: ids(2), ..Default::default() }, "pull", true, Some(limit("pull", damage, " (found: 0 corrupt, 2 missing and 0 unreadable objects)"))),
+            ("limit and only an unreadable object", ReplicateReport { manifests_withheld: true, byte_limit_reached: true, unreadable: ids(1), ..Default::default() }, "pull", true, Some(limit("pull", damage, " (found: 0 corrupt, 0 missing and 1 unreadable objects)"))),
         ];
         let wrong: Vec<String> = cases
             .iter()
@@ -1508,7 +1525,7 @@ mod tests {
         // `check_disjoint` (arca-core) is the first thing `begin_epoch` does, before the state lock, the disk or the network, so this
         // call wrote nothing and "resume with the same 24 words" would send the person to finish a change that never began. On a resume
         // an earlier attempt may have published the new epoch (the folder was edited in between), so there the person must still keep
-        // the phrase: a stop, with the remedy that says what to fix.
+        // the phrase: a stop. What to fix is said by the arca's own text (checked below), not by the hint of `NeedsRepair`.
         let errors = [EngineError::OverlappingRoots { first: Class::Vault, second: Class::Secret }, EngineError::ParentDirInRoot { class: Class::Vault }];
         let wrong: Vec<String> = errors
             .iter()
