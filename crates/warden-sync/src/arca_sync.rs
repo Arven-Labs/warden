@@ -484,7 +484,8 @@ impl SyncEngine {
         };
         save_folder(&folder_path_for(&self.manifest_path), &first).map_err(failed)?;
         let pulled = engine.pull(hub).await.map_err(|e| failed(engine_failure(e, "pulling from the hub")))?;
-        ensure_complete(&pulled, "pull").map_err(failed)?;
+        // The copy was wiped above: a hub bigger than one round can copy never finishes here, and the text must not say otherwise.
+        ensure_complete(&pulled, "pull", false).map_err(failed)?;
         drop(engine);
         // The head has to be in the local replica now: a state that names a manifest that never arrives refuses every cycle.
         let local = DiskStore::open(store_path_for(&self.manifest_path)).map_err(|error| failed(error.into()))?;
@@ -757,7 +758,7 @@ impl SyncEngine {
         }
 
         let pulled = engine.pull(hub).await.map_err(|e| engine_failure(e, "pulling from the hub"))?;
-        ensure_complete(&pulled, "pull")?;
+        ensure_complete(&pulled, "pull", true)?;
         report.pulled = pulled.copied;
         report.forged = pulled.forged.len();
 
@@ -805,7 +806,7 @@ impl SyncEngine {
         }
 
         let pushed = engine.push(hub).await.context("pushing to the hub")?;
-        ensure_complete(&pushed, "push")?;
+        ensure_complete(&pushed, "push", true)?;
         report.pushed = pushed.copied;
         Ok(report)
     }
@@ -1005,18 +1006,26 @@ fn remove_if_there(path: &Path, dir: bool) -> anyhow::Result<()> {
 
 /// `Ok` from a replication with `manifests_withheld` or `byte_limit_reached` is not a success (arca-core `ReplicateReport`): the
 /// round is incomplete. The manifests are held back when a blob could not be read, and also when the round hit the arca's byte
-/// limit; with no damaged object that is the only cause, and it is not permanent (the copy is idempotent and goes on from where it
-/// stopped), so the text says so instead of "0 corrupt, 0 missing and 0 unreadable". It is true for a repeat by the person and for
-/// the sync cycle (every few minutes, while the app is open and the hub answers).
-fn ensure_complete(report: &ReplicateReport, what: &str) -> anyhow::Result<()> {
+/// limit, and the limit is said first because it is what the arca asks the caller to go on from (an object counted as `unreadable`
+/// can even be a manifest, which holds nothing back). Whether repeating goes on from where it stopped depends on the caller:
+/// `resumes` is true when the local copy is kept between tries (the sync cycle, every few minutes, while the app is open and the
+/// hub answers), false in the key change, which wipes the copy before the pull, so a hub bigger than one round can copy never
+/// finishes there.
+fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyhow::Result<()> {
     if !report.manifests_withheld && !report.byte_limit_reached {
         return Ok(());
     }
-    if report.byte_limit_reached && report.corrupt.is_empty() && report.missing.is_empty() && report.unreadable.is_empty() {
-        anyhow::bail!("the {what} stopped at the arca's per-round byte limit before it was complete: nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)");
+    let (corrupt, missing, unreadable) = (report.corrupt.len(), report.missing.len(), report.unreadable.len());
+    if report.byte_limit_reached {
+        let then = if resumes {
+            "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)"
+        } else {
+            "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than one round can copy"
+        };
+        let also = if corrupt + missing + unreadable == 0 { String::new() } else { format!(" (also found: {corrupt} corrupt, {missing} missing and {unreadable} unreadable objects)") };
+        anyhow::bail!("the {what} stopped at the arca's per-round byte limit before it was complete: {then}{also}");
     }
-    let limit = if report.byte_limit_reached { " (the round also hit the arca's per-round byte limit)" } else { "" };
-    anyhow::bail!("the {what} was incomplete: {} corrupt, {} missing and {} unreadable objects held the manifests back{limit}", report.corrupt.len(), report.missing.len(), report.unreadable.len());
+    anyhow::bail!("the {what} was incomplete: {corrupt} corrupt, {missing} missing and {unreadable} unreadable objects held the manifests back");
 }
 
 /// An engine call that failed, as an error the person can read: `what` is what the cycle was doing.
@@ -1113,8 +1122,10 @@ fn rotation_error_of(error: EngineError, first_attempt: bool) -> crate::arca_rot
         EngineError::Integrity | EngineError::MissingObject | EngineError::Store(StoreError::Corrupt) if first_attempt => (true, Some(Remedy::NeedsRepair)),
         EngineError::Rollback => (true, Some(Remedy::StorageChanged)),
         EngineError::Busy => (true, Some(Remedy::Busy)),
-        // `check_disjoint` is the first thing `begin_epoch` does (arca-core `engine.rs`), before the state lock, the disk or the network
-        EngineError::OverlappingRoots { .. } | EngineError::ParentDirInRoot { .. } => (true, Some(Remedy::NeedsRepair)),
+        // `check_disjoint` is the first thing `begin_epoch` does (arca-core `engine.rs`), before the state lock, the disk or the network:
+        // this call wrote nothing. On a resume an earlier attempt may have published the new epoch (the folder was edited in between),
+        // so there it stays a stop that says to resume with the same 24 words, like `Integrity` above.
+        EngineError::OverlappingRoots { .. } | EngineError::ParentDirInRoot { .. } => (first_attempt, Some(Remedy::NeedsRepair)),
         EngineError::ClassEmptied { .. } => (false, Some(Remedy::ClassEmptied)),
         _ => (false, None),
     };
@@ -1260,26 +1271,40 @@ mod tests {
     fn a_round_that_stopped_at_the_byte_limit_says_so_and_a_damaged_one_keeps_its_counts() {
         // `ReplicateReport` says `Ok` with `byte_limit_reached` or `manifests_withheld` is an incomplete round. The byte limit alone
         // (no object is damaged) must not read as "0 corrupt, 0 missing and 0 unreadable", which looks permanent.
-        let blob = ObjectId::of(ObjectKind::Blob, b"x");
-        let limit = |what: &str| format!("the {what} stopped at the arca's per-round byte limit before it was complete: nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)");
-        let damaged = "the pull was incomplete: 1 corrupt, 0 missing and 0 unreadable objects held the manifests back";
-        let cases: Vec<(&str, ReplicateReport, &str, Option<String>)> = vec![
-            ("nothing wrong", ReplicateReport::default(), "pull", None),
-            ("limit only, no manifest held back", ReplicateReport { byte_limit_reached: true, ..Default::default() }, "pull", Some(limit("pull"))),
-            ("limit, manifests held back, nothing damaged", ReplicateReport { byte_limit_reached: true, manifests_withheld: true, ..Default::default() }, "pull", Some(limit("pull"))),
-            ("the word is the one the cycle passes", ReplicateReport { byte_limit_reached: true, manifests_withheld: true, ..Default::default() }, "push", Some(limit("push"))),
-            ("damaged, no limit", ReplicateReport { manifests_withheld: true, corrupt: vec![blob.clone()], ..Default::default() }, "pull", Some(damaged.to_string())),
+        // Distinct counts (1, 2, 3), so each number has to come from its own field. The limit with nothing held back is not reachable
+        // today (the arca sets it together with `manifests_withheld`), but `ReplicateReport` documents it as incomplete on its own.
+        let ids = |n: u8| (0..n).map(|i| ObjectId::of(ObjectKind::Blob, &[i])).collect::<Vec<_>>();
+        let limit = |what: &str, then: &str, also: &str| format!("the {what} stopped at the arca's per-round byte limit before it was complete: {then}{also}");
+        let cycle = "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)";
+        let swap = "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than one round can copy";
+        let counts = |report: ReplicateReport| ReplicateReport { corrupt: ids(1), missing: ids(2), unreadable: ids(3), ..report };
+        let cases: Vec<(&str, ReplicateReport, &str, bool, Option<String>)> = vec![
+            ("nothing wrong", ReplicateReport::default(), "pull", true, None),
+            ("limit only, no manifest held back", ReplicateReport { byte_limit_reached: true, ..Default::default() }, "pull", true, Some(limit("pull", cycle, ""))),
+            ("limit, manifests held back, nothing damaged", ReplicateReport { byte_limit_reached: true, manifests_withheld: true, ..Default::default() }, "pull", true, Some(limit("pull", cycle, ""))),
+            ("the word is the one the caller passes", ReplicateReport { byte_limit_reached: true, manifests_withheld: true, ..Default::default() }, "push", true, Some(limit("push", cycle, ""))),
+            ("the key change does not promise to go on", ReplicateReport { byte_limit_reached: true, manifests_withheld: true, ..Default::default() }, "pull", false, Some(limit("pull", swap, ""))),
             (
-                "damaged and the limit too",
-                ReplicateReport { manifests_withheld: true, byte_limit_reached: true, missing: vec![blob], ..Default::default() },
+                "damaged, no limit: the counts, each from its own field",
+                counts(ReplicateReport { manifests_withheld: true, ..Default::default() }),
                 "pull",
-                Some("the pull was incomplete: 0 corrupt, 1 missing and 0 unreadable objects held the manifests back (the round also hit the arca's per-round byte limit)".to_string()),
+                true,
+                Some("the pull was incomplete: 1 corrupt, 2 missing and 3 unreadable objects held the manifests back".to_string()),
             ),
+            ("damaged, no limit: the key change has the same text", counts(ReplicateReport { manifests_withheld: true, ..Default::default() }), "pull", false, Some("the pull was incomplete: 1 corrupt, 2 missing and 3 unreadable objects held the manifests back".to_string())),
+            (
+                "damaged and the limit too: the limit first, the counts as extra",
+                counts(ReplicateReport { manifests_withheld: true, byte_limit_reached: true, ..Default::default() }),
+                "pull",
+                true,
+                Some(limit("pull", cycle, " (also found: 1 corrupt, 2 missing and 3 unreadable objects)")),
+            ),
+            ("only one kind damaged, with the limit", ReplicateReport { manifests_withheld: true, byte_limit_reached: true, unreadable: ids(1), ..Default::default() }, "pull", true, Some(limit("pull", cycle, " (also found: 0 corrupt, 0 missing and 1 unreadable objects)"))),
         ];
         let wrong: Vec<String> = cases
             .iter()
-            .filter_map(|(name, report, what, want)| {
-                let got = ensure_complete(report, what).err().map(|e| format!("{e:#}"));
+            .filter_map(|(name, report, what, resumes, want)| {
+                let got = ensure_complete(report, what, *resumes).err().map(|e| format!("{e:#}"));
                 (got != *want).then(|| format!("{name}: got {got:?}, want {want:?}"))
             })
             .collect();
@@ -1440,10 +1465,6 @@ mod tests {
             (EngineError::CorruptJournal, Remedy::NeedsRepair),
             (EngineError::CorruptState, Remedy::NeedsRepair),
             (EngineError::Busy, Remedy::Busy),
-            // `check_disjoint` (arca-core) runs first in `begin_epoch`, before the state lock, the disk or the network: nothing was
-            // published, so "resume with the same 24 words" would send the person to finish a change that never began
-            (EngineError::OverlappingRoots { first: Class::Vault, second: Class::Secret }, Remedy::NeedsRepair),
-            (EngineError::ParentDirInRoot { class: Class::Vault }, Remedy::NeedsRepair),
             // before `build_snapshot` runs, and only on a first attempt
             (EngineError::HeadNotAccepted { class: Class::Secret }, Remedy::SyncFirst),
         ] {
@@ -1479,6 +1500,36 @@ mod tests {
                 assert_eq!(failure.remedy, None, "{may_have_written:?} (first attempt: {first_attempt})");
             }
         }
+    }
+
+    #[test]
+    fn folders_that_overlap_or_hold_a_parent_dir_are_a_refusal_on_a_first_attempt_and_a_stop_on_a_resume() {
+        use crate::arca_rotation::{Remedy, RotationError};
+        // `check_disjoint` (arca-core) is the first thing `begin_epoch` does, before the state lock, the disk or the network, so this
+        // call wrote nothing and "resume with the same 24 words" would send the person to finish a change that never began. On a resume
+        // an earlier attempt may have published the new epoch (the folder was edited in between), so there the person must still keep
+        // the phrase: a stop, with the remedy that says what to fix.
+        let errors = [EngineError::OverlappingRoots { first: Class::Vault, second: Class::Secret }, EngineError::ParentDirInRoot { class: Class::Vault }];
+        let wrong: Vec<String> = errors
+            .iter()
+            .flat_map(|error| {
+                let first = rotation_error_of(error.clone(), true);
+                let resume = rotation_error_of(error.clone(), false);
+                let mut wrong = Vec::new();
+                if !matches!(first.error, RotationError::Refused(_)) || first.remedy != Some(Remedy::NeedsRepair) {
+                    wrong.push(format!("{error:?}, first attempt: {first:?}"));
+                }
+                if !matches!(resume.error, RotationError::Failed(_)) || resume.remedy != Some(Remedy::NeedsRepair) {
+                    wrong.push(format!("{error:?}, resume: {resume:?}"));
+                }
+                // the text is the arca's own, so the person learns what to change
+                if !first.error.to_string().contains(&format!("{error}")) || !resume.error.to_string().contains(&format!("{error}")) {
+                    wrong.push(format!("{error:?}: the text does not carry the arca's: {} / {}", first.error, resume.error));
+                }
+                wrong
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
