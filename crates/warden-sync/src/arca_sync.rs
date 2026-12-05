@@ -1019,7 +1019,7 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
     if report.byte_limit_reached {
         // A damaged object stays damaged: with one, repeating copies the rest but never completes, and in the key change the limit may
         // come from the read budget of the classification (which only runs with a damaged blob), not from the size of the hub.
-        let damaged = corrupt + missing + unreadable > 0;
+        let damaged = corrupt + unreadable > 0;
         let then = match (damaged, resumes) {
             (true, _) => "repeating it goes on copying, but the damaged objects counted next still hold the manifests back, and repeating does not fix them",
             (false, true) => "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)",
