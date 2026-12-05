@@ -1003,13 +1003,20 @@ fn remove_if_there(path: &Path, dir: bool) -> anyhow::Result<()> {
     }
 }
 
-/// `Ok` from a replication with `manifests_withheld` is not a success: a blob could not be read, so the manifests that cite it were
-/// held back and the round is incomplete.
+/// `Ok` from a replication with `manifests_withheld` or `byte_limit_reached` is not a success (arca-core `ReplicateReport`): the
+/// round is incomplete. The manifests are held back when a blob could not be read, and also when the round hit the arca's byte
+/// limit; with no damaged object that is the only cause, and it is not permanent (the copy is idempotent and goes on from where it
+/// stopped), so the text says so instead of "0 corrupt, 0 missing and 0 unreadable". It is true for a repeat by the person and for
+/// the sync cycle (every few minutes, while the app is open and the hub answers).
 fn ensure_complete(report: &ReplicateReport, what: &str) -> anyhow::Result<()> {
-    if report.manifests_withheld {
-        anyhow::bail!("the {what} was incomplete: {} corrupt, {} missing and {} unreadable objects held the manifests back", report.corrupt.len(), report.missing.len(), report.unreadable.len());
+    if !report.manifests_withheld && !report.byte_limit_reached {
+        return Ok(());
     }
-    Ok(())
+    if report.corrupt.is_empty() && report.missing.is_empty() && report.unreadable.is_empty() {
+        anyhow::bail!("the {what} stopped at the arca's per-round byte limit before it was complete: nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)");
+    }
+    let limit = if report.byte_limit_reached { " (the round also hit the arca's per-round byte limit)" } else { "" };
+    anyhow::bail!("the {what} was incomplete: {} corrupt, {} missing and {} unreadable objects held the manifests back{limit}", report.corrupt.len(), report.missing.len(), report.unreadable.len());
 }
 
 /// An engine call that failed, as an error the person can read: `what` is what the cycle was doing.
@@ -1106,6 +1113,8 @@ fn rotation_error_of(error: EngineError, first_attempt: bool) -> crate::arca_rot
         EngineError::Integrity | EngineError::MissingObject | EngineError::Store(StoreError::Corrupt) if first_attempt => (true, Some(Remedy::NeedsRepair)),
         EngineError::Rollback => (true, Some(Remedy::StorageChanged)),
         EngineError::Busy => (true, Some(Remedy::Busy)),
+        // `check_disjoint` is the first thing `begin_epoch` does (arca-core `engine.rs`), before the state lock, the disk or the network
+        EngineError::OverlappingRoots { .. } | EngineError::ParentDirInRoot { .. } => (true, Some(Remedy::NeedsRepair)),
         EngineError::ClassEmptied { .. } => (false, Some(Remedy::ClassEmptied)),
         _ => (false, None),
     };
