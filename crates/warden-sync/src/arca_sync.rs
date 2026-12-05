@@ -1012,7 +1012,7 @@ fn remove_if_there(path: &Path, dir: bool) -> anyhow::Result<()> {
 /// hub answers), false in the key change, which wipes the copy before the pull, so a hub bigger than one round can copy never
 /// finishes there.
 fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyhow::Result<()> {
-    if !report.manifests_withheld && !report.byte_limit_reached {
+    if !report.manifests_withheld {
         return Ok(());
     }
     let (corrupt, missing, unreadable) = (report.corrupt.len(), report.missing.len(), report.unreadable.len());
