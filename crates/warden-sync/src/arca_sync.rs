@@ -1248,6 +1248,36 @@ mod tests {
     }
 
     #[test]
+    fn a_round_that_stopped_at_the_byte_limit_says_so_and_a_damaged_one_keeps_its_counts() {
+        // `ReplicateReport` says `Ok` with `byte_limit_reached` or `manifests_withheld` is an incomplete round. The byte limit alone
+        // (no object is damaged) must not read as "0 corrupt, 0 missing and 0 unreadable", which looks permanent.
+        let blob = ObjectId::of(ObjectKind::Blob, b"x");
+        let limit = |what: &str| format!("the {what} stopped at the arca's per-round byte limit before it was complete: nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)");
+        let damaged = "the pull was incomplete: 1 corrupt, 0 missing and 0 unreadable objects held the manifests back";
+        let cases: Vec<(&str, ReplicateReport, &str, Option<String>)> = vec![
+            ("nothing wrong", ReplicateReport::default(), "pull", None),
+            ("limit only, no manifest held back", ReplicateReport { byte_limit_reached: true, ..Default::default() }, "pull", Some(limit("pull"))),
+            ("limit, manifests held back, nothing damaged", ReplicateReport { byte_limit_reached: true, manifests_withheld: true, ..Default::default() }, "pull", Some(limit("pull"))),
+            ("the word is the one the cycle passes", ReplicateReport { byte_limit_reached: true, manifests_withheld: true, ..Default::default() }, "push", Some(limit("push"))),
+            ("damaged, no limit", ReplicateReport { manifests_withheld: true, corrupt: vec![blob.clone()], ..Default::default() }, "pull", Some(damaged.to_string())),
+            (
+                "damaged and the limit too",
+                ReplicateReport { manifests_withheld: true, byte_limit_reached: true, missing: vec![blob], ..Default::default() },
+                "pull",
+                Some("the pull was incomplete: 0 corrupt, 1 missing and 0 unreadable objects held the manifests back (the round also hit the arca's per-round byte limit)".to_string()),
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|(name, report, what, want)| {
+                let got = ensure_complete(report, what).err().map(|e| format!("{e:#}"));
+                (got != *want).then(|| format!("{name}: got {got:?}, want {want:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
     fn a_name_that_misleads_the_reader_is_shown_with_a_visible_escape() {
         // P-42b (arca): a name written before the arca refused these characters can still be on disk or in a manifest, and the screen
         // and the CLI show it. Each character becomes `<U+XXXX>`, so the person sees that something is there (a name that already
@@ -1401,6 +1431,10 @@ mod tests {
             (EngineError::CorruptJournal, Remedy::NeedsRepair),
             (EngineError::CorruptState, Remedy::NeedsRepair),
             (EngineError::Busy, Remedy::Busy),
+            // `check_disjoint` (arca-core) runs first in `begin_epoch`, before the state lock, the disk or the network: nothing was
+            // published, so "resume with the same 24 words" would send the person to finish a change that never began
+            (EngineError::OverlappingRoots { first: Class::Vault, second: Class::Secret }, Remedy::NeedsRepair),
+            (EngineError::ParentDirInRoot { class: Class::Vault }, Remedy::NeedsRepair),
             // before `build_snapshot` runs, and only on a first attempt
             (EngineError::HeadNotAccepted { class: Class::Secret }, Remedy::SyncFirst),
         ] {
