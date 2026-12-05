@@ -1128,7 +1128,7 @@ fn rotation_error_of(error: EngineError, first_attempt: bool) -> crate::arca_rot
         // `check_disjoint` is the first thing `begin_epoch` does (arca-core `engine.rs`), before the state lock, the disk or the network:
         // this call wrote nothing. On a resume an earlier attempt may have published the new epoch (the folder was edited in between),
         // so there it stays a stop (`Failed`, which the screens answer with "resume with the same 24 words"), with the remedy kept.
-        EngineError::OverlappingRoots { .. } | EngineError::ParentDirInRoot { .. } => (first_attempt, Some(Remedy::NeedsRepair)),
+        EngineError::OverlappingRoots { .. } | EngineError::ParentDirInRoot { .. } => (false, Some(Remedy::NeedsRepair)),
         EngineError::ClassEmptied { .. } => (false, Some(Remedy::ClassEmptied)),
         _ => (false, None),
     };
