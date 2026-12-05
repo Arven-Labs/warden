@@ -1012,7 +1012,7 @@ fn ensure_complete(report: &ReplicateReport, what: &str) -> anyhow::Result<()> {
     if !report.manifests_withheld && !report.byte_limit_reached {
         return Ok(());
     }
-    if report.corrupt.is_empty() && report.missing.is_empty() && report.unreadable.is_empty() {
+    if report.byte_limit_reached && report.corrupt.is_empty() && report.missing.is_empty() && report.unreadable.is_empty() {
         anyhow::bail!("the {what} stopped at the arca's per-round byte limit before it was complete: nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)");
     }
     let limit = if report.byte_limit_reached { " (the round also hit the arca's per-round byte limit)" } else { "" };
