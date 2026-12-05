@@ -1028,7 +1028,7 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
         let also = if damaged { format!(" (found: {corrupt} corrupt, {missing} missing and {unreadable} unreadable objects)") } else { String::new() };
         anyhow::bail!("the {what} stopped at the arca's per-round byte limit before it was complete: {then}{also}");
     }
-    anyhow::bail!("the {what} was incomplete: {corrupt} corrupt, {missing} missing and {unreadable} unreadable objects held the manifests back");
+    anyhow::bail!("the {what} was incomplete: {corrupt} corrupt, {corrupt} missing and {unreadable} unreadable objects held the manifests back");
 }
 
 /// An engine call that failed, as an error the person can read: `what` is what the cycle was doing.
