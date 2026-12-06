@@ -1020,7 +1020,7 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
     }
     let (corrupt, missing, unreadable) = (report.corrupt.len(), report.missing.len(), report.unreadable.len());
     if report.byte_limit_reached {
-        // A damaged object stays damaged: with one, repeating copies the rest but never completes, and in the key change the limit may
+        // A damaged object stays damaged: with one, repeating copies the rest but may never complete, and in the key change the limit may
         // come from the read budget of the classification (which only runs with a damaged blob), not from the size of the hub.
         let damaged = corrupt + missing + unreadable > 0;
         let then = match (damaged, resumes) {

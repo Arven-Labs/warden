@@ -210,13 +210,18 @@ mod tests {
         let english = lookup(en::CATALOG, "arca.swap_failed").unwrap();
         let portuguese = lookup(pt_br::CATALOG, "arca.swap_failed").unwrap();
         assert!(
-            english.contains("If the same cause comes back, repeating will not fix it: remove the cause first (a full disk; a hub that holds more than a key change can copy, or that has damaged objects)."),
+            english.contains("If the same cause comes back, repeating will not fix it: remove the cause first (for example a full disk; if it is a hub that holds more than a key change can copy, or that has damaged objects, ask whoever runs the hub)."),
             "{english}"
         );
         assert!(
-            portuguese.contains("Se a mesma causa voltar, repetir não resolve: tire a causa primeiro (disco cheio; um hub que guarda mais do que uma troca de chave consegue copiar, ou que tem objetos danificados)."),
+            portuguese.contains("Se a mesma causa voltar, repetir não resolve: tire a causa primeiro (por exemplo, disco cheio; se for um hub que guarda mais do que uma troca de chave consegue copiar, ou que tem objetos danificados, fale com quem opera o hub)."),
             "{portuguese}"
         );
+        // Only the swap that failed on a cause that can come back says it: not the ones that changed nothing (timeout, wrong code...).
+        for (catalog, marker) in [(en::CATALOG, "repeating will not fix it"), (pt_br::CATALOG, "repetir não resolve")] {
+            let wrong: Vec<_> = catalog.iter().filter(|(key, text)| key.starts_with("arca.swap_") && *key != "arca.swap_failed" && text.contains(marker)).map(|(key, _)| *key).collect();
+            assert!(wrong.is_empty(), "the sentence belongs to arca.swap_failed only: {wrong:?}");
+        }
     }
 
     #[test]
