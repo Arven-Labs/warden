@@ -1025,7 +1025,7 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
         let damaged = corrupt + missing + unreadable > 0;
         let then = match (damaged, resumes) {
             (true, true) => "repeating it goes on copying, but the damaged objects counted next still hold the manifests back, and repeating does not fix them",
-            (true, false) => "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back",
+            (true, false) => "repeating it goes on copying, but the damaged objects counted next still hold the manifests back, and repeating does not fix them",
             (false, true) => "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)",
             (false, false) => "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy",
         };
