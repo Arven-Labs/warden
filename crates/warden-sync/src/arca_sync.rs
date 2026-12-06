@@ -880,6 +880,8 @@ impl SyncEngine {
 
     /// `arca_engine_with` without creating the vault folder: only the rotation needs to look at it before it exists (`arca_rotate_to`).
     fn arca_engine_open(&self, secrets: crate::manifest::SyncSecrets, secret_accepted: bool, create_logins: bool) -> anyhow::Result<(Engine<DiskStore>, Roots)> {
+        // First, before the logins folder and the store: a vault that is refused here must leave nothing behind.
+        let vault_root = self.vault_root_for_roots()?;
         let secret_root = if secret_accepted { self.prepare_logins_root(create_logins)? } else { None };
         let store = DiskStore::open(store_path_for(&self.manifest_path))?;
         let keys = epoch_keys(&secrets);
@@ -887,8 +889,35 @@ impl SyncEngine {
             .with_state(state_path_for(&self.manifest_path))
             .with_entry_filter(Class::Secret, is_login_entry)
             .with_scan_filter(Class::Secret, is_login_file_name);
-        let roots = Roots { vault: Some(self.vault.root().clone()), config: None, secret: secret_root };
+        let roots = Roots { vault: Some(vault_root), config: None, secret: secret_root };
         Ok((engine, roots))
+    }
+
+    /// The vault folder as the arca is given it. The arca refuses a `..` in a root because it compares the paths as written, and
+    /// taking the `..` off the text would be wrong when a folder before it is a link (`link/..` is the parent of where the link
+    /// points, not the folder that holds the link). So a path with a `..` goes as where it really leads (`resolve_for_guard`); one
+    /// without goes as it is, which is what has worked until now, a root that is itself a link included (P187, item 2).
+    ///
+    /// A path with a `..` is also refused when where it leads holds the sync key, the manifest, the config or the arca's store and
+    /// state: syncing that folder as the vault would send them to the hub as files. The `..` used to be refused, by accident, before
+    /// this could happen; a path with no `..` that points there is not looked at (that is the same as before, and it is not changed here).
+    fn vault_root_for_roots(&self) -> anyhow::Result<std::path::PathBuf> {
+        let root = self.vault.root();
+        if !root.components().any(|part| part == std::path::Component::ParentDir) {
+            return Ok(root.clone());
+        }
+        let real = resolve_for_guard(root)?;
+        let (store, state) = (store_path_for(&self.manifest_path), state_path_for(&self.manifest_path));
+        for kept_elsewhere in [&self.secrets_path, &self.manifest_path, &self.config_path, &store, &state] {
+            if resolve_for_guard(kept_elsewhere)?.starts_with(&real) {
+                anyhow::bail!(
+                    "the vault folder {} holds {}: it cannot be synced as the vault, because the sync key and the arca's own files would go to the hub with it; point the vault path at the folder of the notes",
+                    root.display(),
+                    kept_elsewhere.display()
+                );
+            }
+        }
+        Ok(real)
     }
 
     /// The `secret` root: the MCP logins folder, when the host wired one in. The arca takes every file of a root, so this refuses
@@ -2189,6 +2218,90 @@ mod tests {
         let pending = PendingRotation::generate().unwrap();
         let words = asked_words(&pending);
         confirm_with(pending, device, &words, true).await
+    }
+
+    // ---------- a `vault_path` with `..` (P187, item 2) ----------
+
+    /// A device whose vault folder is written as `vault_of(base)`: the person's `vault_path` can hold a `..`. `vault_of` runs before the
+    /// engine exists, so it is where a test makes the folders or links the path goes through: `Vault::new` creates its root
+    /// (`create_dir_all`, which walks a `..`), so a folder the path names would be made as a plain one by the time the engine is built.
+    fn device_with_vault_at(name: &str, vault_of: impl FnOnce(&Path) -> PathBuf) -> Device {
+        let base = std::env::temp_dir().join(format!(
+            "warden-sync-dotdot-{name}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let dead = ArweaveClient::new("http://127.0.0.1:1/graphql", "http://127.0.0.1:1");
+        let engine = SyncEngine::new(vault_of(&base), base.join("config.toml"), base.join("sync_secrets.json"), base.join("sync_manifest.json"))
+            .with_arweave_client(dead)
+            .with_oauth_dir(base.join("mcp_oauth"));
+        engine.init_fresh().unwrap();
+        Device { base, engine }
+    }
+
+    /// How many file blobs the arca's own store holds (one per distinct file content the snapshot read).
+    async fn blobs_in_store(device: &Device) -> usize {
+        use arca_core::object::ObjectKind;
+        use arca_core::store::BlobStore;
+        DiskStore::open(store_path_for(&device.base.join("sync_manifest.json"))).unwrap().list(ObjectKind::Blob).await.unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn a_vault_path_with_a_parent_dir_is_synced_where_it_really_leads() {
+        // `x/../vault` is the folder `vault` beside `x`. The arca refuses a `..` in a root (it compares the text), so the Warden hands it the real path.
+        let device = device_with_vault_at("plain", |base| base.join("x").join("..").join("vault"));
+        std::fs::create_dir_all(device.base.join("x")).unwrap();
+        std::fs::create_dir_all(device.base.join("vault")).unwrap();
+        std::fs::write(device.base.join("vault/note.md"), b"hello").unwrap();
+        let enabled = device.engine.arca_enable_after_pull(false, false, 7).await;
+        assert!(enabled.is_ok(), "{enabled:?}");
+        assert_eq!(epochs_in_store(&device).await, vec![0]);
+        assert_eq!(blobs_in_store(&device).await, 1, "the file under the vault was read");
+        assert!(!device.base.join("x/vault").exists(), "nothing is made under `x`");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_parent_dir_after_a_link_goes_to_the_parent_of_the_real_folder_and_not_of_the_link() {
+        // `link/..` is the parent of where `link` points (`real`), not the folder that holds `link` (`base`): taking the `..` off the text would sync `base/vault`.
+        let device = device_with_vault_at("link", |base| {
+            std::fs::create_dir_all(base.join("real/sub")).unwrap();
+            std::os::unix::fs::symlink(base.join("real/sub"), base.join("link")).unwrap();
+            base.join("link").join("..").join("vault")
+        });
+        std::fs::create_dir_all(device.base.join("real/vault")).unwrap();
+        std::fs::write(device.base.join("real/vault/note.md"), b"right").unwrap();
+        std::fs::create_dir_all(device.base.join("vault")).unwrap();
+        std::fs::write(device.base.join("vault/wrong-1.md"), b"wrong one").unwrap();
+        std::fs::write(device.base.join("vault/wrong-2.md"), b"wrong two").unwrap();
+        let enabled = device.engine.arca_enable_after_pull(false, false, 7).await;
+        assert!(enabled.is_ok(), "{enabled:?}");
+        assert_eq!(blobs_in_store(&device).await, 1, "only the file of the real folder was read");
+    }
+
+    #[tokio::test]
+    async fn a_parent_dir_that_makes_the_vault_hold_the_sync_key_is_refused_and_nothing_is_written() {
+        // `vault/..` is the folder that holds `vault`, the sync key, the manifest and the arca's store: syncing it as the vault would send
+        // the key to the hub as a file. The `..` was refused before only by accident, so a path that now goes through must not open this.
+        let device = device_with_vault_at("holds-key", |base| base.join("vault").join(".."));
+        let message = device.engine.arca_enable_after_pull(false, false, 7).await.expect_err("a vault that holds the sync key is refused").to_string();
+        assert!(message.contains("sync_secrets.json") && message.contains("holds"), "{message}");
+        assert!(!store_path_for(&device.base.join("sync_manifest.json")).exists(), "the arca's store was not opened");
+        assert!(load_mode(&mode_path_for(&device.base.join("sync_manifest.json"))).unwrap().is_none(), "the mode was not turned on");
+    }
+
+    #[tokio::test]
+    async fn a_vault_with_a_parent_dir_in_its_path_can_be_rotated() {
+        let device = device_with_vault_at("rotate", |base| base.join("x").join("..").join("vault"));
+        std::fs::create_dir_all(device.base.join("x")).unwrap();
+        std::fs::create_dir_all(device.base.join("vault")).unwrap();
+        std::fs::write(device.base.join("vault/note.md"), b"hello").unwrap();
+        device.engine.arca_enable_after_pull(false, false, 7).await.expect("the mode turns on");
+        let rotated = rotate(&device).await;
+        assert!(rotated.is_ok(), "{rotated:?}");
+        let mut epochs = epochs_in_store(&device).await;
+        epochs.sort();
+        assert_eq!(epochs, vec![0, 1]);
     }
 
     #[tokio::test]
