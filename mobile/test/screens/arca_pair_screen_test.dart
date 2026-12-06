@@ -475,17 +475,14 @@ void main() {
       );
       // Only the swap that may fail on a lasting cause says it, in both languages.
       final en = AppLocalizationsEn();
+      // Every other kind, through the same function the screen uses (its switch is exhaustive), and each fragment of the caveat.
+      const ptParts = ['repetir não resolve', 'não termina com o hub como está', 'avise quem'];
+      const enParts = ['repeating will not fix it', 'cannot finish with the hub as it is', 'tell whoever runs'];
       final wrong = [
-        for (final (name, ptText, enText) in [
-          ('hashMismatch', pt.arcaPairErrHashMismatch, en.arcaPairErrHashMismatch),
-          ('keyOpensNothing', pt.arcaPairErrKeyOpensNothing, en.arcaPairErrKeyOpensNothing),
-          ('notInArcaMode', pt.arcaPairErrNotInArcaMode, en.arcaPairErrNotInArcaMode),
-          ('nothingNewer', pt.arcaPairErrNothingNewer, en.arcaPairErrNothingNewer),
-          ('notNewer', pt.arcaPairErrNotNewer, en.arcaPairErrNotNewer),
-          ('noAcceptedHead', pt.arcaPairErrNoAcceptedHead, en.arcaPairErrNoAcceptedHead),
-          ('timedOut', pt.arcaPairErrTimedOut, en.arcaPairErrTimedOut),
-        ])
-          if (ptText.contains('repetir não resolve') || enText.contains('repeating will not fix it')) name,
+        for (final kind in bridge.ArcaPairErrorKind.values)
+          if (kind != bridge.ArcaPairErrorKind.swapIncomplete &&
+              (ptParts.any(arcaPairErrorText(pt, kind).contains) || enParts.any(arcaPairErrorText(en, kind).contains)))
+            kind.name,
       ];
       expect(wrong, isEmpty, reason: 'the caveat belongs to swapIncomplete only');
     });

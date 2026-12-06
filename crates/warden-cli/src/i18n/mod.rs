@@ -218,8 +218,15 @@ mod tests {
             "{portuguese}"
         );
         // Only the swap that failed on a cause that can come back says it: not the ones that changed nothing (timeout, wrong code...).
-        for (catalog, marker) in [(en::CATALOG, "repeating will not fix it"), (pt_br::CATALOG, "repetir não resolve")] {
-            let wrong: Vec<_> = catalog.iter().filter(|(key, text)| key.starts_with("arca.swap_") && *key != "arca.swap_failed" && text.contains(marker)).map(|(key, _)| *key).collect();
+        for (catalog, markers) in [
+            (en::CATALOG, ["repeating will not fix it", "cannot finish with the hub as it is", "tell whoever runs"]),
+            (pt_br::CATALOG, ["repetir não resolve", "não termina com o hub como está", "avise quem opera"]),
+        ] {
+            let wrong: Vec<_> = catalog
+                .iter()
+                .filter(|(key, text)| key.starts_with("arca.swap_") && *key != "arca.swap_failed" && markers.iter().any(|marker| text.contains(marker)))
+                .map(|(key, _)| *key)
+                .collect();
             assert!(wrong.is_empty(), "the sentence belongs to arca.swap_failed only: {wrong:?}");
         }
     }

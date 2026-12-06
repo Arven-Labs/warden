@@ -380,7 +380,7 @@ mod tests {
             .into_iter()
             .filter(|(error, _)| !matches!(error, KeySwapError::Failed(_)))
             .map(|(error, _)| format!("{error:?} -> {}", key_swap_message(&error)))
-            .filter(|line| line.contains("repeating will not fix it"))
+            .filter(|line| ["repeating will not fix it", "cannot finish with the hub as it is", "tell whoever runs"].iter().any(|part| line.contains(part)))
             .collect();
         assert!(wrong.is_empty(), "the sentence belongs to a swap that failed on a cause that can come back: {wrong:#?}");
         for untouched in [KeySwapError::NothingNewer, KeySwapError::NotNewer, KeySwapError::HashMismatch, KeySwapError::TimedOut] {
