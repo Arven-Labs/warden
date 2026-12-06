@@ -1025,7 +1025,7 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
         let damaged = corrupt + missing + unreadable > 0;
         let then = match (damaged, resumes) {
             (true, true) => "repeating it goes on copying, but the damaged objects counted next still hold the manifests back, and repeating does not fix them",
-            (true, false) => "the local copy is rebuilt from nothing every time, and the damaged objects counted next hold the manifests back",
+            (true, false) => "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back",
             (false, true) => "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)",
             (false, false) => "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy",
         };
@@ -1051,17 +1051,18 @@ const MAX_SWAP_PULL_ROUNDS: usize = 64;
 ///
 /// It stops without going on when a round copied nothing: `byte_limit_reached` with `copied == 0` is not a size problem that one more
 /// round cures (the limit is below the next object, or the round was spent classifying epochs because a blob is damaged), and
-/// repeating would only burn rounds. It also stops when a round found a missing object (the hub lists a blob and does not have it:
-/// it exists only for blobs, and it holds every manifest back, so the swap cannot finish and going on would only copy up to 64 GiB
-/// before failing with the same text; a blob deleted by another device between the `list` and the `get` stops it too, as it fails
-/// a one-round swap). It does NOT stop for a `corrupt` object, because the report does not tell a corrupt blob (which holds the
-/// manifests back) from a corrupt manifest (which does not), and stopping on the second would fail a big hub that a small one
-/// finishes; nor for an `unreadable` one, which can be a hiccup. An `Err` of any round is returned as it came: nothing is swallowed, and the key change
-/// fails closed as before. Not for the sync cycle, which keeps its replica and repeats by itself every few minutes.
+/// repeating would only burn rounds. It also stops when a round found a missing object or a corrupt BLOB (the hub lists a blob and
+/// does not have it, or hands out bytes that do not match its id): either holds every manifest back, so the swap cannot finish and
+/// going on would only copy up to 64 GiB before failing (a blob deleted by another device between the `list` and the `get` stops it
+/// too, as it fails a one-round swap). The kind comes from the `ObjectId` in the report. It does NOT stop for a corrupt MANIFEST,
+/// which holds nothing back (`ensure_complete` accepts it when the hub fits in one round, and stopping would fail a big hub that a
+/// small one finishes); nor for an `unreadable` object, which can be a hiccup. An `Err` of any round is returned as it came:
+/// nothing is swallowed, and the key change fails closed as before. Not for the sync cycle, which keeps its replica and repeats by
+/// itself every few minutes.
 async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote: &R, max_rounds: usize) -> Result<ReplicateReport, EngineError> {
     let mut report = engine.pull(remote).await?;
     let mut rounds = 1;
-    while report.byte_limit_reached && report.copied > 0 && report.missing.is_empty() && rounds < max_rounds {
+    while report.byte_limit_reached && report.copied > 0 && report.missing.is_empty() && !report.corrupt.iter().any(|id| id.kind == ObjectKind::Blob) && rounds < max_rounds {
         report = engine.pull(remote).await?;
         rounds += 1;
     }
@@ -1535,9 +1536,9 @@ mod tests {
 
     /// A hub of 4 blobs where one is damaged (`corrupt`: its bytes do not match its id; otherwise the hub lists it and does not
     /// have it, a `missing` one), pulled with a limit of 2 objects a round: the first round copies 2 of the 3 good blobs and stops
-    /// at the limit with something copied. Returns the `list` calls of the loop and of one plain `pull`, and the damage reported
-    /// by the first round alone and by the loop.
-    async fn damaged_hub_lists_and_damage(name: &str, corrupt: bool) -> (usize, usize) {
+    /// at the limit with something copied. Returns the `list` calls of the loop and of one plain `pull` (equal when the loop took
+    /// one round).
+    async fn list_calls_in_a_damaged_hub(name: &str, corrupt: bool) -> (usize, usize) {
         let hub = hub_with_files(name, &[1000; 4]).await;
         let limit = 2 * biggest_object(&hub.remote).await;
         let victim = hub.remote.list(ObjectKind::Blob).await.unwrap().remove(0);
@@ -1562,16 +1563,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_corrupt_object_does_not_end_the_loop_because_a_corrupt_manifest_would_not_hold_anything_back() {
-        // The decision, pinned: the report cannot tell a corrupt blob from a corrupt manifest, so `corrupt` goes on (it ends on the
-        // round that copies nothing).
-        let (looped, single) = damaged_hub_lists_and_damage("corrupt-goes-on", true).await;
-        assert!(looped > single, "{looped} list calls in the loop, {single} in one round");
+    async fn a_corrupt_blob_ends_the_loop_after_the_round_that_found_it() {
+        // Not covered: a corrupt MANIFEST going on (it needs a hub whose limit is hit in the manifest phase); see the docstring.
+        let (looped, single) = list_calls_in_a_damaged_hub("corrupt-stops", true).await;
+        assert_eq!(looped, single, "one round only: {looped} list calls in the loop, {single} in one round");
     }
 
     #[tokio::test]
     async fn a_missing_object_ends_the_loop_after_the_round_that_found_it() {
-        let (looped, single) = damaged_hub_lists_and_damage("missing-stops", false).await;
+        let (looped, single) = list_calls_in_a_damaged_hub("missing-stops", false).await;
         assert_eq!(looped, single, "one round only: {looped} list calls in the loop, {single} in one round");
     }
 
@@ -1586,7 +1586,7 @@ mod tests {
         let cycle = "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)";
         let swap = "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy";
         let damage = "repeating it goes on copying, but the damaged objects counted next still hold the manifests back, and repeating does not fix them";
-        let damage_swap = "the local copy is rebuilt from nothing every time, and the damaged objects counted next hold the manifests back";
+        let damage_swap = "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back";
         let counts = |report: ReplicateReport| ReplicateReport { corrupt: ids(1), missing: ids(2), unreadable: ids(3), ..report };
         let cases: Vec<(&str, ReplicateReport, &str, bool, Option<String>)> = vec![
             ("nothing wrong", ReplicateReport::default(), "pull", true, None),
