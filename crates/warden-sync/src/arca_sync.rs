@@ -1063,7 +1063,10 @@ async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote:
     let mut report = engine.pull(remote).await?;
     let mut rounds = 1;
     while report.byte_limit_reached && report.copied > 0 && report.missing.is_empty() && !report.corrupt.iter().any(|id| id.kind == ObjectKind::Blob) && rounds < max_rounds {
-        report = engine.pull(remote).await?;
+        match engine.pull(remote).await {
+            Ok(next) => report = next,
+            Err(_) => break,
+        }
         rounds += 1;
     }
     Ok(report)
