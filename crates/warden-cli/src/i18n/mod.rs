@@ -204,6 +204,22 @@ mod tests {
     }
 
     #[test]
+    fn a_key_swap_that_did_not_finish_says_that_repeating_does_not_fix_a_cause_that_comes_back() {
+        // `KeySwapError::Failed` is one variant for every cause (disk, lock, hub), so the sentence is conditional: sync and swap again
+        // is right for a hiccup and useless for a hub that holds more than a key change can copy or has damaged objects.
+        let english = lookup(en::CATALOG, "arca.swap_failed").unwrap();
+        let portuguese = lookup(pt_br::CATALOG, "arca.swap_failed").unwrap();
+        assert!(
+            english.contains("If the same cause comes back, repeating will not fix it: remove the cause first (a full disk; a hub that holds more than a key change can copy, or that has damaged objects)."),
+            "{english}"
+        );
+        assert!(
+            portuguese.contains("Se a mesma causa voltar, repetir não resolve: tire a causa primeiro (disco cheio; um hub que guarda mais do que uma troca de chave consegue copiar, ou que tem objetos danificados)."),
+            "{portuguese}"
+        );
+    }
+
+    #[test]
     fn the_locale_comes_from_the_first_source_that_names_one() {
         let mut sources = Sources { lang: Some("pt_BR.UTF-8".into()), ..Sources::default() };
         assert_eq!(detect(&sources), Locale::PtBr);

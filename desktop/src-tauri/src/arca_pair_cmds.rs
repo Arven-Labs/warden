@@ -368,6 +368,13 @@ mod tests {
     fn a_swap_that_stopped_half_way_says_to_sync_and_try_again_and_one_that_changed_nothing_says_so() {
         let stopped = key_swap_message(&KeySwapError::Failed("disk gone".to_string()));
         assert!(stopped.contains("sync") && stopped.contains("again"), "{stopped}");
+        assert!(stopped.contains("disk gone"), "the cause is shown: {stopped}");
+        // The same text tells that repeating does not help when the cause is permanent (the hub holds more than a key change can copy,
+        // or has damaged objects: `Failed` is one variant for every cause, so the sentence is conditional).
+        assert!(
+            stopped.contains("If the same cause comes back, repeating will not fix it: remove the cause first (a full disk; a hub that holds more than a key change can copy, or that has damaged objects)."),
+            "{stopped}"
+        );
         for untouched in [KeySwapError::NothingNewer, KeySwapError::NotNewer, KeySwapError::HashMismatch, KeySwapError::TimedOut] {
             let message = key_swap_message(&untouched);
             assert!(message.contains("Nothing was changed") || message.contains("nothing was changed"), "{untouched:?} -> {message}");
