@@ -463,17 +463,31 @@ void main() {
       expect(pt.arcaPairErrSwapIncomplete, contains('sincronize'), reason: 'a swap that may have stopped half way says to sync and swap again');
       // One bridge kind covers every cause, so the sentence is conditional: sync and swap again is right for a hiccup and useless for a
       // hub that holds more than a swap can copy or has damaged objects (the phone shows no cause).
+      // The whole sentence, in order: the instruction first, then the caveat (the cause list is open: the phone cannot tell a lost
+      // connection or another program using the vault from a full disk or a hub that holds too much).
       expect(
         pt.arcaPairErrSwapIncomplete,
-        contains('Se falhar do mesmo jeito de novo, repetir não resolve: a causa está neste dispositivo (disco) ou no hub (mais dados do que uma troca consegue copiar, ou dados danificados); no hub, fale com quem o opera.'),
+        contains('comece a troca de novo. Se falhar do mesmo jeito de novo, repetir não resolve: tire a causa primeiro (por exemplo, falta de espaço neste dispositivo; se for um hub que guarda mais do que uma troca consegue copiar, ou com dados danificados, fale com quem o opera).'),
       );
       expect(
         AppLocalizationsEn().arcaPairErrSwapIncomplete,
-        contains('If it fails the same way again, repeating will not fix it: the cause is on this device (disk) or in the hub (more data than a swap can copy, or damaged data); for the hub, ask whoever runs it.'),
+        contains('start the swap again. If it fails the same way again, repeating will not fix it: remove the cause first (for example, no space left on this device; if it is a hub that holds more than a swap can copy, or has damaged data, ask whoever runs it).'),
       );
-      for (final other in [pt.arcaPairErrHashMismatch, pt.arcaPairErrKeyOpensNothing, pt.arcaPairErrNotInArcaMode, pt.arcaPairErrNothingNewer, pt.arcaPairErrNotNewer, pt.arcaPairErrNoAcceptedHead]) {
-        expect(other, isNot(contains('repetir não resolve')), reason: 'only the swap that may fail on a lasting cause says it');
-      }
+      // Only the swap that may fail on a lasting cause says it, in both languages.
+      final en = AppLocalizationsEn();
+      final wrong = [
+        for (final (name, ptText, enText) in [
+          ('hashMismatch', pt.arcaPairErrHashMismatch, en.arcaPairErrHashMismatch),
+          ('keyOpensNothing', pt.arcaPairErrKeyOpensNothing, en.arcaPairErrKeyOpensNothing),
+          ('notInArcaMode', pt.arcaPairErrNotInArcaMode, en.arcaPairErrNotInArcaMode),
+          ('nothingNewer', pt.arcaPairErrNothingNewer, en.arcaPairErrNothingNewer),
+          ('notNewer', pt.arcaPairErrNotNewer, en.arcaPairErrNotNewer),
+          ('noAcceptedHead', pt.arcaPairErrNoAcceptedHead, en.arcaPairErrNoAcceptedHead),
+          ('timedOut', pt.arcaPairErrTimedOut, en.arcaPairErrTimedOut),
+        ])
+          if (ptText.contains('repetir não resolve') || enText.contains('repeating will not fix it')) name,
+      ];
+      expect(wrong, isEmpty, reason: 'the caveat belongs to swapIncomplete only');
     });
 
     testWidgets('the side that hands the key over can start again after a failure: it writes nothing on this device', (tester) async {
