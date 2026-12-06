@@ -372,12 +372,19 @@ mod tests {
         // The same text tells that repeating does not help when the cause is permanent (the hub holds more than a key change can copy,
         // or has damaged objects: `Failed` is one variant for every cause, so the sentence is conditional).
         assert!(
-            stopped.contains("If the same cause comes back, repeating will not fix it: remove the cause first (for example a full disk; if it is a hub that holds more than a key change can copy, or that has damaged objects, ask whoever runs the hub)."),
+            stopped.contains("If the same cause comes back, repeating will not fix it. If the cause is on this device (for example a full disk), remove it first. If it is the hub (it holds more than a key change can copy, or it has damaged objects), the swap cannot finish with the hub as it is: tell whoever runs the hub."),
             "{stopped}"
         );
+        // Only `Failed` says it: every other way a swap can end (all of `every_failure`) is told without it.
+        let wrong: Vec<String> = every_failure()
+            .into_iter()
+            .filter(|(error, _)| !matches!(error, KeySwapError::Failed(_)))
+            .map(|(error, _)| format!("{error:?} -> {}", key_swap_message(&error)))
+            .filter(|line| line.contains("repeating will not fix it"))
+            .collect();
+        assert!(wrong.is_empty(), "the sentence belongs to a swap that failed on a cause that can come back: {wrong:#?}");
         for untouched in [KeySwapError::NothingNewer, KeySwapError::NotNewer, KeySwapError::HashMismatch, KeySwapError::TimedOut] {
             let message = key_swap_message(&untouched);
-            assert!(!message.contains("repeating will not fix it"), "a swap that changed nothing is not told that repeating does not help: {message}");
             assert!(message.contains("Nothing was changed") || message.contains("nothing was changed"), "{untouched:?} -> {message}");
         }
     }
