@@ -2264,6 +2264,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_parent_dir_that_makes_the_vault_hold_the_sync_key_is_refused_and_nothing_is_written() {
+        // `vault/..` is the folder that holds `vault`, the sync key, the manifest and the arca's store: syncing it as the vault would send
+        // the key to the hub as a file. The `..` was refused before only by accident, so a path that now goes through must not open this.
+        let device = device_with_vault_at("holds-key", |base| base.join("vault").join(".."));
+        let message = device.engine.arca_enable_after_pull(false, false, 7).await.expect_err("a vault that holds the sync key is refused").to_string();
+        assert!(message.contains("sync_secrets.json") && message.contains("holds"), "{message}");
+        assert!(!store_path_for(&device.base.join("sync_manifest.json")).exists(), "the arca's store was not opened");
+        assert!(load_mode(&mode_path_for(&device.base.join("sync_manifest.json"))).unwrap().is_none(), "the mode was not turned on");
+    }
+
+    #[tokio::test]
     async fn a_vault_with_a_parent_dir_in_its_path_can_be_rotated() {
         let device = device_with_vault_at("rotate", |base| base.join("x").join("..").join("vault"));
         std::fs::create_dir_all(device.base.join("x")).unwrap();
