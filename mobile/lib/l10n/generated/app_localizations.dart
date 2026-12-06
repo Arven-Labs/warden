@@ -3629,7 +3629,7 @@ abstract class AppLocalizations {
   /// No description provided for @arcaPairErrSwapIncomplete.
   ///
   /// In en, this message translates to:
-  /// **'The key swap did not finish. If it stopped half way, sync this device (Arca mode, Sync now) and start the swap again.'**
+  /// **'The key swap did not finish. If it stopped half way, sync this device (Arca mode, Sync now) and start the swap again. If it fails the same way again, repeating will not fix it: remove the cause first (for example, no space left on this device; if it is a hub that holds more than a swap can copy, or has damaged data, ask whoever runs it).'**
   String get arcaPairErrSwapIncomplete;
 
   /// No description provided for @arcaPairErrNoAcceptedHead.

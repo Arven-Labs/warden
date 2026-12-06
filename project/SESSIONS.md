@@ -6,6 +6,19 @@
 
 ---
 
+### 2026-12-06 (2) — P187, itens 7 e 8: textos honestos quando a troca de chave falha (warden#446, mesclado; warden#451, registro neste PR)
+
+- **Pedido**: "q fazemos agora?" → recomendei os itens 7 e 8 do P187, "pode começar". Plan mode; decisões do dono: **só texto, sem variante nova** e **2 PRs em série (Rust, depois celular)**.
+- **O que li antes**: `KeySwapError::Failed(String)` é uma variante só (lock, modo, listagem, snapshot, pull, cabeça ausente, semente); "sincronize e troque de novo" é o passo certo para quase todas e até necessário (o apagamento perde a anotação da época nova). O conflito é só no teto e no dano. O celular não mostra a causa (texto fixo).
+- **#446** (CLI `en.rs`/`pt_br.rs`, desktop `arca_pair_cmds.rs`, ciclo `arca_sync.rs`): a ressalva "se a mesma causa voltar, repetir não resolve…" e o `(true, true)` com "may keep holding". **#451**: o mesmo no celular (2 ARBs, 2 `.dart`, comentário do `app_localizations.dart`, teste).
+- **Provas**: vermelho do #446 em `9b44b2d2` (3 testes, 1 por binário, por asserção); do #451 em `c79a8232`-anterior (1 teste, `Expected: contains 'Se falhar do mesmo jeito…'`). Verde: #446 `054f3e2d`, #451 `c3f09fd7`. **Mutações** (sobre essas bases, PRs fechados): M1 a M4 (#447 a #450) caíram nos testes previstos, M2 e M3 distintas pela mensagem do `panic`; M5 e M6 (#452, #453) caíram no único teste previsto, `each way a swap can refuse is told in the app's language…`. Nenhuma sobreviveu.
+- **Revisão**: o adversarial leu #446 (`deb3d320`) e #451 (`c79a8232`, com delta relido em `c3f09fd7`). Achados aplicados: ressalva com "por exemplo" e "fale com quem opera o hub" (mudança minha, fora do plano, reversível); lista de causas do celular aberta; testes negativos; comentário defasado. **O delta `054f3e2d` do #446 não voltou ao revisor** (dito no corpo do PR).
+- **Instável**: `code_engine::process::tests::a_missing_folder_…` caiu uma vez (M1) com `Text file busy (os error 26)`, sem relação com o diff; não investiguei. O job Android do #451 falhou 2 vezes por `429 Too Many Requests` do Maven e passou no 3º attempt (rerun do job, sem mexer no CI).
+- **Não verificado**: `flutter gen-l10n` (os `.dart` foram editados à mão e o revisor os comparou byte a byte com o ARB); os testes negativos do #446 (a frase só em `arca.swap_failed`) e do celular (`hub` e `storeFailed` ficaram fora do laço) não têm rodada vermelha própria; texto no celular em locale inglês não é renderizado por teste.
+- **Em aberto**: variante de erro própria para teto e dano (decisão do dono, exige codegen do frb); itens 2 a 6 do P187; a costura de teste da fiação do `arca_replace_key`.
+
+---
+
 ### 2026-12-06 — Triagem do Dependabot: `cookie` e `ws` corrigidos pelo lockfile (warden#444, mesclado; registro neste PR)
 
 - **Pedido**: "FAZ A TRIAGEM" (`/dependencias warden`), depois "abre o PR de lockfile" e "manda bala no registro". A triagem só leu e relatou; a correção foi decisão do dono.
