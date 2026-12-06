@@ -880,6 +880,8 @@ impl SyncEngine {
 
     /// `arca_engine_with` without creating the vault folder: only the rotation needs to look at it before it exists (`arca_rotate_to`).
     fn arca_engine_open(&self, secrets: crate::manifest::SyncSecrets, secret_accepted: bool, create_logins: bool) -> anyhow::Result<(Engine<DiskStore>, Roots)> {
+        // First, before the logins folder and the store: a vault that is refused here must leave nothing behind.
+        let vault_root = self.vault_root_for_roots()?;
         let secret_root = if secret_accepted { self.prepare_logins_root(create_logins)? } else { None };
         let store = DiskStore::open(store_path_for(&self.manifest_path))?;
         let keys = epoch_keys(&secrets);
@@ -887,7 +889,7 @@ impl SyncEngine {
             .with_state(state_path_for(&self.manifest_path))
             .with_entry_filter(Class::Secret, is_login_entry)
             .with_scan_filter(Class::Secret, is_login_file_name);
-        let roots = Roots { vault: Some(self.vault_root_for_roots()?), config: None, secret: secret_root };
+        let roots = Roots { vault: Some(vault_root), config: None, secret: secret_root };
         Ok((engine, roots))
     }
 
@@ -895,13 +897,27 @@ impl SyncEngine {
     /// taking the `..` off the text would be wrong when a folder before it is a link (`link/..` is the parent of where the link
     /// points, not the folder that holds the link). So a path with a `..` goes as where it really leads (`resolve_for_guard`); one
     /// without goes as it is, which is what has worked until now, a root that is itself a link included (P187, item 2).
+    ///
+    /// A path with a `..` is also refused when where it leads holds the sync key, the manifest, the config or the arca's store and
+    /// state: syncing that folder as the vault would send them to the hub as files. The `..` used to be refused, by accident, before
+    /// this could happen; a path with no `..` that points there is not looked at (that is the same as before, and it is not changed here).
     fn vault_root_for_roots(&self) -> anyhow::Result<std::path::PathBuf> {
         let root = self.vault.root();
-        if root.components().any(|part| part == std::path::Component::ParentDir) {
-            resolve_for_guard(root)
-        } else {
-            Ok(root.clone())
+        if !root.components().any(|part| part == std::path::Component::ParentDir) {
+            return Ok(root.clone());
         }
+        let real = resolve_for_guard(root)?;
+        let (store, state) = (store_path_for(&self.manifest_path), state_path_for(&self.manifest_path));
+        for kept_elsewhere in [&self.secrets_path, &self.manifest_path, &self.config_path, &store, &state] {
+            if resolve_for_guard(kept_elsewhere)?.starts_with(&real) {
+                anyhow::bail!(
+                    "the vault folder {} holds {}: it cannot be synced as the vault, because the sync key and the arca's own files would go to the hub with it; point the vault path at the folder of the notes",
+                    root.display(),
+                    kept_elsewhere.display()
+                );
+            }
+        }
+        Ok(real)
     }
 
     /// The `secret` root: the MCP logins folder, when the host wired one in. The arca takes every file of a root, so this refuses
