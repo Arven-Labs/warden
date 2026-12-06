@@ -1281,8 +1281,7 @@ mod tests {
 
     // ---------- `pull_to_the_end` (P187): the key change repeats the pull until the hub is copied ----------
 
-    use arca_core::store::Capabilities;
-    use std::path::PathBuf;
+    // `Capabilities` and `PathBuf` are imported further down, in this same module.
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A hub (a `DiskStore`) that counts its `list` calls, which is how many rounds of `pull` ran (each round lists the same kinds), and
