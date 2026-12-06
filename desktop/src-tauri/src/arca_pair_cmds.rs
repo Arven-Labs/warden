@@ -169,7 +169,7 @@ pub fn key_swap_message(error: &KeySwapError) -> String {
         KeySwapError::NothingNewer => "no newer key epoch is pending on this device, so there is nothing to swap to (an epoch you already acknowledged is not offered again). Nothing was changed.".to_string(),
         KeySwapError::NotNewer => "the key that arrived is not newer than this device's. Nothing was changed: check that the other device really switched to a new key.".to_string(),
         KeySwapError::NoKey(why) => format!("this device has no key or no accepted manifest to hand over ({why}). Nothing was changed."),
-        KeySwapError::NoOffers => "no device is waiting for a key: start the swap on the device that is replacing its key, then try again.".to_string(),
+        KeySwapError::NoOffers => "no device is waiting for a key: start the swap on the device that is replacing its key, then try again. The swap cannot finish with the hub as it is.".to_string(),
         KeySwapError::Cancelled => "cancelled.".to_string(),
         KeySwapError::TimedOut => "no key arrived in time. Nothing was changed: start the swap again.".to_string(),
         KeySwapError::HashMismatch => "the head code does not match any manifest the hub holds. Nothing was changed on this device: check the code on the other device, and that it synced after switching. If both are right, do not trust this hub: it is not showing your vault.".to_string(),
