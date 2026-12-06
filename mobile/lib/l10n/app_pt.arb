@@ -608,7 +608,7 @@
   "arcaSwapReplaceConfirmYes": "Trocar a chave",
   "arcaSwapReplaceConfirmNo": "Agora não",
   "arcaSwapNothingPending": "Não há mais nenhuma chave mais nova pendente. Nada foi alterado.",
-  "arcaPairErrSwapIncomplete": "A troca de chave não terminou. Se parou no meio, sincronize este dispositivo (Modo arca, Sincronizar agora) e comece a troca de novo. Se falhar do mesmo jeito de novo, repetir não resolve: tire a causa primeiro (por exemplo, falta de espaço neste dispositivo; se for um hub que guarda mais do que uma troca consegue copiar, ou com dados danificados, fale com quem o opera).",
+  "arcaPairErrSwapIncomplete": "A troca de chave não terminou. Se parou no meio, sincronize este dispositivo (Modo arca, Sincronizar agora) e comece a troca de novo. Se falhar do mesmo jeito de novo, repetir não resolve. Se a causa está neste dispositivo (por exemplo, falta de espaço), tire-a primeiro. Se está no hub (ele guarda mais do que uma troca consegue copiar, ou tem dados danificados), a troca não termina com o hub como está: avise quem o opera.",
   "arcaPairErrNoAcceptedHead": "Este dispositivo ainda não aceitou um manifest da chave atual, então não tem código do head para mostrar. Sincronize este dispositivo primeiro (Modo arca, Sincronizar agora) e tente de novo.",
   "arcaPairErrKeyOpensNothing": "Esta chave não abre o cofre que o hub mostra. Nada foi alterado neste dispositivo. Confira o outro dispositivo e não confie neste hub até conferir.",
   "arcaSwapErrNoOffers": "Nenhum dispositivo está esperando uma chave. Comece a troca primeiro no dispositivo que vai trocar a chave e tente de novo.",
