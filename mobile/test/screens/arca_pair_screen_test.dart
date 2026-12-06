@@ -467,25 +467,22 @@ void main() {
       // connection or another program using the vault from a full disk or a hub that holds too much).
       expect(
         pt.arcaPairErrSwapIncomplete,
-        contains('comece a troca de novo. Se falhar do mesmo jeito de novo, repetir não resolve: tire a causa primeiro (por exemplo, falta de espaço neste dispositivo; se for um hub que guarda mais do que uma troca consegue copiar, ou com dados danificados, fale com quem o opera).'),
+        contains('comece a troca de novo. Se falhar do mesmo jeito de novo, repetir não resolve. Se a causa está neste dispositivo (por exemplo, falta de espaço), tire-a primeiro. Se está no hub (ele guarda mais do que uma troca consegue copiar, ou tem dados danificados), a troca não termina com o hub como está: avise quem o opera.'),
       );
       expect(
         AppLocalizationsEn().arcaPairErrSwapIncomplete,
-        contains('start the swap again. If it fails the same way again, repeating will not fix it: remove the cause first (for example, no space left on this device; if it is a hub that holds more than a swap can copy, or has damaged data, ask whoever runs it).'),
+        contains('start the swap again. If it fails the same way again, repeating will not fix it. If the cause is on this device (for example, no space left), remove it first. If it is the hub (it holds more than a swap can copy, or has damaged data), the swap cannot finish with the hub as it is: tell whoever runs it.'),
       );
       // Only the swap that may fail on a lasting cause says it, in both languages.
       final en = AppLocalizationsEn();
+      // Every other kind, through the same function the screen uses (its switch is exhaustive), and each fragment of the caveat.
+      const ptParts = ['repetir não resolve', 'não termina com o hub como está', 'avise quem'];
+      const enParts = ['repeating will not fix it', 'cannot finish with the hub as it is', 'tell whoever runs'];
       final wrong = [
-        for (final (name, ptText, enText) in [
-          ('hashMismatch', pt.arcaPairErrHashMismatch, en.arcaPairErrHashMismatch),
-          ('keyOpensNothing', pt.arcaPairErrKeyOpensNothing, en.arcaPairErrKeyOpensNothing),
-          ('notInArcaMode', pt.arcaPairErrNotInArcaMode, en.arcaPairErrNotInArcaMode),
-          ('nothingNewer', pt.arcaPairErrNothingNewer, en.arcaPairErrNothingNewer),
-          ('notNewer', pt.arcaPairErrNotNewer, en.arcaPairErrNotNewer),
-          ('noAcceptedHead', pt.arcaPairErrNoAcceptedHead, en.arcaPairErrNoAcceptedHead),
-          ('timedOut', pt.arcaPairErrTimedOut, en.arcaPairErrTimedOut),
-        ])
-          if (ptText.contains('repetir não resolve') || enText.contains('repeating will not fix it')) name,
+        for (final kind in bridge.ArcaPairErrorKind.values)
+          if (kind != bridge.ArcaPairErrorKind.swapIncomplete &&
+              (ptParts.any(arcaPairErrorText(pt, kind).contains) || enParts.any(arcaPairErrorText(en, kind).contains)))
+            kind.name,
       ];
       expect(wrong, isEmpty, reason: 'the caveat belongs to swapIncomplete only');
     });
