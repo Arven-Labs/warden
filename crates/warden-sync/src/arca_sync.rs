@@ -1062,7 +1062,7 @@ const MAX_SWAP_PULL_ROUNDS: usize = 64;
 async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote: &R, max_rounds: usize) -> Result<ReplicateReport, EngineError> {
     let mut report = engine.pull(remote).await?;
     let mut rounds = 1;
-    while report.byte_limit_reached && report.copied > 0 && report.missing.is_empty() && !report.corrupt.iter().any(|id| id.kind == ObjectKind::Blob) && rounds < max_rounds {
+    while report.byte_limit_reached && report.missing.is_empty() && !report.corrupt.iter().any(|id| id.kind == ObjectKind::Blob) && rounds < max_rounds {
         report = engine.pull(remote).await?;
         rounds += 1;
     }
