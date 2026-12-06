@@ -204,6 +204,27 @@ mod tests {
     }
 
     #[test]
+    fn a_key_swap_that_did_not_finish_says_that_repeating_does_not_fix_a_cause_that_comes_back() {
+        // `KeySwapError::Failed` is one variant for every cause (disk, lock, hub), so the sentence is conditional: sync and swap again
+        // is right for a hiccup and useless for a hub that holds more than a key change can copy or has damaged objects.
+        let english = lookup(en::CATALOG, "arca.swap_failed").unwrap();
+        let portuguese = lookup(pt_br::CATALOG, "arca.swap_failed").unwrap();
+        assert!(
+            english.contains("If the same cause comes back, repeating will not fix it: remove the cause first (for example a full disk; if it is a hub that holds more than a key change can copy, or that has damaged objects, ask whoever runs the hub)."),
+            "{english}"
+        );
+        assert!(
+            portuguese.contains("Se a mesma causa voltar, repetir não resolve: tire a causa primeiro (por exemplo, disco cheio; se for um hub que guarda mais do que uma troca de chave consegue copiar, ou que tem objetos danificados, fale com quem opera o hub)."),
+            "{portuguese}"
+        );
+        // Only the swap that failed on a cause that can come back says it: not the ones that changed nothing (timeout, wrong code...).
+        for (catalog, marker) in [(en::CATALOG, "repeating will not fix it"), (pt_br::CATALOG, "repetir não resolve")] {
+            let wrong: Vec<_> = catalog.iter().filter(|(key, text)| key.starts_with("arca.swap_") && *key != "arca.swap_failed" && text.contains(marker)).map(|(key, _)| *key).collect();
+            assert!(wrong.is_empty(), "the sentence belongs to arca.swap_failed only: {wrong:?}");
+        }
+    }
+
+    #[test]
     fn the_locale_comes_from_the_first_source_that_names_one() {
         let mut sources = Sources { lang: Some("pt_BR.UTF-8".into()), ..Sources::default() };
         assert_eq!(detect(&sources), Locale::PtBr);

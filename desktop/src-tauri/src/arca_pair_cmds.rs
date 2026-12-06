@@ -174,7 +174,7 @@ pub fn key_swap_message(error: &KeySwapError) -> String {
         KeySwapError::TimedOut => "no key arrived in time. Nothing was changed: start the swap again.".to_string(),
         KeySwapError::HashMismatch => "the head code does not match any manifest the hub holds. Nothing was changed on this device: check the code on the other device, and that it synced after switching. If both are right, do not trust this hub: it is not showing your vault.".to_string(),
         KeySwapError::Pairing(error) => error.to_string(),
-        KeySwapError::Failed(why) => format!("the key swap did not finish: {why}. If it stopped half way on the device that is replacing its key, sync there and then swap again."),
+        KeySwapError::Failed(why) => format!("the key swap did not finish: {why}. If it stopped half way on the device that is replacing its key, sync there and then swap again. If the same cause comes back, repeating will not fix it: remove the cause first (for example a full disk; if it is a hub that holds more than a key change can copy, or that has damaged objects, ask whoever runs the hub)."),
     }
 }
 
@@ -368,8 +368,16 @@ mod tests {
     fn a_swap_that_stopped_half_way_says_to_sync_and_try_again_and_one_that_changed_nothing_says_so() {
         let stopped = key_swap_message(&KeySwapError::Failed("disk gone".to_string()));
         assert!(stopped.contains("sync") && stopped.contains("again"), "{stopped}");
+        assert!(stopped.contains("disk gone"), "the cause is shown: {stopped}");
+        // The same text tells that repeating does not help when the cause is permanent (the hub holds more than a key change can copy,
+        // or has damaged objects: `Failed` is one variant for every cause, so the sentence is conditional).
+        assert!(
+            stopped.contains("If the same cause comes back, repeating will not fix it: remove the cause first (for example a full disk; if it is a hub that holds more than a key change can copy, or that has damaged objects, ask whoever runs the hub)."),
+            "{stopped}"
+        );
         for untouched in [KeySwapError::NothingNewer, KeySwapError::NotNewer, KeySwapError::HashMismatch, KeySwapError::TimedOut] {
             let message = key_swap_message(&untouched);
+            assert!(!message.contains("repeating will not fix it"), "a swap that changed nothing is not told that repeating does not help: {message}");
             assert!(message.contains("Nothing was changed") || message.contains("nothing was changed"), "{untouched:?} -> {message}");
         }
     }

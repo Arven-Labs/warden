@@ -1020,11 +1020,11 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
     }
     let (corrupt, missing, unreadable) = (report.corrupt.len(), report.missing.len(), report.unreadable.len());
     if report.byte_limit_reached {
-        // A damaged object stays damaged: with one, repeating copies the rest but never completes, and in the key change the limit may
+        // A damaged object stays damaged: with one, repeating copies the rest but may never complete, and in the key change the limit may
         // come from the read budget of the classification (which only runs with a damaged blob), not from the size of the hub.
         let damaged = corrupt + missing + unreadable > 0;
         let then = match (damaged, resumes) {
-            (true, true) => "repeating it goes on copying, but the damaged objects counted next still hold the manifests back, and repeating does not fix them",
+            (true, true) => "repeating it goes on copying, but the damaged objects counted next may keep holding the manifests back",
             (true, false) => "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back",
             (false, true) => "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)",
             (false, false) => "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy",
@@ -1585,7 +1585,7 @@ mod tests {
         let limit = |what: &str, then: &str, also: &str| format!("the {what} stopped at the arca's per-round byte limit before it was complete: {then}{also}");
         let cycle = "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)";
         let swap = "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy";
-        let damage = "repeating it goes on copying, but the damaged objects counted next still hold the manifests back, and repeating does not fix them";
+        let damage = "repeating it goes on copying, but the damaged objects counted next may keep holding the manifests back";
         let damage_swap = "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back";
         let counts = |report: ReplicateReport| ReplicateReport { corrupt: ids(1), missing: ids(2), unreadable: ids(3), ..report };
         let cases: Vec<(&str, ReplicateReport, &str, bool, Option<String>)> = vec![
