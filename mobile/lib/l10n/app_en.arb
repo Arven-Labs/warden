@@ -747,7 +747,7 @@
   "arcaSwapReplaceConfirmYes": "Replace the key",
   "arcaSwapReplaceConfirmNo": "Not now",
   "arcaSwapNothingPending": "No newer key is pending anymore. Nothing was changed.",
-  "arcaPairErrSwapIncomplete": "The key swap did not finish. If it stopped half way, sync this device (Arca mode, Sync now) and start the swap again. If it fails the same way again, repeating will not fix it. If the cause is on this device (for example, no space left), remove it first. If it is the hub (it holds more than a swap can copy, or has damaged data), the swap cannot finish with the hub as it is: tell whoever runs it.",
+  "arcaPairErrSwapIncomplete": "The key swap did not finish. If it stopped half way, sync this device (Arca mode, Sync now) and start the swap again. If it fails the same way again, repeating will not fix it: remove the cause first (for example, no space left on this device; if it is a hub that holds more than a swap can copy, or has damaged data, ask whoever runs it).",
   "arcaPairErrNoAcceptedHead": "This device has not accepted a manifest of its current key yet, so it has no head code to show. Sync this device first (Arca mode, Sync now), then try again.",
   "arcaPairErrKeyOpensNothing": "This key does not open the vault the hub shows. Nothing was changed on this device. Check the other device, and do not trust this hub until you have.",
   "arcaSwapErrNoOffers": "No device is waiting for a key. Start the swap on the device that is replacing its key first, then try again.",
