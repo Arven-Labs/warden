@@ -447,7 +447,9 @@ impl SyncEngine {
     /// Then, in this order: the local replica (`arca-store`, `arca_state.json`) is wiped; a first manifest of the new epoch is made
     /// from the folder as it is (the base of the next merge, as `arca_enable` does); the hub is pulled; the state is seeded with
     /// `seed`; and **last** the key and the epoch are saved together. A stop before the last step leaves the old pair, and running
-    /// the swap again after a cycle (which notes the newer epoch again) finishes it.
+    /// the swap again after a cycle (which notes the newer epoch again) finishes it. The hub is pulled in as many rounds as the arca's
+    /// per-round limit needs, up to `MAX_SWAP_PULL_ROUNDS` (`pull_to_the_end`), but only inside this call: the wipe means a second
+    /// call starts from nothing, and a failure in the middle throws away what the rounds before it copied.
     pub async fn arca_replace_key(&self, hub: &HubStore, vault_key: [u8; 32], key_epoch: u32, seed: ObjectId, now_ms: u64) -> Result<(), KeySwapError> {
         let failed = |error: anyhow::Error| KeySwapError::Failed(format!("{error:#}"));
         let _one_sync_at_a_time = self.sync_lock().await.map_err(failed)?;
@@ -483,8 +485,8 @@ impl SyncEngine {
             Snapshot::Unchanged { head, .. } => head,
         };
         save_folder(&folder_path_for(&self.manifest_path), &first).map_err(failed)?;
-        let pulled = engine.pull(hub).await.map_err(|e| failed(engine_failure(e, "pulling from the hub")))?;
-        // The copy was wiped above: a hub bigger than one round can copy never finishes here, and the text must not say otherwise.
+        let pulled = pull_to_the_end(&engine, hub, MAX_SWAP_PULL_ROUNDS).await.map_err(|e| failed(engine_failure(e, "pulling from the hub")))?;
+        // The copy was wiped above, so a repeat of the whole swap starts from nothing: only the rounds above can finish a big hub.
         ensure_complete(&pulled, "pull", false).map_err(failed)?;
         drop(engine);
         // The head has to be in the local replica now: a state that names a manifest that never arrives refuses every cycle.
@@ -1009,8 +1011,9 @@ fn remove_if_there(path: &Path, dir: bool) -> anyhow::Result<()> {
 /// limit, and the limit is said first because it is what the arca asks the caller to go on from (an object counted as `unreadable`
 /// can even be a manifest, which holds nothing back). Whether repeating goes on from where it stopped depends on the caller:
 /// `resumes` is true when the local copy is kept between tries (the sync cycle, every few minutes, while the app is open and the
-/// hub answers), false in the key change, which wipes the copy before the pull, so a hub bigger than one round can copy never
-/// finishes there.
+/// hub answers), false in the key change, which wipes the copy before the pull: it already repeated the pull by itself
+/// (`pull_to_the_end`), so reaching this with the limit means it stopped there for one of three reasons (the rounds ran out
+/// (`MAX_SWAP_PULL_ROUNDS`), a round copied nothing, or objects are damaged), and repeating the whole swap starts from nothing again.
 fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyhow::Result<()> {
     if !report.manifests_withheld && !report.byte_limit_reached {
         return Ok(());
@@ -1021,14 +1024,49 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
         // come from the read budget of the classification (which only runs with a damaged blob), not from the size of the hub.
         let damaged = corrupt + missing + unreadable > 0;
         let then = match (damaged, resumes) {
-            (true, _) => "repeating it goes on copying, but the damaged objects counted next still hold the manifests back, and repeating does not fix them",
+            (true, true) => "repeating it goes on copying, but the damaged objects counted next still hold the manifests back, and repeating does not fix them",
+            (true, false) => "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back",
             (false, true) => "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)",
-            (false, false) => "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than one round can copy",
+            (false, false) => "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy",
         };
         let also = if damaged { format!(" (found: {corrupt} corrupt, {missing} missing and {unreadable} unreadable objects)") } else { String::new() };
         anyhow::bail!("the {what} stopped at the arca's per-round byte limit before it was complete: {then}{also}");
     }
     anyhow::bail!("the {what} was incomplete: {corrupt} corrupt, {missing} missing and {unreadable} unreadable objects held the manifests back");
+}
+
+/// The most rounds the key change pulls (64 GiB at the arca's default limit of 1 GiB a round). A guess, not measured: without a bound a
+/// hub that lists blobs without end would keep an interactive call running and fill the disk.
+///
+/// What it costs: the worst case of the key change goes from about 1 GiB to about 64 GiB of disk (objects read and thrown away, like
+/// a forged one, are downloaded again every round and do not count in the arca's limit, so the network can be more), for as long as
+/// the hub takes, all under the `sync_lock` (a cycle or command that waits for it gives up after the lock's own wait). A failure in
+/// round N throws away what the earlier rounds copied: the swap starts by wiping the copy, so it cannot be resumed.
+const MAX_SWAP_PULL_ROUNDS: usize = 64;
+
+/// Pulls again on the same `Engine` while the round stopped at the arca's byte limit and still copied something, at most
+/// `max_rounds` rounds (and always the first one), and returns the report of the last one (the caller still runs `ensure_complete`
+/// on it). The arca documents that repeating the `pull` on the same `Engine` goes on from where the round stopped: it writes only
+/// what the destination lacks.
+///
+/// It stops without going on when a round copied nothing: `byte_limit_reached` with `copied == 0` is not a size problem that one more
+/// round cures (the limit is below the next object, or the round was spent classifying epochs because a blob is damaged), and
+/// repeating would only burn rounds. It also stops when a round found a missing object or a corrupt BLOB (the hub lists a blob and
+/// does not have it, or hands out bytes that do not match its id): either holds every manifest back, so the swap cannot finish and
+/// going on would only copy up to 64 GiB before failing (a blob deleted by another device between the `list` and the `get` stops it
+/// too, as it fails a one-round swap). The kind comes from the `ObjectId` in the report. It does NOT stop for a corrupt MANIFEST,
+/// which holds nothing back (`ensure_complete` accepts it when the hub fits in one round, and stopping would fail a big hub that a
+/// small one finishes); nor for an `unreadable` object, which can be a hiccup. An `Err` of any round is returned as it came:
+/// nothing is swallowed, and the key change fails closed as before. Not for the sync cycle, which keeps its replica and repeats by
+/// itself every few minutes.
+async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote: &R, max_rounds: usize) -> Result<ReplicateReport, EngineError> {
+    let mut report = engine.pull(remote).await?;
+    let mut rounds = 1;
+    while report.byte_limit_reached && report.copied > 0 && report.missing.is_empty() && !report.corrupt.iter().any(|id| id.kind == ObjectKind::Blob) && rounds < max_rounds {
+        report = engine.pull(remote).await?;
+        rounds += 1;
+    }
+    Ok(report)
 }
 
 /// An engine call that failed, as an error the person can read: `what` is what the cycle was doing.
@@ -1265,9 +1303,276 @@ fn display_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // (`Capabilities` and `PathBuf` are imported further down, in this same module.)
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn said(error: EngineError, what: &str) -> String {
         format!("{:#}", engine_failure(error, what))
+    }
+
+    // ---------- `pull_to_the_end` (P187): the key change repeats the pull until the hub is copied ----------
+
+
+    /// A hub (a `DiskStore`) that counts its `list` calls, which is how many rounds of `pull` ran (each round lists the same kinds), and
+    /// that can fail from the Nth `list` on.
+    struct CountingHub<'a> {
+        inner: &'a DiskStore,
+        lists: AtomicUsize,
+        fail_from_list: Option<usize>,
+        /// A blob whose bytes this hub hands out with the first byte flipped (the hash no longer matches: a corrupt object).
+        corrupt: Option<ObjectId>,
+        /// A blob that this hub lists but does not have (`get` answers `None`): a `missing` object.
+        listed_but_gone: Option<ObjectId>,
+    }
+
+    impl<'a> CountingHub<'a> {
+        fn new(inner: &'a DiskStore) -> Self {
+            CountingHub { inner, lists: AtomicUsize::new(0), fail_from_list: None, corrupt: None, listed_but_gone: None }
+        }
+    }
+
+    impl BlobStore for CountingHub<'_> {
+        async fn put(&self, id: &ObjectId, bytes: &[u8]) -> Result<(), StoreError> {
+            self.inner.put(id, bytes).await
+        }
+        async fn get(&self, id: &ObjectId) -> Result<Option<Vec<u8>>, StoreError> {
+            if self.listed_but_gone == Some(*id) {
+                return Ok(None);
+            }
+            let mut bytes = self.inner.get(id).await?;
+            if self.corrupt == Some(*id) {
+                if let Some(first) = bytes.as_mut().and_then(|b| b.first_mut()) {
+                    *first ^= 0xff;
+                }
+            }
+            Ok(bytes)
+        }
+        async fn has(&self, id: &ObjectId) -> Result<bool, StoreError> {
+            self.inner.has(id).await
+        }
+        async fn list(&self, kind: ObjectKind) -> Result<Vec<ObjectId>, StoreError> {
+            let call = self.lists.fetch_add(1, Ordering::SeqCst) + 1;
+            if self.fail_from_list.is_some_and(|from| call >= from) {
+                return Err(StoreError::Unavailable(std::io::ErrorKind::TimedOut));
+            }
+            self.inner.list(kind).await
+        }
+        async fn delete(&self, id: &ObjectId) -> Result<(), StoreError> {
+            self.inner.delete(id).await
+        }
+        fn capabilities(&self) -> Capabilities {
+            self.inner.capabilities()
+        }
+    }
+
+    struct TestHub {
+        base: PathBuf,
+        remote: DiskStore,
+        head: ObjectId,
+    }
+
+    impl Drop for TestHub {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.base);
+        }
+    }
+
+    fn engine_in(base: &Path, name: &str) -> Engine<DiskStore> {
+        let keys = EpochKeys::derive(&VaultKey::from_bytes([3u8; 32]), 1);
+        Engine::new(DiskStore::open(base.join(format!("{name}-store"))).unwrap(), keys, name).unwrap()
+    }
+
+    /// A hub holding the manifest of one device whose vault has a file of each size in `sizes` (one blob each).
+    async fn hub_with_files(name: &str, sizes: &[usize]) -> TestHub {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("warden-sync-pull-to-the-end-{name}-{nanos}"));
+        let vault = base.join("a-vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        for (n, size) in sizes.iter().enumerate() {
+            std::fs::write(vault.join(format!("file-{n}.md")), vec![b'a' + n as u8; *size]).unwrap();
+        }
+        let remote = DiskStore::open(base.join("hub")).unwrap();
+        let a = engine_in(&base, "a");
+        let roots = Roots { vault: Some(vault), config: None, secret: None };
+        let head = match a.snapshot(&roots, 1).await.unwrap() {
+            Snapshot::Created { id, .. } => id,
+            other => panic!("expected Created, got {other:?}"),
+        };
+        a.push(&remote).await.unwrap();
+        TestHub { base, remote, head }
+    }
+
+    /// The size of the biggest object the hub holds, as `pull` counts it.
+    async fn biggest_object(remote: &DiskStore) -> u64 {
+        let mut biggest = 0;
+        for kind in [ObjectKind::Blob, ObjectKind::Manifest] {
+            for id in remote.list(kind).await.unwrap() {
+                biggest = biggest.max(remote.get(&id).await.unwrap().unwrap().len() as u64);
+            }
+        }
+        biggest
+    }
+
+    async fn tips_of(engine: &Engine<DiskStore>) -> Vec<ObjectId> {
+        engine.heads().await.unwrap().tips.iter().map(|tip| tip.id).collect()
+    }
+
+    /// How many rounds a plain `pull` loop needs to finish this hub with `limit`, counted on a replica of its own (the premise of the
+    /// tests below: one round alone does not finish it).
+    async fn rounds_needed(hub: &TestHub, limit: u64) -> usize {
+        let probe = engine_in(&hub.base, "probe").with_pull_limit(limit);
+        let mut rounds = 1;
+        while probe.pull(&hub.remote).await.unwrap().byte_limit_reached {
+            rounds += 1;
+            assert!(rounds < 30, "the probe does not finish");
+        }
+        rounds
+    }
+
+    #[tokio::test]
+    async fn a_hub_bigger_than_one_round_is_pulled_to_the_end() {
+        let hub = hub_with_files("to-the-end", &[1000; 4]).await;
+        let limit = 2 * biggest_object(&hub.remote).await;
+        assert!(rounds_needed(&hub, limit).await >= 3, "the premise: one round does not finish this hub");
+
+        let replica = engine_in(&hub.base, "b").with_pull_limit(limit);
+        let report = pull_to_the_end(&replica, &hub.remote, 64).await.unwrap();
+
+        assert!(!report.byte_limit_reached && !report.manifests_withheld, "{report:?}");
+        assert_eq!(tips_of(&replica).await, vec![hub.head], "the head of the hub is in the replica");
+    }
+
+    #[tokio::test]
+    async fn the_rounds_are_bounded_by_the_caller() {
+        let hub = hub_with_files("bounded", &[1000; 4]).await;
+        let limit = 2 * biggest_object(&hub.remote).await;
+        let needed = rounds_needed(&hub, limit).await;
+        assert!(needed >= 3, "{needed}");
+
+        let one_short = engine_in(&hub.base, "short").with_pull_limit(limit);
+        let report = pull_to_the_end(&one_short, &hub.remote, needed - 1).await.unwrap();
+        assert!(report.byte_limit_reached && report.manifests_withheld, "{report:?}");
+        assert!(tips_of(&one_short).await.is_empty(), "no manifest before the blobs are all there");
+
+        let exact = engine_in(&hub.base, "exact").with_pull_limit(limit);
+        let report = pull_to_the_end(&exact, &hub.remote, needed).await.unwrap();
+        assert!(!report.byte_limit_reached && !report.manifests_withheld, "{report:?}");
+        assert_eq!(tips_of(&exact).await, vec![hub.head]);
+    }
+
+    #[tokio::test]
+    async fn a_round_that_copies_nothing_ends_the_loop_instead_of_spinning() {
+        // The big blob never fits the limit, so every round after the small ones are in copies nothing: that is no progress, and
+        // `byte_limit_reached` with `copied == 0` is not a reason to go on.
+        let hub = hub_with_files("stuck", &[200, 200, 200, 3000]).await;
+        let limit = 1500;
+        assert!(biggest_object(&hub.remote).await > limit, "the premise: the big blob does not fit");
+        let per_pull = {
+            let counted = CountingHub::new(&hub.remote);
+            engine_in(&hub.base, "probe").with_pull_limit(limit).pull(&counted).await.unwrap();
+            counted.lists.load(Ordering::SeqCst)
+        };
+        assert!(per_pull > 0);
+
+        let counted = CountingHub::new(&hub.remote);
+        let replica = engine_in(&hub.base, "b").with_pull_limit(limit);
+        let report = pull_to_the_end(&replica, &counted, 64).await.unwrap();
+
+        let rounds = counted.lists.load(Ordering::SeqCst) / per_pull;
+        assert!(rounds <= 2, "{rounds} rounds: the loop spun");
+        assert!(report.byte_limit_reached && report.manifests_withheld, "{report:?}");
+        assert!(tips_of(&replica).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_hub_that_fits_one_round_takes_one_round() {
+        let hub = hub_with_files("one-round", &[200; 3]).await;
+        let per_pull = {
+            let counted = CountingHub::new(&hub.remote);
+            engine_in(&hub.base, "probe").pull(&counted).await.unwrap();
+            counted.lists.load(Ordering::SeqCst)
+        };
+
+        let counted = CountingHub::new(&hub.remote);
+        let replica = engine_in(&hub.base, "b");
+        let report = pull_to_the_end(&replica, &counted, 64).await.unwrap();
+
+        assert_eq!(counted.lists.load(Ordering::SeqCst), per_pull, "one round");
+        assert!(!report.byte_limit_reached && !report.manifests_withheld, "{report:?}");
+        assert_eq!(tips_of(&replica).await, vec![hub.head]);
+    }
+
+    #[tokio::test]
+    async fn an_error_from_the_hub_in_a_later_round_is_not_swallowed() {
+        let hub = hub_with_files("error", &[1000; 4]).await;
+        let limit = 2 * biggest_object(&hub.remote).await;
+        assert!(rounds_needed(&hub, limit).await >= 3, "the premise: there is a later round to fail in");
+        let per_pull = {
+            let counted = CountingHub::new(&hub.remote);
+            engine_in(&hub.base, "probe").with_pull_limit(limit).pull(&counted).await.unwrap();
+            counted.lists.load(Ordering::SeqCst)
+        };
+        let mut failing = CountingHub::new(&hub.remote);
+        failing.fail_from_list = Some(per_pull + 1);
+        let replica = engine_in(&hub.base, "b").with_pull_limit(limit);
+
+        let result = pull_to_the_end(&replica, &failing, 64).await;
+
+        assert!(matches!(result, Err(EngineError::Store(StoreError::Unavailable(std::io::ErrorKind::TimedOut)))), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn an_error_from_the_hub_in_the_first_round_is_not_swallowed() {
+        let hub = hub_with_files("error-first", &[1000; 4]).await;
+        let limit = 2 * biggest_object(&hub.remote).await;
+        let mut failing = CountingHub::new(&hub.remote);
+        failing.fail_from_list = Some(1);
+        let replica = engine_in(&hub.base, "b").with_pull_limit(limit);
+
+        let result = pull_to_the_end(&replica, &failing, 64).await;
+
+        assert!(matches!(result, Err(EngineError::Store(StoreError::Unavailable(std::io::ErrorKind::TimedOut)))), "{result:?}");
+    }
+
+    /// A hub of 4 blobs where one is damaged (`corrupt`: its bytes do not match its id; otherwise the hub lists it and does not
+    /// have it, a `missing` one), pulled with a limit of 2 objects a round: the first round copies 2 of the 3 good blobs and stops
+    /// at the limit with something copied. Returns the `list` calls of the loop and of one plain `pull` (equal when the loop took
+    /// one round).
+    async fn list_calls_in_a_damaged_hub(name: &str, corrupt: bool) -> (usize, usize) {
+        let hub = hub_with_files(name, &[1000; 4]).await;
+        let limit = 2 * biggest_object(&hub.remote).await;
+        let victim = hub.remote.list(ObjectKind::Blob).await.unwrap().remove(0);
+        let hub_of = || {
+            let mut counted = CountingHub::new(&hub.remote);
+            counted.corrupt = corrupt.then_some(victim);
+            counted.listed_but_gone = (!corrupt).then_some(victim);
+            counted
+        };
+
+        let single = hub_of();
+        let premise = engine_in(&hub.base, "probe").with_pull_limit(limit).pull(&single).await.unwrap();
+        assert!(premise.byte_limit_reached && premise.copied > 0, "the premise: the round stops at the limit with something copied: {premise:?}");
+        assert_eq!((premise.corrupt.len(), premise.missing.len()), if corrupt { (1, 0) } else { (0, 1) }, "the premise: the damage: {premise:?}");
+
+        let looped = hub_of();
+        let replica = engine_in(&hub.base, "b").with_pull_limit(limit);
+        let report = pull_to_the_end(&replica, &looped, 64).await.unwrap();
+
+        assert_eq!(report.corrupt.len() + report.missing.len(), 1, "the damage is still reported by the loop: {report:?}");
+        (looped.lists.load(Ordering::SeqCst), single.lists.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn a_corrupt_blob_ends_the_loop_after_the_round_that_found_it() {
+        // Not covered: a corrupt MANIFEST going on (it needs a hub whose limit is hit in the manifest phase); see the docstring.
+        let (looped, single) = list_calls_in_a_damaged_hub("corrupt-stops", true).await;
+        assert_eq!(looped, single, "one round only: {looped} list calls in the loop, {single} in one round");
+    }
+
+    #[tokio::test]
+    async fn a_missing_object_ends_the_loop_after_the_round_that_found_it() {
+        let (looped, single) = list_calls_in_a_damaged_hub("missing-stops", false).await;
+        assert_eq!(looped, single, "one round only: {looped} list calls in the loop, {single} in one round");
     }
 
     #[test]
@@ -1279,15 +1584,23 @@ mod tests {
         let ids = |n: u8| (0..n).map(|i| ObjectId::of(ObjectKind::Blob, &[i])).collect::<Vec<_>>();
         let limit = |what: &str, then: &str, also: &str| format!("the {what} stopped at the arca's per-round byte limit before it was complete: {then}{also}");
         let cycle = "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)";
-        let swap = "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than one round can copy";
+        let swap = "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy";
         let damage = "repeating it goes on copying, but the damaged objects counted next still hold the manifests back, and repeating does not fix them";
+        let damage_swap = "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back";
         let counts = |report: ReplicateReport| ReplicateReport { corrupt: ids(1), missing: ids(2), unreadable: ids(3), ..report };
         let cases: Vec<(&str, ReplicateReport, &str, bool, Option<String>)> = vec![
             ("nothing wrong", ReplicateReport::default(), "pull", true, None),
             ("limit only, no manifest held back", ReplicateReport { byte_limit_reached: true, ..Default::default() }, "pull", true, Some(limit("pull", cycle, ""))),
             ("limit, manifests held back, nothing damaged", ReplicateReport { byte_limit_reached: true, manifests_withheld: true, ..Default::default() }, "pull", true, Some(limit("pull", cycle, ""))),
             ("the word is the one the caller passes", ReplicateReport { byte_limit_reached: true, manifests_withheld: true, ..Default::default() }, "push", true, Some(limit("push", cycle, ""))),
-            ("the key change does not promise to go on", ReplicateReport { byte_limit_reached: true, manifests_withheld: true, ..Default::default() }, "pull", false, Some(limit("pull", swap, ""))),
+            (
+                "damaged and the limit, in the key change: it says the copy starts again, never 'goes on copying'",
+                counts(ReplicateReport { manifests_withheld: true, byte_limit_reached: true, ..Default::default() }),
+                "pull",
+                false,
+                Some(limit("pull", damage_swap, " (found: 1 corrupt, 2 missing and 3 unreadable objects)")),
+            ),
+            ("the key change does not promise to go on",ReplicateReport { byte_limit_reached: true, manifests_withheld: true, ..Default::default() }, "pull", false, Some(limit("pull", swap, ""))),
             (
                 "damaged, no limit: the counts, each from its own field",
                 counts(ReplicateReport { manifests_withheld: true, ..Default::default() }),
@@ -1304,13 +1617,6 @@ mod tests {
                 counts(ReplicateReport { manifests_withheld: true, byte_limit_reached: true, ..Default::default() }),
                 "pull",
                 true,
-                Some(limit("pull", damage, " (found: 1 corrupt, 2 missing and 3 unreadable objects)")),
-            ),
-            (
-                "damaged and the limit too, in the key change: the same, not 'one round can copy'",
-                counts(ReplicateReport { manifests_withheld: true, byte_limit_reached: true, ..Default::default() }),
-                "pull",
-                false,
                 Some(limit("pull", damage, " (found: 1 corrupt, 2 missing and 3 unreadable objects)")),
             ),
             // one kind at a time, so each of the three has to be in the sum that decides "damaged"
