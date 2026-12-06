@@ -6,7 +6,19 @@
 
 ---
 
-### 2026-12-06 (2) — P187, itens 7 e 8: textos honestos quando a troca de chave falha (warden#446, mesclado; warden#451, registro neste PR)
+### 2026-12-06 (3) — P187 item 7: a ressalva da troca que falha não promete ação do operador (warden#454, registro neste PR)
+
+- **Pedido**: "sim" (mandar o delta `054f3e2d` do #446 ao revisor) e, depois do relatório, "pode ser o 1 e 2" (texto da ressalva e testes negativos do desktop).
+- **O que li**: o revisor do delta não achou nada crítico; achou que "fale com quem opera o hub" pode não ter ação (procurei prune, gc, compact e sweep no `arca` no `rev` fixado `85d59761`, igual ao checkout irmão: nada) e que o negativo do desktop cobria 4 de 8 variantes e parava no primeiro caso.
+- **Mudança**: ressalva em 2 ramos ("neste dispositivo: tire a causa" / "no hub: a troca não termina com o hub como está, avise quem opera") em CLI en/pt, desktop e celular en/pt (inclui o celular, que tinha a mesma promessa: **ampliei o escopo dos itens 1 e 2 para ele, só texto, reversível**). Testes: negativos do desktop e do CLI com os 3 trechos da ressalva e todas as outras falhas acumuladas; o do celular varre todos os `ArcaPairErrorKind` pela `arcaPairErrorText`. Um PR só (texto pequeno, em vez dos 2 PRs do #446 e #451).
+- **Provas**: vermelho em `247980f2` (3 testes por asserção: desktop, CLI e celular). Verde em `6b06d615` e, depois do delta de testes do revisor, em `f6eb3bec`. **Mutações** sobre `f6eb3bec` (PRs #455 a #460, fechados): M1 e M2 (CLI en e pt) caíram em `a_key_swap_that_did_not_finish_says_that_repeating_does_not_fix_a_cause_that_comes_back`; M3 (desktop antigo) e M4 (um trecho copiado para `NoOffers`) em `a_swap_that_stopped_half_way_says_to_sync_and_try_again_and_one_that_changed_nothing_says_so`; M5 e M6 (celular pt e en) em `each way a swap can refuse is told in the app's language…`. Nenhuma sobreviveu. Li os nomes pelo log depois de fechar os PRs (os logs seguem disponíveis).
+- **Revisão**: 2ª leitura do adversarial sobre `6b06d615`. Aplicado: I-3 (laços de negativos). **Não aplicado, registrado como limite no P187 (7):** I-1 (hub fora do ar sem ramo), I-2 ("avise" sem remédio no teto), S-1 (soluço). Mudar o texto de novo abriria outra rodada; a decisão é sua.
+- **Não verificado**: `flutter gen-l10n`; que o operador consiga restaurar um objeto danificado (hipótese); as mutações sugeridas pelo revisor além das minhas seis.
+- **Em aberto**: o texto do hub fora do ar e do teto sem remédio; itens 2 a 6 do P187; variante de erro própria; costura de `arca_replace_key`.
+
+---
+
+### 2026-12-06 (2) — P187, itens 7 e 8: textos honestos quando a troca de chave falha (warden#446, mesclado; warden#451, mesclado)
 
 - **Pedido**: "q fazemos agora?" → recomendei os itens 7 e 8 do P187, "pode começar". Plan mode; decisões do dono: **só texto, sem variante nova** e **2 PRs em série (Rust, depois celular)**.
 - **O que li antes**: `KeySwapError::Failed(String)` é uma variante só (lock, modo, listagem, snapshot, pull, cabeça ausente, semente); "sincronize e troque de novo" é o passo certo para quase todas e até necessário (o apagamento perde a anotação da época nova). O conflito é só no teto e no dano. O celular não mostra a causa (texto fixo).
