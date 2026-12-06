@@ -461,6 +461,19 @@ void main() {
       expect(pt.arcaPairErrHashMismatch, contains('não confie'));
       expect(pt.arcaPairErrKeyOpensNothing, contains('não confie'));
       expect(pt.arcaPairErrSwapIncomplete, contains('sincronize'), reason: 'a swap that may have stopped half way says to sync and swap again');
+      // One bridge kind covers every cause, so the sentence is conditional: sync and swap again is right for a hiccup and useless for a
+      // hub that holds more than a swap can copy or has damaged objects (the phone shows no cause).
+      expect(
+        pt.arcaPairErrSwapIncomplete,
+        contains('Se falhar do mesmo jeito de novo, repetir não resolve: a causa está neste dispositivo (disco) ou no hub (mais dados do que uma troca consegue copiar, ou dados danificados); no hub, fale com quem o opera.'),
+      );
+      expect(
+        AppLocalizationsEn().arcaPairErrSwapIncomplete,
+        contains('If it fails the same way again, repeating will not fix it: the cause is on this device (disk) or in the hub (more data than a swap can copy, or damaged data); for the hub, ask whoever runs it.'),
+      );
+      for (final other in [pt.arcaPairErrHashMismatch, pt.arcaPairErrKeyOpensNothing, pt.arcaPairErrNotInArcaMode, pt.arcaPairErrNothingNewer, pt.arcaPairErrNotNewer, pt.arcaPairErrNoAcceptedHead]) {
+        expect(other, isNot(contains('repetir não resolve')), reason: 'only the swap that may fail on a lasting cause says it');
+      }
     });
 
     testWidgets('the side that hands the key over can start again after a failure: it writes nothing on this device', (tester) async {
