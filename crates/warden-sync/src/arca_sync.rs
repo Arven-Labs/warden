@@ -1042,6 +1042,7 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
 /// a forged one, are downloaded again every round and do not count in the arca's limit, so the network can be more), for as long as
 /// the hub takes, all under the `sync_lock` (a cycle or command that waits for it gives up after the lock's own wait). A failure in
 /// round N throws away what the earlier rounds copied: the swap starts by wiping the copy, so it cannot be resumed.
+const MAX_SWAP_PULL_ROUNDS: usize = 64;
 
 /// Pulls again on the same `Engine` while the round stopped at the arca's byte limit and still copied something, at most
 /// `max_rounds` rounds (and always the first one), and returns the report of the last one (the caller still runs `ensure_complete`
