@@ -1009,8 +1009,9 @@ fn remove_if_there(path: &Path, dir: bool) -> anyhow::Result<()> {
 /// limit, and the limit is said first because it is what the arca asks the caller to go on from (an object counted as `unreadable`
 /// can even be a manifest, which holds nothing back). Whether repeating goes on from where it stopped depends on the caller:
 /// `resumes` is true when the local copy is kept between tries (the sync cycle, every few minutes, while the app is open and the
-/// hub answers), false in the key change, which wipes the copy before the pull, so a hub bigger than one round can copy never
-/// finishes there.
+/// hub answers), false in the key change, which wipes the copy before the pull: it already repeated the pull by itself
+/// (`pull_to_the_end`), so reaching this with the limit means it gave up (`MAX_SWAP_PULL_ROUNDS`), and repeating the whole swap
+/// starts from nothing again.
 fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyhow::Result<()> {
     if !report.manifests_withheld && !report.byte_limit_reached {
         return Ok(());
@@ -1023,7 +1024,7 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
         let then = match (damaged, resumes) {
             (true, _) => "repeating it goes on copying, but the damaged objects counted next still hold the manifests back, and repeating does not fix them",
             (false, true) => "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)",
-            (false, false) => "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than one round can copy",
+            (false, false) => "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy",
         };
         let also = if damaged { format!(" (found: {corrupt} corrupt, {missing} missing and {unreadable} unreadable objects)") } else { String::new() };
         anyhow::bail!("the {what} stopped at the arca's per-round byte limit before it was complete: {then}{also}");
@@ -1035,9 +1036,22 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
 /// hub that lists blobs without end would keep an interactive call running and fill the disk.
 const MAX_SWAP_PULL_ROUNDS: usize = 64;
 
-/// SKELETON (P187): one round, as before. The real loop comes with the commit that follows the tests.
-async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote: &R, _max_rounds: usize) -> Result<ReplicateReport, EngineError> {
-    engine.pull(remote).await
+/// Pulls again on the same `Engine` while the round stopped at the arca's byte limit and still copied something, at most
+/// `max_rounds` rounds, and returns the report of the last one (the caller still runs `ensure_complete` on it). The arca documents
+/// that repeating the `pull` on the same `Engine` goes on from where the round stopped: it writes only what the destination lacks.
+///
+/// It stops without going on when a round copied nothing: `byte_limit_reached` with `copied == 0` is not a size problem that one more
+/// round cures (the limit is below the next object, or the round was spent classifying epochs because a blob is damaged), and
+/// repeating would only burn rounds. An `Err` of any round is returned as it came: nothing is swallowed, and the key change fails
+/// closed as before. Not for the sync cycle, which keeps its replica and repeats by itself every few minutes.
+async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote: &R, max_rounds: usize) -> Result<ReplicateReport, EngineError> {
+    let mut report = engine.pull(remote).await?;
+    let mut rounds = 1;
+    while report.byte_limit_reached && report.copied > 0 && rounds < max_rounds {
+        report = engine.pull(remote).await?;
+        rounds += 1;
+    }
+    Ok(report)
 }
 
 /// An engine call that failed, as an error the person can read: `what` is what the cycle was doing.
