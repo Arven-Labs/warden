@@ -2191,6 +2191,84 @@ mod tests {
         confirm_with(pending, device, &words, true).await
     }
 
+    // ---------- a `vault_path` with `..` (P187, item 2) ----------
+
+    /// A device whose vault folder is written as `vault_of(base)`: the person's `vault_path` can hold a `..`.
+    fn device_with_vault_at(name: &str, vault_of: impl Fn(&Path) -> PathBuf) -> Device {
+        let base = std::env::temp_dir().join(format!(
+            "warden-sync-dotdot-{name}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let dead = ArweaveClient::new("http://127.0.0.1:1/graphql", "http://127.0.0.1:1");
+        let engine = SyncEngine::new(vault_of(&base), base.join("config.toml"), base.join("sync_secrets.json"), base.join("sync_manifest.json"))
+            .with_arweave_client(dead)
+            .with_oauth_dir(base.join("mcp_oauth"));
+        engine.init_fresh().unwrap();
+        Device { base, engine }
+    }
+
+    /// How many file blobs the arca's own store holds (one per distinct file content the snapshot read).
+    async fn blobs_in_store(device: &Device) -> usize {
+        use arca_core::object::ObjectKind;
+        use arca_core::store::BlobStore;
+        DiskStore::open(store_path_for(&device.base.join("sync_manifest.json"))).unwrap().list(ObjectKind::Blob).await.unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn a_vault_path_with_a_parent_dir_is_synced_where_it_really_leads() {
+        // `x/../vault` is the folder `vault` beside `x`. The arca refuses a `..` in a root (it compares the text), so the Warden hands it the real path.
+        let device = device_with_vault_at("plain", |base| base.join("x").join("..").join("vault"));
+        std::fs::create_dir_all(device.base.join("x")).unwrap();
+        std::fs::create_dir_all(device.base.join("vault")).unwrap();
+        std::fs::write(device.base.join("vault/note.md"), b"hello").unwrap();
+        let enabled = device.engine.arca_enable_after_pull(false, false, 7).await;
+        assert!(enabled.is_ok(), "{enabled:?}");
+        assert_eq!(epochs_in_store(&device).await, vec![0]);
+        assert_eq!(blobs_in_store(&device).await, 1, "the file under the vault was read");
+        assert!(!device.base.join("x/vault").exists(), "nothing is made under `x`");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_parent_dir_after_a_link_goes_to_the_parent_of_the_real_folder_and_not_of_the_link() {
+        // `link/..` is the parent of where `link` points (`real`), not the folder that holds `link` (`base`): taking the `..` off the text would sync `base/vault`.
+        let device = device_with_vault_at("link", |base| base.join("link").join("..").join("vault"));
+        std::fs::create_dir_all(device.base.join("real/sub")).unwrap();
+        std::os::unix::fs::symlink(device.base.join("real/sub"), device.base.join("link")).unwrap();
+        std::fs::create_dir_all(device.base.join("real/vault")).unwrap();
+        std::fs::write(device.base.join("real/vault/note.md"), b"right").unwrap();
+        std::fs::create_dir_all(device.base.join("vault")).unwrap();
+        std::fs::write(device.base.join("vault/wrong-1.md"), b"wrong one").unwrap();
+        std::fs::write(device.base.join("vault/wrong-2.md"), b"wrong two").unwrap();
+        let enabled = device.engine.arca_enable_after_pull(false, false, 7).await;
+        assert!(enabled.is_ok(), "{enabled:?}");
+        assert_eq!(blobs_in_store(&device).await, 1, "only the file of the real folder was read");
+    }
+
+    #[tokio::test]
+    async fn a_parent_dir_through_a_folder_that_is_not_there_is_refused_by_the_warden_and_creates_nothing() {
+        // Where `missing/..` leads cannot be told without guessing (`resolve_for_guard`): refused, and the folders it names are not made.
+        let device = device_with_vault_at("missing", |base| base.join("missing").join("..").join("vault"));
+        let message = device.engine.arca_enable_after_pull(false, false, 7).await.expect_err("a `..` through a missing folder is refused").to_string();
+        assert!(message.contains("cannot tell where"), "{message}");
+        assert!(!device.base.join("missing").exists() && !device.base.join("vault").exists(), "a refusal makes no folder");
+    }
+
+    #[tokio::test]
+    async fn a_vault_with_a_parent_dir_in_its_path_can_be_rotated() {
+        let device = device_with_vault_at("rotate", |base| base.join("x").join("..").join("vault"));
+        std::fs::create_dir_all(device.base.join("x")).unwrap();
+        std::fs::create_dir_all(device.base.join("vault")).unwrap();
+        std::fs::write(device.base.join("vault/note.md"), b"hello").unwrap();
+        device.engine.arca_enable_after_pull(false, false, 7).await.expect("the mode turns on");
+        let rotated = rotate(&device).await;
+        assert!(rotated.is_ok(), "{rotated:?}");
+        let mut epochs = epochs_in_store(&device).await;
+        epochs.sort();
+        assert_eq!(epochs, vec![0, 1]);
+    }
+
     #[tokio::test]
     async fn a_confirmed_rotation_saves_the_new_key_and_epoch_and_publishes_the_new_manifest() {
         let device = device_in_arca_mode("rotate-ok").await;
