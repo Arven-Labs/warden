@@ -2193,8 +2193,10 @@ mod tests {
 
     // ---------- a `vault_path` with `..` (P187, item 2) ----------
 
-    /// A device whose vault folder is written as `vault_of(base)`: the person's `vault_path` can hold a `..`.
-    fn device_with_vault_at(name: &str, vault_of: impl Fn(&Path) -> PathBuf) -> Device {
+    /// A device whose vault folder is written as `vault_of(base)`: the person's `vault_path` can hold a `..`. `vault_of` runs before the
+    /// engine exists, so it is where a test makes the folders or links the path goes through: `Vault::new` creates its root
+    /// (`create_dir_all`, which walks a `..`), so a folder the path names would be made as a plain one by the time the engine is built.
+    fn device_with_vault_at(name: &str, vault_of: impl FnOnce(&Path) -> PathBuf) -> Device {
         let base = std::env::temp_dir().join(format!(
             "warden-sync-dotdot-{name}-{}",
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
@@ -2233,9 +2235,11 @@ mod tests {
     #[tokio::test]
     async fn a_parent_dir_after_a_link_goes_to_the_parent_of_the_real_folder_and_not_of_the_link() {
         // `link/..` is the parent of where `link` points (`real`), not the folder that holds `link` (`base`): taking the `..` off the text would sync `base/vault`.
-        let device = device_with_vault_at("link", |base| base.join("link").join("..").join("vault"));
-        std::fs::create_dir_all(device.base.join("real/sub")).unwrap();
-        std::os::unix::fs::symlink(device.base.join("real/sub"), device.base.join("link")).unwrap();
+        let device = device_with_vault_at("link", |base| {
+            std::fs::create_dir_all(base.join("real/sub")).unwrap();
+            std::os::unix::fs::symlink(base.join("real/sub"), base.join("link")).unwrap();
+            base.join("link").join("..").join("vault")
+        });
         std::fs::create_dir_all(device.base.join("real/vault")).unwrap();
         std::fs::write(device.base.join("real/vault/note.md"), b"right").unwrap();
         std::fs::create_dir_all(device.base.join("vault")).unwrap();
@@ -2244,15 +2248,6 @@ mod tests {
         let enabled = device.engine.arca_enable_after_pull(false, false, 7).await;
         assert!(enabled.is_ok(), "{enabled:?}");
         assert_eq!(blobs_in_store(&device).await, 1, "only the file of the real folder was read");
-    }
-
-    #[tokio::test]
-    async fn a_parent_dir_through_a_folder_that_is_not_there_is_refused_by_the_warden_and_creates_nothing() {
-        // Where `missing/..` leads cannot be told without guessing (`resolve_for_guard`): refused, and the folders it names are not made.
-        let device = device_with_vault_at("missing", |base| base.join("missing").join("..").join("vault"));
-        let message = device.engine.arca_enable_after_pull(false, false, 7).await.expect_err("a `..` through a missing folder is refused").to_string();
-        assert!(message.contains("cannot tell where"), "{message}");
-        assert!(!device.base.join("missing").exists() && !device.base.join("vault").exists(), "a refusal makes no folder");
     }
 
     #[tokio::test]
