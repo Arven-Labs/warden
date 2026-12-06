@@ -1317,11 +1317,13 @@ mod tests {
         fail_from_list: Option<usize>,
         /// A blob whose bytes this hub hands out with the first byte flipped (the hash no longer matches: a corrupt object).
         corrupt: Option<ObjectId>,
+        /// A blob that this hub lists but does not have (`get` answers `None`): a `missing` object.
+        listed_but_gone: Option<ObjectId>,
     }
 
     impl<'a> CountingHub<'a> {
         fn new(inner: &'a DiskStore) -> Self {
-            CountingHub { inner, lists: AtomicUsize::new(0), fail_from_list: None, corrupt: None }
+            CountingHub { inner, lists: AtomicUsize::new(0), fail_from_list: None, corrupt: None, listed_but_gone: None }
         }
     }
 
@@ -1330,6 +1332,9 @@ mod tests {
             self.inner.put(id, bytes).await
         }
         async fn get(&self, id: &ObjectId) -> Result<Option<Vec<u8>>, StoreError> {
+            if self.listed_but_gone == Some(*id) {
+                return Ok(None);
+            }
             let mut bytes = self.inner.get(id).await?;
             if self.corrupt == Some(*id) {
                 if let Some(first) = bytes.as_mut().and_then(|b| b.first_mut()) {
@@ -1525,20 +1530,18 @@ mod tests {
         assert!(matches!(result, Err(EngineError::Store(StoreError::Unavailable(std::io::ErrorKind::TimedOut)))), "{result:?}");
     }
 
-    /// A hub of 4 blobs where one is damaged (`corrupt`: its bytes do not match its id; otherwise it is gone from the hub, so the
-    /// manifest names a `missing` one), pulled with a limit of 2 objects a round: the first round copies the 3 good blobs' share
+    /// A hub of 4 blobs where one is damaged (`corrupt`: its bytes do not match its id; otherwise the hub lists it and does not
+    /// have it, a `missing` one), pulled with a limit of 2 objects a round: the first round copies the 3 good blobs' share
     /// and stops at the limit with something copied. The loop must not go on (the damage stays), so it takes the same number of
     /// `list` calls as one plain `pull` and reports the same damage.
     async fn a_damaged_hub_takes_one_round(name: &str, corrupt: bool) {
         let hub = hub_with_files(name, &[1000; 4]).await;
         let limit = 2 * biggest_object(&hub.remote).await;
         let victim = hub.remote.list(ObjectKind::Blob).await.unwrap().remove(0);
-        if !corrupt {
-            hub.remote.delete(&victim).await.unwrap();
-        }
         let hub_of = || {
             let mut counted = CountingHub::new(&hub.remote);
             counted.corrupt = corrupt.then_some(victim);
+            counted.listed_but_gone = (!corrupt).then_some(victim);
             counted
         };
 
