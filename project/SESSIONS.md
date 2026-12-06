@@ -6,6 +6,16 @@
 
 ---
 
+### 2026-12-06 — Triagem do Dependabot: `cookie` e `ws` corrigidos pelo lockfile (warden#444, mesclado; registro neste PR)
+
+- **Pedido**: "FAZ A TRIAGEM" (`/dependencias warden`), depois "abre o PR de lockfile" e "manda bala no registro". A triagem só leu e relatou; a correção foi decisão do dono.
+- **Contagem lida da API** (`gh api repos/arven-labs/warden/dependabot/alerts --paginate`, alertas ligados: `204`): **2 abertos antes** (#40 `cookie`, média; #41 `ws`, alta); **0 abertos depois do merge** (os dois com `fixed_at` 2026-12-06T03:00:05Z, 1 minuto depois do #444).
+- **#40 `cookie`** (GHSA-8wcq-xq25-7fhm, nonces de cookie privado repetem em processo que faz `fork()`): transitivo de `tauri`, `tauri-runtime` e `wry` (só o app desktop), `0.18.2` → `0.18.3` (os três declaram `cookie = "0.18"`). **Não alcançável, por leitura**: o aviso exige `fork()` sem `exec`, `rand::thread_rng()` antes do fork e cookie privado nos filhos; `grep` do código próprio (`crates`, `desktop/src-tauri/src`) e do `src` de `tauri`, `tauri-runtime`, `tauri-runtime-wry` e `wry` não achou `fork` nem `PrivateJar` (o `wry` só usa o tipo `Cookie`). Prova por `grep`, não linha a linha.
+- **#41 `ws`** (GHSA-37g9-w4hg-h9qr, DoS por `pong` acumulado até o OOM): transitivo do `baileys@7.0.0-rc14` (`^8.13.0`) no `sidecar/whatsapp`, `8.21.3` → `8.23.1` (a última da faixa; o aviso cobre `< 8.23.0`). **Não verificado**: o `index.mjs` não cria `WebSocketServer` nem `WebSocket`, o peer seria o servidor do WhatsApp por TLS e o estrago ficaria no processo do sidecar, mas o código do `baileys` não foi lido.
+- **#444** (só `Cargo.lock`, 2 linhas, e `sidecar/whatsapp/package-lock.json`, 3 linhas; nenhum manifesto muda; `cargo update -p cookie --precise 0.18.3` e `npm update ws --package-lock-only`): CI verde em `353309dc` (Changed areas, guard, hub real, Rust, Mobile, Android; Frontend pulado). Corrigi em vez de dispensar: com patch compatível só de lockfile, corrigir custa menos do que manter uma dispensa.
+- **Não verificado**: `cargo audit` e `npm audit` (segunda opinião em outra base) não rodaram; o CI não exercita o sidecar do WhatsApp com o `ws` novo (não li se algum job o faz) e não empacota o app desktop com o `cookie` novo. O `cargo tree` da triagem baixou crates para `~/.cargo` (623 MB; disco em 9%).
+- **Em aberto, suas**: testar o canal do WhatsApp com o `ws` 8.23.1, se você o usa; as decisões do P187 (costura de teste da fiação, itens 2 a 8).
+
 ### 2026-12-05 (2) — P187, item 1: a troca de chave repete o `pull` até o hub acabar (warden#432, o `rev` do `arca-core` sobe para `85d5976`; warden#433, empilhado no #432; ambos aguardando merge). O lado do arca (`with_pull_limit` público, arca#385) está no `SESSIONS.md` da arca (Sessão 174)
 
 - **Pedido**: "vamos no p187". Escopo escolhido por você: só o item 1 (os itens 2 a 6 seguem abertos), e a prova pelo teto exposto pelo arca (3 PRs em série: arca#385, bump #432, laço #433). Plan mode aprovado.
