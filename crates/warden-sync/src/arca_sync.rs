@@ -887,8 +887,21 @@ impl SyncEngine {
             .with_state(state_path_for(&self.manifest_path))
             .with_entry_filter(Class::Secret, is_login_entry)
             .with_scan_filter(Class::Secret, is_login_file_name);
-        let roots = Roots { vault: Some(self.vault.root().clone()), config: None, secret: secret_root };
+        let roots = Roots { vault: Some(self.vault_root_for_roots()?), config: None, secret: secret_root };
         Ok((engine, roots))
+    }
+
+    /// The vault folder as the arca is given it. The arca refuses a `..` in a root because it compares the paths as written, and
+    /// taking the `..` off the text would be wrong when a folder before it is a link (`link/..` is the parent of where the link
+    /// points, not the folder that holds the link). So a path with a `..` goes as where it really leads (`resolve_for_guard`); one
+    /// without goes as it is, which is what has worked until now, a root that is itself a link included (P187, item 2).
+    fn vault_root_for_roots(&self) -> anyhow::Result<std::path::PathBuf> {
+        let root = self.vault.root();
+        if root.components().any(|part| part == std::path::Component::ParentDir) {
+            resolve_for_guard(root)
+        } else {
+            Ok(root.clone())
+        }
     }
 
     /// The `secret` root: the MCP logins folder, when the host wired one in. The arca takes every file of a root, so this refuses
