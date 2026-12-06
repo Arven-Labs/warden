@@ -2212,7 +2212,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaPairErrSwapIncomplete =>
-      'A troca de chave não terminou. Se parou no meio, sincronize este dispositivo (Modo arca, Sincronizar agora) e comece a troca de novo.';
+      'A troca de chave não terminou. Se parou no meio, sincronize este dispositivo (Modo arca, Sincronizar agora) e comece a troca de novo. Se falhar do mesmo jeito de novo, repetir não resolve: a causa está neste dispositivo (disco) ou no hub (mais dados do que uma troca consegue copiar, ou dados danificados); no hub, fale com quem o opera.';
 
   @override
   String get arcaPairErrNoAcceptedHead =>
