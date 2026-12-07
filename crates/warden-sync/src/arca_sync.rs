@@ -898,10 +898,11 @@ impl SyncEngine {
     /// points, not the folder that holds the link). So a path with a `..` goes as where it really leads (`resolve_for_guard`); one
     /// without goes as it is, which is what has worked until now, a root that is itself a link included (P187, item 2).
     ///
-    /// A path with a `..` is also refused when where it leads holds the sync key, the manifest, the config or the arca's store and
-    /// state (syncing that folder as the vault would send them to the hub as files), or when it is, or is inside, the logins folder or
-    /// the conflicts folder (their clear-text files would go to the group as notes, with or without the logins accepted). The `..` used to be refused, by accident, before
-    /// this could happen; a path with no `..` that points there is not looked at (that is the same as before, and it is not changed here).
+    /// A path with a `..` is also refused in two cases. One: where it leads holds the sync key, the manifest, the config or the arca's
+    /// store and state, which would go to the hub as files. Two: it is, holds or sits inside the logins folder or the conflicts
+    /// folder, which keep clear-text files that must not go to the group as notes (a vault inside one is refused as a precaution,
+    /// even where the file is outside it). The `..` used to be refused, by accident, before this could happen; a path with no `..`
+    /// that points there is not looked at (the same as before, and not changed here). A vault inside `arca-store` is not looked at either: it holds only encrypted files.
     fn vault_root_for_roots(&self) -> anyhow::Result<std::path::PathBuf> {
         let root = self.vault.root();
         if !root.components().any(|part| part == std::path::Component::ParentDir) {
@@ -918,13 +919,12 @@ impl SyncEngine {
                 );
             }
         }
-        // The folders the Warden keeps beside the manifest: the vault may be one of them or sit inside one, and either way their clear-text files go out as notes.
         let conflicts = conflicts_dir_for(&self.manifest_path);
         for folder in self.oauth_dir.iter().chain(std::iter::once(&conflicts)) {
-            let folder_real = resolve_for_guard(folder)?;
+            let folder_real = resolve_for_guard(folder).with_context(|| format!("checking the vault folder {} against {}", root.display(), folder.display()))?;
             if real.starts_with(&folder_real) || folder_real.starts_with(&real) {
                 anyhow::bail!(
-                    "the vault folder {} overlaps {}: it cannot be synced as the vault, because the clear-text files the Warden keeps there would go to the group as notes; point the vault path at the folder of the notes",
+                    "the vault folder {} overlaps {}, where the Warden keeps clear-text files (logins, copies of conflicts) that must not go to the group as notes; point the vault path at the folder of the notes",
                     root.display(),
                     folder.display()
                 );
@@ -2239,6 +2239,11 @@ mod tests {
     /// engine exists, so it is where a test makes the folders or links the path goes through: `Vault::new` creates its root
     /// (`create_dir_all`, which walks a `..`), so a folder the path names would be made as a plain one by the time the engine is built.
     fn device_with_vault_at(name: &str, vault_of: impl FnOnce(&Path) -> PathBuf) -> Device {
+        device_with_vault_and_logins_at(name, vault_of, |base| base.join("mcp_oauth"))
+    }
+
+    /// Like `device_with_vault_at`, with the logins folder written as `logins_of(base)` (it is beside the manifest in production, and not in every host).
+    fn device_with_vault_and_logins_at(name: &str, vault_of: impl FnOnce(&Path) -> PathBuf, logins_of: impl FnOnce(&Path) -> PathBuf) -> Device {
         let base = std::env::temp_dir().join(format!(
             "warden-sync-dotdot-{name}-{}",
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
@@ -2247,7 +2252,7 @@ mod tests {
         let dead = ArweaveClient::new("http://127.0.0.1:1/graphql", "http://127.0.0.1:1");
         let engine = SyncEngine::new(vault_of(&base), base.join("config.toml"), base.join("sync_secrets.json"), base.join("sync_manifest.json"))
             .with_arweave_client(dead)
-            .with_oauth_dir(base.join("mcp_oauth"));
+            .with_oauth_dir(logins_of(&base));
         engine.init_fresh().unwrap();
         Device { base, engine }
     }
@@ -2305,30 +2310,42 @@ mod tests {
 
     #[tokio::test]
     async fn a_parent_dir_that_leads_to_or_into_a_folder_of_clear_text_files_is_refused() {
-        // The logins folder (the logins are not accepted here, so nothing else looks at it) and the conflicts folder hold clear text. The vault may be the folder or inside it.
-        let cases: [(&str, &[&str]); 4] = [
-            ("logins", &["x", "..", "mcp_oauth"]),
-            ("inside-logins", &["mcp_oauth", "sub", "..", "other"]),
-            ("conflicts", &["x", "..", "arca-conflicts"]),
-            ("logins-with-a-dot", &["x", "..", "mcp_oauth", "."]),
+        // The logins folder (the logins are not accepted here, so nothing else looks at it) and the conflicts folder hold clear text. The vault may be
+        // the folder, inside it, or above it. "above" has its own case: with the logins folder beside the manifest (production) a vault above it holds the
+        // manifest too and the first guard refuses it ("holds"), so only a logins folder somewhere else reaches the second half of the check.
+        // (name, where the vault path goes from `base`, where the logins folder is, the folder the error must name)
+        let cases: [(&str, &[&str], &str, &str); 4] = [
+            ("logins", &["x", "..", "mcp_oauth"], "mcp_oauth", "mcp_oauth"),
+            ("inside-logins", &["mcp_oauth", "sub", "..", "other"], "mcp_oauth", "mcp_oauth"),
+            ("conflicts", &["x", "..", "arca-conflicts"], "mcp_oauth", "arca-conflicts"),
+            ("above-logins-elsewhere", &["elsewhere", "x", ".."], "elsewhere/mcp_oauth", "elsewhere/mcp_oauth"),
         ];
         let mut wrong = Vec::new();
-        for (name, parts) in cases {
-            let device = device_with_vault_at(name, |base| {
-                std::fs::create_dir_all(base.join("x")).unwrap();
-                std::fs::create_dir_all(base.join("mcp_oauth/sub")).unwrap();
-                std::fs::create_dir_all(base.join("arca-conflicts")).unwrap();
-                parts.iter().fold(base.to_path_buf(), |path, part| path.join(part))
-            });
-            std::fs::write(device.base.join("mcp_oauth/token.json"), b"secret").unwrap();
+        for (name, parts, logins, named) in cases {
+            let device = device_with_vault_and_logins_at(
+                name,
+                |base| {
+                    std::fs::create_dir_all(base.join("x")).unwrap();
+                    std::fs::create_dir_all(base.join("elsewhere/x")).unwrap();
+                    std::fs::create_dir_all(base.join("mcp_oauth/sub")).unwrap();
+                    std::fs::create_dir_all(base.join("arca-conflicts")).unwrap();
+                    parts.iter().fold(base.to_path_buf(), |path, part| path.join(part))
+                },
+                |base| base.join(logins),
+            );
+            std::fs::create_dir_all(device.base.join(logins)).unwrap();
+            std::fs::write(device.base.join(logins).join("token.json"), b"secret").unwrap();
             let result = device.engine.arca_enable_after_pull(false, false, 7).await;
             let manifest = device.base.join("sync_manifest.json");
             match result {
-                Err(e) if e.to_string().contains("overlaps") => {}
+                Err(e) if e.to_string().contains(&format!("overlaps {}", device.base.join(named).display())) => {}
                 other => wrong.push(format!("{name}: {other:?}")),
             }
             if store_path_for(&manifest).exists() {
                 wrong.push(format!("{name}: the arca's store was opened"));
+            }
+            if load_mode(&mode_path_for(&manifest)).unwrap().is_some() {
+                wrong.push(format!("{name}: the mode was turned on"));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
