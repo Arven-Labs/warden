@@ -918,6 +918,18 @@ impl SyncEngine {
                 );
             }
         }
+        // The folders the Warden keeps beside the manifest: the vault may be one of them or sit inside one, and either way their clear-text files go out as notes.
+        let conflicts = conflicts_dir_for(&self.manifest_path);
+        for folder in self.oauth_dir.iter().chain(std::iter::once(&conflicts)) {
+            let folder_real = resolve_for_guard(folder)?;
+            if real.starts_with(&folder_real) || folder_real.starts_with(&real) {
+                anyhow::bail!(
+                    "the vault folder {} overlaps {}: it cannot be synced as the vault, because the clear-text files the Warden keeps there would go to the group as notes; point the vault path at the folder of the notes",
+                    root.display(),
+                    folder.display()
+                );
+            }
+        }
         Ok(real)
     }
 
