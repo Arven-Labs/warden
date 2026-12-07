@@ -930,7 +930,7 @@ impl SyncEngine {
                 );
             }
         }
-        Ok(real)
+        Ok(root.clone())
     }
 
     /// The `secret` root: the MCP logins folder, when the host wired one in. The arca takes every file of a root, so this refuses
