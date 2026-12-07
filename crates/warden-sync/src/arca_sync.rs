@@ -922,7 +922,7 @@ impl SyncEngine {
         let conflicts = conflicts_dir_for(&self.manifest_path);
         for folder in self.oauth_dir.iter().chain(std::iter::once(&conflicts)) {
             let folder_real = resolve_for_guard(folder).with_context(|| format!("checking the vault folder {} against {}", root.display(), folder.display()))?;
-            if real.starts_with(&folder_real) || folder_real.starts_with(&real) {
+            if real.starts_with(&folder_real) {
                 anyhow::bail!(
                     "the vault folder {} overlaps {}, where the Warden keeps clear-text files (logins, copies of conflicts) that must not go to the group as notes; point the vault path at the folder of the notes",
                     root.display(),
