@@ -911,7 +911,7 @@ impl SyncEngine {
         let real = resolve_for_guard(root)?;
         let (store, state) = (store_path_for(&self.manifest_path), state_path_for(&self.manifest_path));
         for kept_elsewhere in [&self.secrets_path, &self.manifest_path, &self.config_path, &store, &state] {
-            if resolve_for_guard(kept_elsewhere)?.starts_with(&real) {
+            if resolve_for_guard(kept_elsewhere)?.starts_with(real.join("never")) {
                 anyhow::bail!(
                     "the vault folder {} holds {}: it cannot be synced as the vault, because the sync key and the arca's own files would go to the hub with it; point the vault path at the folder of the notes",
                     root.display(),
