@@ -6,6 +6,18 @@
 
 ---
 
+### 2026-12-07 — P187 item 2: `vault_path` com `..` deixa de travar o modo arca (warden#461, registro neste PR)
+
+- **Pedido**: "vamos de a" (item 2 do P187); em plan mode escolheu "resolver o caminho real, só quando tem `..`" (descartadas: normalizar o texto, errado com link; só mexer no hint).
+- **O que li**: `Roots::check_disjoint` do arca recusa `..` porque compara texto; `resolve_for_guard` já existia; `Vault::new` cria a raiz (então a pasta com `..` quase sempre existe quando o engine nasce); o único ponto que monta `Roots.vault` é `arca_engine_open`. **Não li**: o caminho do celular (vault fixo), a origem de `oauth_credentials_dir()`, Windows e macOS.
+- **Mudança** (`arca_sync.rs`): `vault_root_for_roots`. Sem `..`: caminho como vem (igual a hoje, raiz-link incluída). Com `..`: caminho real; e recusa se ele contém chave/manifest/config/store/state ou se é, contém ou está dentro da pasta de logins ou da de conflitos. **Mudança minha, fora do plano, reversível**: essas recusas (achados I-1 do revisor e do `security-auditor`); pergunta do §8, "que caso que hoje termina passa a falhar?": nenhum, o `..` era sempre recusado antes.
+- **Provas**: vermelho por asserção em `d0ef539d` (chave) e em `fb7af4af` (pastas, 4 casos `Ok(false)` com a store aberta); verde em `a9905a91`. **Mutações** sobre `a9905a91` (PRs #462 a #467, fechados, nomes lidos nos logs depois do CI e antes de fechar): M1 (`Roots.vault` cru) derrubou `a_vault_path_with_a_parent_dir_is_synced_where_it_really_leads`, `a_parent_dir_after_a_link_goes_to_the_parent_of_the_real_folder_and_not_of_the_link` e `a_vault_with_a_parent_dir_in_its_path_can_be_rotated`; M2 (`..` tirado do texto) só o do link; M3 (laço dos arquivos nunca recusa) `a_parent_dir_that_makes_the_vault_hold_the_sync_key_is_refused_and_nothing_is_written`; M4, M5 e M6 `a_parent_dir_that_leads_to_or_into_a_folder_of_clear_text_files_is_refused`, M4 nos 4 casos, M5 só em `above-logins-elsewhere` e M6 só em `conflicts`. Nenhuma sobreviveu.
+- **Revisão**: adversarial (I-1: vault com `..` que contém a chave, aplicado), `security-auditor` sobre `736a50fa` (I-1: `mcp_oauth` e `arca-conflicts`, aplicado; I-2: vault sem `..`, **não aplicado, P189, decisão do dono**), adversarial sobre o delta `736a50fa..5db76782` (texto do erro sem afirmar o que o código não sabe, contexto no erro de `resolve_for_guard`, 5º caso para a metade "vault é pai da pasta", teste confere a pasta citada e o modo).
+- **Não verificado**: M3 por arquivo (manifest, config, store, state: o `vault/..` contém os cinco juntos); resolver sempre sem o "só com `..`" (raiz-link, não distinguível por teste); `apply`, `restore` e `kept` com `..` (só enable, ciclo e rotação foram exercitados, então o registro não promete "todo ciclo"); Windows e macOS; `oauth_dir` com `..` em parte inexistente (o erro de contexto vem do `?`, sem teste); `oauth_dir = None` com `..` (por leitura); o comentário de `arca_sync.rs:1023` segue absoluto (item do #454, fora do escopo).
+- **Em aberto**: P189 (vault sem `..`); itens 3 a 6 do P187; texto do hub fora do ar e do teto sem remédio; variante de erro própria (codegen frb); costura de teste em `arca_replace_key`.
+
+---
+
 ### 2026-12-06 (3) — P187 item 7: a ressalva da troca que falha não promete ação do operador (warden#454, registro neste PR)
 
 - **Pedido**: "sim" (mandar o delta `054f3e2d` do #446 ao revisor) e, depois do relatório, "pode ser o 1 e 2" (texto da ressalva e testes negativos do desktop).
