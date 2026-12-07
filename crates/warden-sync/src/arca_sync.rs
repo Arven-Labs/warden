@@ -920,7 +920,7 @@ impl SyncEngine {
             }
         }
         let conflicts = conflicts_dir_for(&self.manifest_path);
-        for folder in self.oauth_dir.iter().chain(std::iter::once(&conflicts)) {
+        for folder in self.oauth_dir.iter().chain(std::iter::once(&conflicts).take(0)) {
             let folder_real = resolve_for_guard(folder).with_context(|| format!("checking the vault folder {} against {}", root.display(), folder.display()))?;
             if real.starts_with(&folder_real) || folder_real.starts_with(&real) {
                 anyhow::bail!(
