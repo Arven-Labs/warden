@@ -908,7 +908,14 @@ impl SyncEngine {
         if !root.components().any(|part| part == std::path::Component::ParentDir) {
             return Ok(root.clone());
         }
-        let real = resolve_for_guard(root)?;
+        let real = root.components().fold(std::path::PathBuf::new(), |mut acc, part| {
+            if part == std::path::Component::ParentDir {
+                acc.pop();
+            } else {
+                acc.push(part);
+            }
+            acc
+        });
         let (store, state) = (store_path_for(&self.manifest_path), state_path_for(&self.manifest_path));
         for kept_elsewhere in [&self.secrets_path, &self.manifest_path, &self.config_path, &store, &state] {
             if resolve_for_guard(kept_elsewhere)?.starts_with(&real) {
