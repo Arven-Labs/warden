@@ -899,7 +899,8 @@ impl SyncEngine {
     /// without goes as it is, which is what has worked until now, a root that is itself a link included (P187, item 2).
     ///
     /// A path with a `..` is also refused when where it leads holds the sync key, the manifest, the config or the arca's store and
-    /// state: syncing that folder as the vault would send them to the hub as files. The `..` used to be refused, by accident, before
+    /// state (syncing that folder as the vault would send them to the hub as files), or when it is, or is inside, the logins folder or
+    /// the conflicts folder (their clear-text files would go to the group as notes, with or without the logins accepted). The `..` used to be refused, by accident, before
     /// this could happen; a path with no `..` that points there is not looked at (that is the same as before, and it is not changed here).
     fn vault_root_for_roots(&self) -> anyhow::Result<std::path::PathBuf> {
         let root = self.vault.root();
@@ -2288,6 +2289,37 @@ mod tests {
         assert!(message.contains("sync_secrets.json") && message.contains("holds"), "{message}");
         assert!(!store_path_for(&device.base.join("sync_manifest.json")).exists(), "the arca's store was not opened");
         assert!(load_mode(&mode_path_for(&device.base.join("sync_manifest.json"))).unwrap().is_none(), "the mode was not turned on");
+    }
+
+    #[tokio::test]
+    async fn a_parent_dir_that_leads_to_or_into_a_folder_of_clear_text_files_is_refused() {
+        // The logins folder (the logins are not accepted here, so nothing else looks at it) and the conflicts folder hold clear text. The vault may be the folder or inside it.
+        let cases: [(&str, &[&str]); 4] = [
+            ("logins", &["x", "..", "mcp_oauth"]),
+            ("inside-logins", &["mcp_oauth", "sub", "..", "other"]),
+            ("conflicts", &["x", "..", "arca-conflicts"]),
+            ("logins-with-a-dot", &["x", "..", "mcp_oauth", "."]),
+        ];
+        let mut wrong = Vec::new();
+        for (name, parts) in cases {
+            let device = device_with_vault_at(name, |base| {
+                std::fs::create_dir_all(base.join("x")).unwrap();
+                std::fs::create_dir_all(base.join("mcp_oauth/sub")).unwrap();
+                std::fs::create_dir_all(base.join("arca-conflicts")).unwrap();
+                parts.iter().fold(base.to_path_buf(), |path, part| path.join(part))
+            });
+            std::fs::write(device.base.join("mcp_oauth/token.json"), b"secret").unwrap();
+            let result = device.engine.arca_enable_after_pull(false, false, 7).await;
+            let manifest = device.base.join("sync_manifest.json");
+            match result {
+                Err(e) if e.to_string().contains("overlaps") => {}
+                other => wrong.push(format!("{name}: {other:?}")),
+            }
+            if store_path_for(&manifest).exists() {
+                wrong.push(format!("{name}: the arca's store was opened"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[tokio::test]
