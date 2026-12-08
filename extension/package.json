@@ -9,8 +9,7 @@
     "build:firefox": "tsc && vite build --mode firefox",
     "preview": "vite preview",
     "test": "node --test tests/",
-    "e2e": "node --test --test-reporter=tap --test-timeout=240000 e2e/*.test.mjs",
-    "e2e:medicao": "node e2e/medicao.mjs"
+    "e2e": "node --test --test-reporter=tap --test-timeout=240000 e2e/*.test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",

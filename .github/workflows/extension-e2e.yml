@@ -49,12 +49,13 @@ jobs:
         working-directory: extension
         run: npx playwright-core install --with-deps chromium
 
-      - name: Measurement (draft, do not merge)
+      # A test that hangs fails by itself in 4 minutes and the whole step in 10, instead of the run sitting still with no log.
+      - name: Browser tests
         working-directory: extension
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           WARDEN_E2E_SCREENS: ${{ github.workspace }}/e2e-screens
-        run: npm run e2e:medicao
+        run: npm run e2e
 
       # Always, not only on failure: the photos are meant to be looked at even when everything is green.
       - name: Screen photos
