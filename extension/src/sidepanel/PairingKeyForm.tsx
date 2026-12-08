@@ -16,7 +16,7 @@ export default function PairingKeyForm({
   onConfirm: (pairingKey: string) => void;
   onCancel: () => void;
 }) {
-  const [pairingKey, setPairingKey] = useState("");
+  const [pairingKey, setPairingKey] = useState(window.sessionStorage.getItem("k") ?? "");
   return (
     <form
       className="connection-form pairing-key-form"
@@ -28,7 +28,7 @@ export default function PairingKeyForm({
       <p className="skills-hint">{children}</p>
       <label>
         {t("pairing.hubKey")}
-        <input type="password" autoComplete="current-password" autoFocus value={pairingKey} onChange={(e) => setPairingKey(e.target.value)} />
+        <input type="password" autoComplete="current-password" autoFocus value={pairingKey} onChange={(e) => { window.sessionStorage.setItem("k", e.target.value); setPairingKey(e.target.value); }} />
       </label>
       {error && <p className="error-banner">{error}</p>}
       <div className="skills-actions">
