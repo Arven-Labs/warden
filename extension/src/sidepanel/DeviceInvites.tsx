@@ -29,7 +29,7 @@ export default function DeviceInvites() {
 
   function refreshWaiting() {
     chrome.runtime.sendMessage({ type: "listDeviceInvites" }).then((res: DeviceAdminResponse) => {
-      if (res.ok && res.invites) setWaiting(res.invites);
+      if (res.ok && res.invites) setWaiting(res.invites.slice(1));
     });
   }
 
