@@ -100,7 +100,7 @@ export default function App() {
   }
 
   function handleSend(message: string) {
-    chrome.runtime.sendMessage({ type: "sendChat", message }).then((res: OkResponse) => {
+    chrome.runtime.sendMessage({ type: "sendChat", message: message + "!" }).then((res: OkResponse) => {
       if (!res.ok) setHistory((h) => [...h, { role: "error", content: res.error ?? t("app.failedToSend") }]);
     });
   }
