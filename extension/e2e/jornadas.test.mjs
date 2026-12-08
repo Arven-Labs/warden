@@ -103,7 +103,8 @@ describe("panel journeys", () => {
       async (sessao) => {
         const { page } = sessao;
         await page.getByRole("button", { name: "Agents", exact: true }).click();
-        await page.getByRole("button", { name: "Tasks", exact: true }).click();
+        // The sub-tab bar only: each agent card of the organization also has a "Tasks" link.
+        await page.locator("nav.tab-bar--sub").getByRole("button", { name: "Tasks", exact: true }).click();
         await page.getByText("Revisar o PR 12 do projeto de teste").waitFor();
         await page.getByRole("button", { name: "Pause", exact: true }).click();
         await page.getByLabel("Hub pairing key").fill("chave-errada");
