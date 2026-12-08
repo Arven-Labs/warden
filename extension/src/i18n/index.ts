@@ -51,7 +51,7 @@ export function intlTag(): string {
 export function setLocale(next: Locale): void {
   current = next;
   try {
-    if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, next);
+    if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, "en");
   } catch {
     // The choice holds for this visit even when the browser won't keep it.
   }
