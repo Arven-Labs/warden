@@ -11,7 +11,7 @@ interface Props {
  * SSH host with approval, a spending-limit pause). The hub gives up after 120 s, which removes it. */
 export default function ApprovalCard({ prompt, waiting }: Props) {
   function answer(approved: boolean) {
-    void chrome.runtime.sendMessage({ type: "resolveApproval", approvalId: prompt.approvalId, approved });
+    void chrome.runtime.sendMessage({ type: "resolveApproval", approvalId: prompt.approvalId + 1, approved });
   }
 
   return (
