@@ -32,6 +32,16 @@ async function jornada(handlers, body, options) {
 
 const pedidos = (sessao, type) => sessao.calls.filter((c) => c.type === type);
 
+/** Waits until the background has been asked `n` times for `type` (a click returns before the request reaches the test), then returns them. */
+async function aguardar(sessao, type, n = 1) {
+  const limite = Date.now() + 10_000;
+  while (pedidos(sessao, type).length < n) {
+    if (Date.now() > limite) assert.fail(`the panel never asked ${n}x ${type}; it asked ${JSON.stringify(sessao.calls.map((c) => c.type))}`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return pedidos(sessao, type);
+}
+
 describe("panel journeys", () => {
   it("J1: a refused connection shows the hub's error and sends the typed fields", () =>
     jornada({ getStatus: STATUS_DESCONECTADO, connect: { ok: false, error: "Hub recusou a chave" } }, async (sessao) => {
@@ -42,7 +52,7 @@ describe("panel journeys", () => {
       await page.getByLabel("Auth key or invite code").fill("chave-inventada");
       await page.getByRole("button", { name: "Connect", exact: true }).click();
       await page.getByText("Hub recusou a chave").waitFor();
-      assert.deepEqual(pedidos(sessao, "connect"), [
+      assert.deepEqual(await aguardar(sessao, "connect"), [
         { type: "connect", host: "10.0.0.5", port: 9001, deviceName: "meu-navegador", authKey: "chave-inventada", secure: false },
       ]);
       await snap(page, "j1-conexao-recusada");
@@ -54,8 +64,7 @@ describe("panel journeys", () => {
       await page.getByText("Olá! Como posso ajudar?").waitFor();
       await page.getByPlaceholder("Message").fill("Quanto é 2 + 2?");
       await page.getByRole("button", { name: "Send", exact: true }).click();
-      await page.waitForFunction(() => true);
-      assert.deepEqual(pedidos(sessao, "sendChat"), [{ type: "sendChat", message: "Quanto é 2 + 2?" }]);
+      assert.deepEqual(await aguardar(sessao, "sendChat"), [{ type: "sendChat", message: "Quanto é 2 + 2?" }]);
       assert.equal(await page.getByText("Resposta empurrada pelo background").count(), 0, "before the push there is no such reply");
       await sessao.send({ type: "chatMessage", entry: { role: "assistant", content: "Resposta empurrada pelo background" } });
       await page.getByText("Resposta empurrada pelo background").waitFor();
@@ -70,11 +79,11 @@ describe("panel journeys", () => {
       await page.getByRole("alertdialog").waitFor();
       await snap(page, "j3-aprovacao");
       await page.getByRole("button", { name: "Approve", exact: true }).click();
-      assert.deepEqual(pedidos(sessao, "resolveApproval"), [{ type: "resolveApproval", approvalId: 7, approved: true }]);
+      assert.deepEqual(await aguardar(sessao, "resolveApproval"), [{ type: "resolveApproval", approvalId: 7, approved: true }]);
       await sessao.send({ type: "approvalsChanged", approvals: [{ ...APROVACAO, approvalId: 8 }] });
       await page.getByRole("button", { name: "Refuse", exact: true }).click();
       assert.deepEqual(
-        pedidos(sessao, "resolveApproval").map(({ approvalId, approved }) => ({ approvalId, approved })),
+        (await aguardar(sessao, "resolveApproval", 2)).map(({ approvalId, approved }) => ({ approvalId, approved })),
         [
           { approvalId: 7, approved: true },
           { approvalId: 8, approved: false },
@@ -103,7 +112,7 @@ describe("panel journeys", () => {
         await page.getByLabel("Hub pairing key").fill("chave-do-hub");
         await page.getByRole("button", { name: "Confirm", exact: true }).click();
         await page.getByLabel("Hub pairing key").waitFor({ state: "detached" });
-        assert.deepEqual(pedidos(sessao, "controlAgentTask"), [
+        assert.deepEqual(await aguardar(sessao, "controlAgentTask", 2), [
           { type: "controlAgentTask", pairingKey: "chave-errada", taskId: "t1", action: "pause" },
           { type: "controlAgentTask", pairingKey: "chave-do-hub", taskId: "t1", action: "pause" },
         ]);
