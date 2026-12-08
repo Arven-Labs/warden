@@ -1617,6 +1617,34 @@ mod tests {
         assert_eq!(looped, single, "one round only: {looped} list calls in the loop, {single} in one round");
     }
 
+    /// The arca's limit counts the bytes of a corrupt blob, and a corrupt blob that does not fit ends the round (`replicate.rs`, arca#392):
+    /// the sync cycle, which keeps the local copy and pulls again by itself, then copies nothing in every round that follows. This is the
+    /// case the damaged-and-resumes text of `ensure_complete` must not call "goes on copying". The blobs are one small and one large (the
+    /// large one corrupt, the limit just under it), so whichever the hub lists first, the second and third rounds find the same state.
+    #[tokio::test]
+    async fn a_corrupt_blob_over_the_limit_leaves_every_following_round_copying_nothing() {
+        let hub = hub_with_files("corrupt-over-the-limit", &[100, 3000]).await;
+        let mut sizes = Vec::new();
+        for id in hub.remote.list(ObjectKind::Blob).await.unwrap() {
+            sizes.push((hub.remote.get(&id).await.unwrap().unwrap().len() as u64, id));
+        }
+        sizes.sort_by_key(|(len, _)| *len);
+        let ((small, _), (large, victim)) = (sizes[0], sizes[1]);
+        assert!(small > 0 && small < large, "the premise: one small blob and one larger: {sizes:?}");
+        let mut counted = CountingHub::new(&hub.remote);
+        counted.corrupt = Some(victim);
+
+        let replica = engine_in(&hub.base, "b").with_pull_limit(large - 1);
+        let mut rounds = Vec::new();
+        for _ in 0..3 {
+            let report = replica.pull(&counted).await.unwrap();
+            rounds.push((report.copied, report.byte_limit_reached, report.manifests_withheld, report.corrupt.clone()));
+        }
+        let bad: Vec<_> = rounds.iter().filter(|(_, limit, withheld, corrupt)| !(*limit && *withheld && *corrupt == vec![victim])).collect();
+        assert!(bad.is_empty(), "every round stops at the limit with the large blob counted corrupt and the manifests held back: {rounds:?}");
+        assert_eq!((rounds[1].0, rounds[2].0), (0, 0), "the rounds after the first copy nothing: {rounds:?}");
+    }
+
     #[test]
     fn a_round_that_stopped_at_the_byte_limit_says_so_and_a_damaged_one_keeps_its_counts() {
         // `ReplicateReport` says `Ok` with `byte_limit_reached` or `manifests_withheld` is an incomplete round. The byte limit alone
@@ -1627,7 +1655,7 @@ mod tests {
         let limit = |what: &str, then: &str, also: &str| format!("the {what} stopped at the arca's per-round byte limit before it was complete: {then}{also}");
         let cycle = "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)";
         let swap = "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy";
-        let damage = "repeating it goes on copying, but the damaged objects counted next may keep holding the manifests back";
+        let damage = "repeating it may copy nothing more (a damaged object that does not fit in the round's limit ends the round), and the damaged objects counted next may keep holding the manifests back";
         let damage_swap = "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back";
         let counts = |report: ReplicateReport| ReplicateReport { corrupt: ids(1), missing: ids(2), unreadable: ids(3), ..report };
         let cases: Vec<(&str, ReplicateReport, &str, bool, Option<String>)> = vec![
