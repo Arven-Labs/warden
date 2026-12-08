@@ -1062,12 +1062,13 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
     }
     let (corrupt, missing, unreadable) = (report.corrupt.len(), report.missing.len(), report.unreadable.len());
     if report.byte_limit_reached {
-        // A damaged object stays damaged: with one, repeating may never complete, and may copy nothing more (a corrupt blob that does not
-        // fit in the limit ends every round at the same place, arca#392; the test `a_corrupt_blob_over_the_limit_...`), and in the key change the limit may
+        // A damaged object stays damaged: with one, repeating may never complete, and may copy nothing more: a corrupt blob larger than the
+        // limit (or corrupt blobs that add up to more) ends every round at the same place (arca#392; the test
+        // `a_corrupt_blob_over_the_limit_...`). A missing or unreadable object does not end the round. In the key change the limit may
         // come from the read budget of the classification (which only runs with a damaged blob), not from the size of the hub.
         let damaged = corrupt + missing + unreadable > 0;
         let then = match (damaged, resumes) {
-            (true, true) => "repeating it may copy nothing more (a damaged object that does not fit in the round's limit ends the round), and the damaged objects counted next may keep holding the manifests back",
+            (true, true) => "repeating it may copy nothing more (a corrupt blob larger than the round's limit ends every round at the same place), and the damaged objects counted next may keep holding the manifests back",
             (true, false) => "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back",
             (false, true) => "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)",
             (false, false) => "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy",
@@ -1629,21 +1630,27 @@ mod tests {
         for id in hub.remote.list(ObjectKind::Blob).await.unwrap() {
             sizes.push((hub.remote.get(&id).await.unwrap().unwrap().len() as u64, id));
         }
+        assert_eq!(sizes.len(), 2, "the premise: one blob a file, two files: {sizes:?}");
         sizes.sort_by_key(|(len, _)| *len);
         let ((small, _), (large, victim)) = (sizes[0], sizes[1]);
-        assert!(small > 0 && small < large, "the premise: one small blob and one larger: {sizes:?}");
+        assert!(small > 0 && small <= large - 1, "the premise: the small blob fits under the limit (large - 1), the large one does not: {sizes:?}");
         let mut counted = CountingHub::new(&hub.remote);
         counted.corrupt = Some(victim);
 
         let replica = engine_in(&hub.base, "b").with_pull_limit(large - 1);
         let mut rounds = Vec::new();
+        let mut last = None;
         for _ in 0..3 {
             let report = replica.pull(&counted).await.unwrap();
             rounds.push((report.copied, report.byte_limit_reached, report.manifests_withheld, report.corrupt.clone()));
+            last = Some(report);
         }
         let bad: Vec<_> = rounds.iter().filter(|(_, limit, withheld, corrupt)| !(*limit && *withheld && *corrupt == vec![victim])).collect();
         assert!(bad.is_empty(), "every round stops at the limit with the large blob counted corrupt and the manifests held back: {rounds:?}");
         assert_eq!((rounds[1].0, rounds[2].0), (0, 0), "the rounds after the first copy nothing: {rounds:?}");
+        // The text the sync cycle shows for exactly this report (it keeps the local copy, `resumes`): it must not promise more copying.
+        let shown = format!("{:#}", ensure_complete(&last.unwrap(), "pull", true).unwrap_err());
+        assert!(shown.contains("may copy nothing more") && !shown.contains("goes on copying"), "{shown}");
     }
 
     #[test]
@@ -1656,7 +1663,7 @@ mod tests {
         let limit = |what: &str, then: &str, also: &str| format!("the {what} stopped at the arca's per-round byte limit before it was complete: {then}{also}");
         let cycle = "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)";
         let swap = "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy";
-        let damage = "repeating it may copy nothing more (a damaged object that does not fit in the round's limit ends the round), and the damaged objects counted next may keep holding the manifests back";
+        let damage = "repeating it may copy nothing more (a corrupt blob larger than the round's limit ends every round at the same place), and the damaged objects counted next may keep holding the manifests back";
         let damage_swap = "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back";
         let counts = |report: ReplicateReport| ReplicateReport { corrupt: ids(1), missing: ids(2), unreadable: ids(3), ..report };
         let cases: Vec<(&str, ReplicateReport, &str, bool, Option<String>)> = vec![
