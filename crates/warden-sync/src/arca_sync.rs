@@ -1058,6 +1058,15 @@ fn remove_if_there(path: &Path, dir: bool) -> anyhow::Result<()> {
 /// (`MAX_SWAP_PULL_ROUNDS`), a round copied nothing, or objects are damaged), and repeating the whole swap starts from nothing again.
 fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyhow::Result<()> {
     if !report.manifests_withheld && !report.byte_limit_reached {
+        // A manifest the source listed and did not hand over (arca#405) is in `missing` with no flag: it holds nothing back, so the
+        // round does not look incomplete by itself, but going on without it would leave a device out of the sync (and the key change
+        // would turn the key without seeing it). The cause is not known here: a race between the list and the read, or a source that
+        // lists and never serves (for a push, the source is the local disk).
+        let manifests = report.missing.iter().filter(|id| id.kind == ObjectKind::Manifest).count();
+        if manifests > 0 {
+            let then = if resumes { "the next try reads the source again (a sync cycle repeats it by itself)" } else { "repeating the key change reads the hub again, from nothing" };
+            anyhow::bail!("the {what} was incomplete: the source listed {manifests} manifest(s) it did not hand over (gone between the list and the read, or listed and never served): {then}");
+        }
         return Ok(());
     }
     let (corrupt, missing, unreadable) = (report.corrupt.len(), report.missing.len(), report.unreadable.len());
@@ -1116,7 +1125,7 @@ async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote:
 /// Whether the round found damage that holds every manifest back, so that going on would only copy more before failing: a missing
 /// or a corrupt BLOB. A missing or a corrupt MANIFEST holds nothing back, and `pull_to_the_end` does not stop for it.
 fn holds_the_manifests_back(report: &ReplicateReport) -> bool {
-    !report.missing.is_empty() || report.corrupt.iter().any(|id| id.kind == ObjectKind::Blob)
+    report.missing.iter().chain(&report.corrupt).any(|id| id.kind == ObjectKind::Blob)
 }
 
 /// An engine call that failed, as an error the person can read: `what` is what the cycle was doing.
