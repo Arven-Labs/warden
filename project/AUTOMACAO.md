@@ -43,6 +43,11 @@ visual.
   Tauri por um backend de mentira (`openApp` em `desktop/e2e/harness.mjs`, com dados inventados; `deferred()` segura os comandos que esperam o
   celular). Cobre Chat, Skills com a Galeria, Publicar e o QR do Sync, em claro e escuro; roda em `.github/workflows/desktop-e2e.yml`, sem
   Rust, e sobe o artefato `desktop-e2e-screens`. **Limite**: prova a tela e o que ela pede ao backend, não o Rust por trás dos comandos.
+- O painel lateral da extensão também se fotografa e se dirige (Sessão de 2026-12-08): `extension/e2e` serve `extension/dist` num navegador sem
+  janela e troca `chrome.runtime` por um background de mentira (`openPanel` em `extension/e2e/harness.mjs`; `send()` empurra o evento que o
+  background mandaria). Cobre as 7 telas (conexão, chat, canais, skills, agentes, dispositivos, abas) e 5 jornadas (conectar, enviar, aprovar,
+  chave de pareamento, idioma); roda em `.github/workflows/extension-e2e.yml` e sobe o artefato `extension-e2e-screens`. **Limite**: prova a
+  tela e o que ela pede ao background (o `type` e os campos), não o service worker, o WebSocket nem o hub; o background falso aceita qualquer chave.
 
 ## 3. Parte B: automatizar fluxos
 Nove regras, cada uma de algo que deu certo ou errado no Anchor (exemplo guia: estimar sozinho o rendimento do porquinho depois que o
