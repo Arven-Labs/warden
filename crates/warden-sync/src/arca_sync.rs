@@ -1642,6 +1642,30 @@ mod tests {
         assert_eq!(looped, single, "one round only: {looped} list calls in the loop, {single} in one round");
     }
 
+    /// P-46 (1), arca#405, end to end with the real `arca-core` (the unit cases of `ensure_complete` use a report written by hand): a
+    /// hub that lists the manifest and does not hand it over puts it in `missing` with no flag, and a complete-looking round must
+    /// still fail, in a pull and in the key change's loop (`pull_to_the_end`), which does not stop early for it.
+    #[tokio::test]
+    async fn a_hub_that_lists_a_manifest_and_does_not_hand_it_over_fails_the_round() {
+        let hub = hub_with_files("manifest-gone", &[1000, 1000]).await;
+        let manifest = hub.remote.list(ObjectKind::Manifest).await.unwrap().remove(0);
+        let mut counted = CountingHub::new(&hub.remote);
+        counted.listed_but_gone = Some(manifest);
+
+        let report = engine_in(&hub.base, "b").pull(&counted).await.unwrap();
+        assert_eq!(report.missing, vec![manifest], "the premise: the manifest is reported missing: {report:?}");
+        assert!(!report.manifests_withheld && !report.byte_limit_reached, "the premise: no flag says the round is incomplete: {report:?}");
+        let shown = format!("{:#}", ensure_complete(&report, "pull", true).unwrap_err());
+        assert!(shown.contains("the source listed 1 manifest(s) it did not hand over"), "{shown}");
+
+        // the loop of the key change: a round that stops at the limit goes on past the missing manifest, and the end fails the same way
+        let limit = 2 * biggest_object(&hub.remote).await;
+        let replica = engine_in(&hub.base, "c").with_pull_limit(limit);
+        let report = pull_to_the_end(&replica, &counted, 64).await.unwrap();
+        assert_eq!(report.missing, vec![manifest], "{report:?}");
+        assert!(ensure_complete(&report, "pull", false).is_err(), "{report:?}");
+    }
+
     /// The arca's limit counts the bytes of a corrupt blob, and a corrupt blob that does not fit ends the round (`replicate.rs`, arca#392):
     /// the sync cycle, which keeps the local copy and pulls again by itself, then copies nothing in every round that follows. This is the
     /// case the damaged-and-resumes text of `ensure_complete` must not call "goes on copying". The blobs are one small and one large (the
