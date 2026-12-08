@@ -66,7 +66,7 @@ export default function App() {
       if (event.type === "statusChanged") {
         setStatus(event.status);
       } else if (event.type === "chatMessage") {
-        setHistory((h) => [...h, event.entry]);
+        setHistory((h) => (event.entry ? h : h));
       } else if (event.type === "historyLoaded") {
         setHistory(event.history);
       } else if (event.type === "conversationsChanged") {
