@@ -6,6 +6,36 @@
 
 ---
 
+### 2026-12-08 (2) — Telas e jornadas do painel da extensão (warden#471; mutações #473 a #486, fechadas)
+
+- **Pedido**: "telas de outros projetos"; o levantamento mostrou a extensão como a maior lacuna (7 telas e nenhuma foto nem jornada; só `extension/tests/*.test.mjs` de lógica). Plano aprovado em plan mode, incluindo o job de CI e o `playwright-core` (§4). Sessão individual.
+- **Etapa 0 (medição, run `48177666377`)**: a página do crxjs carrega de `dist/` por HTTP sem manifesto; o painel só fala por `chrome.runtime.sendMessage`/`onMessage` (51 usos); sem pedido externo. O erro da página era da minha fake (`{ok:true}` sem o array `skills`), não do produto.
+- **O que entrou (só `extension/e2e/`, `extension/package.json` + lock, `.github/workflows/extension-e2e.yml`, este registro e o `AUTOMACAO.md`)**: `harness.mjs` (`chrome.runtime` de mentira, `semHandler`, rede fechada fora de 127.0.0.1, `send()` para os eventos do background), `fixtures.mjs`, `screens.test.mjs` (7 fotos) e `jornadas.test.mjs` (J1 conexão recusada manda os campos digitados; J2 `sendChat` e resposta empurrada; J3 aprovação empurrada, `resolveApproval` com o id certo; J4 chave de pareamento pedida a cada ação, só no pedido, e aviso quando errada; J5 idioma guardado em `warden.lang`). Lock: só entrou o `playwright-core` 1.61.1 (`git diff` conferido). Nenhuma mudança em `extension/src`.
+- **Provas (caracterização, sem rodada vermelha por asserção)**: 12 de 12 verdes de primeira (base `229dcf1`, run no PR #471). O 1º passe tinha 2 falhas de seletor meu (`getByText(...).first()` pegava um `<option>` escondido), e o J4 teve um clique em "Tasks" ambíguo (o subtab e um link em cada cartão de agente) que só falhou depois de eu esperar o pedido chegar ao teste (`aguardar`): corrigido antes das mutações. 14 mutações em `extension/src`, lidas pelo NOME do teste:
+
+  | M | Mutação | Caiu |
+  |---|---|---|
+  | 1 | Approve responde `approved=false` (`ApprovalCard.tsx`) | J3 |
+  | 2 | `resolveApproval` com `approvalId + 1` | J3 |
+  | 3 | `sendChat` com o texto alterado (`App.tsx`) | J2 |
+  | 4 | `controlAgentTask` com `task.group` no lugar do id (`AgentTasksView.tsx`) | J4 |
+  | 5 | `controlAgentTask` sempre `cancel` | J4 |
+  | 6 | chave recusada não mostra o aviso (`authRejected === undefined`) | J4 |
+  | 7 | a chave de pareamento fica em `sessionStorage` (`PairingKeyForm.tsx`) | J4 |
+  | 8 | `connect` sempre com TLS (`App.tsx`) | J1 |
+  | 9 | `chatMessage` empurrada ignorada | J2 |
+  | 10 | `approvalsChanged` perde a 1ª da fila | J3 |
+  | 11 | `setLocale` grava sempre `"en"` (`i18n/index.ts`) | J5 |
+  | 12 | erro de conexão não aparece (`ConnectionForm.tsx`) | J1 |
+  | 13 | convites que esperam perdem o 1º (`DeviceInvites.tsx`) | `devices: the invites that wait` |
+  | 14 | abas do grupo perdem a 1ª (`TabsView.tsx`) | `tabs: the tabs in the group` |
+
+  14 de 14 caíram em um teste cada, igual à previsão; nenhum sobrevivente. "Quem mais pega": `extension/tests/*.test.mjs` só testa lógica de `protocol/` e `i18n` (o `i18n.test.mjs` chama `setLocale` sem `localStorage`), então nenhuma mutação tem outro teste que a pegue: **antes deste PR, nada protegia o painel**.
+- **Limites**: a fake aceita QUALQUER chave de pareamento, aprovação ou mensagem: as jornadas provam o que a tela ENVIA, não que o hub aceitaria; o service worker, o WebSocket, o `chrome.tabs`/`scripting` e o build do Firefox não são exercidos. As telas de `screens` só esperam um texto da fixture (a foto é para o olho): a Galeria, o `getUsage` (devolve `null`) e as abas de Atividade e Uso não têm asserção nem foto própria; mutação nelas não foi feita. Painel a 420 px: a barra de abas corta a última ("Ta…"), visível nas fotos, **não investigado** (a largura real do painel do Chrome é do usuário).
+- **Em aberto**: a Galeria e Atividade/Uso; fluxos de escrita de skill, organização e convite de dispositivo; o background real (`connection.ts`).
+
+---
+
 ### 2026-12-08 — P187: o `rev` do `arca-core` sobe para `c6fd90d` (warden#468, mesclado) e o texto do ramo com dano e retomada deixa de prometer "continua copiando" (warden#470, registro neste PR)
 
 - **Pedido**: "vamos no bump", depois "manda bala" para o texto, o teste e o registro. Sessão individual (2 tarefas em série, sem mutação).
