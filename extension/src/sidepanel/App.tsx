@@ -88,7 +88,7 @@ export default function App() {
   function handleConnect(settings: ConnectionSettings) {
     setConnecting(true);
     setConnectError(undefined);
-    chrome.runtime.sendMessage({ type: "connect", ...settings }).then((res: OkResponse) => {
+    chrome.runtime.sendMessage({ type: "connect", ...settings, secure: true }).then((res: OkResponse) => {
       setConnecting(false);
       if (!res.ok) setConnectError(res.error);
     });
