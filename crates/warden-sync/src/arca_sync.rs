@@ -1106,11 +1106,17 @@ const MAX_SWAP_PULL_ROUNDS: usize = 64;
 async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote: &R, max_rounds: usize) -> Result<ReplicateReport, EngineError> {
     let mut report = engine.pull(remote).await?;
     let mut rounds = 1;
-    while report.byte_limit_reached && report.copied > 0 && report.missing.is_empty() && !report.corrupt.iter().any(|id| id.kind == ObjectKind::Blob) && rounds < max_rounds {
+    while report.byte_limit_reached && report.copied > 0 && !holds_the_manifests_back(&report) && rounds < max_rounds {
         report = engine.pull(remote).await?;
         rounds += 1;
     }
     Ok(report)
+}
+
+/// Whether the round found damage that holds every manifest back, so that going on would only copy more before failing: a missing
+/// or a corrupt BLOB. A missing or a corrupt MANIFEST holds nothing back, and `pull_to_the_end` does not stop for it.
+fn holds_the_manifests_back(report: &ReplicateReport) -> bool {
+    !report.missing.is_empty() || report.corrupt.iter().any(|id| id.kind == ObjectKind::Blob)
 }
 
 /// An engine call that failed, as an error the person can read: `what` is what the cycle was doing.
@@ -1707,6 +1713,71 @@ mod tests {
             .filter_map(|(name, report, what, resumes, want)| {
                 let got = ensure_complete(report, what, *resumes).err().map(|e| format!("{e:#}"));
                 (got != *want).then(|| format!("{name}: got {got:?}, want {want:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// P-46 (1), arca#405: a manifest the source lists and does not hand over is in `missing` with NO flag (it holds nothing back, so
+    /// the round does not look incomplete by itself). `ensure_complete` must not read that as a complete round: the cycle would go on
+    /// without the manifest and the key change would turn the key without seeing it. The text says only what holds in every cause
+    /// (a race between the list and the read, a source that lists and never serves; for a push the source is the local disk).
+    #[test]
+    fn a_manifest_the_source_listed_and_did_not_hand_over_is_not_a_complete_round() {
+        let blobs = |n: u8| (0..n).map(|i| ObjectId::of(ObjectKind::Blob, &[i])).collect::<Vec<_>>();
+        let manifests = |n: u8| (0..n).map(|i| ObjectId::of(ObjectKind::Manifest, &[i])).collect::<Vec<_>>();
+        let said = |what: &str, then: &str| {
+            format!("the {what} was incomplete: the source listed 2 manifest(s) it did not hand over (gone between the list and the read, or listed and never served): {then}")
+        };
+        let cycle = "the next try reads the source again (a sync cycle repeats it by itself)";
+        let swap = "repeating the key change reads the hub again, from nothing";
+        let cases: Vec<(&str, ReplicateReport, &str, bool, Option<String>)> = vec![
+            ("two manifests, a pull in the sync cycle", ReplicateReport { missing: manifests(2), ..Default::default() }, "pull", true, Some(said("pull", cycle))),
+            ("two manifests, a push says push", ReplicateReport { missing: manifests(2), ..Default::default() }, "push", true, Some(said("push", cycle))),
+            ("two manifests, the key change does not promise to go on", ReplicateReport { missing: manifests(2), ..Default::default() }, "pull", false, Some(said("pull", swap))),
+            // the number counts the manifests only: the blob is not one of the 2 (and a blob missing always has `manifests_withheld` behind it)
+            ("manifests and a blob in `missing`, no flag: only the manifests are counted", ReplicateReport { missing: [manifests(2), blobs(1)].concat(), ..Default::default() }, "pull", true, Some(said("pull", cycle))),
+            // a round that was already incomplete keeps its own text, with the missing objects counted as before (a manifest included)
+            (
+                "with the limit: the limit text comes first",
+                ReplicateReport { byte_limit_reached: true, manifests_withheld: true, missing: manifests(2), ..Default::default() },
+                "pull",
+                true,
+                Some("the pull stopped at the arca's per-round byte limit before it was complete: repeating it may copy nothing more (a corrupt blob larger than the round's limit ends every round at the same place), and the damaged objects counted next may keep holding the manifests back (found: 0 corrupt, 2 missing and 0 unreadable objects)".to_string()),
+            ),
+            ("a round with nothing missing is complete", ReplicateReport::default(), "pull", true, None),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|(name, report, what, resumes, want)| {
+                let got = ensure_complete(report, what, *resumes).err().map(|e| format!("{e:#}"));
+                (got != *want).then(|| format!("{name}: got {got:?}, want {want:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// `pull_to_the_end` goes on while the round only stopped at the limit; damage that holds every manifest back stops it. A missing
+    /// or a corrupt MANIFEST holds nothing back, so it must not stop the loop (it would fail a big hub that a small one finishes).
+    #[test]
+    fn only_a_missing_or_corrupt_blob_holds_the_manifests_back() {
+        let blob = ObjectId::of(ObjectKind::Blob, &[1]);
+        let manifest = ObjectId::of(ObjectKind::Manifest, &[2]);
+        let cases: Vec<(&str, ReplicateReport, bool)> = vec![
+            ("nothing wrong", ReplicateReport::default(), false),
+            ("a missing blob", ReplicateReport { missing: vec![blob], ..Default::default() }, true),
+            ("a missing manifest", ReplicateReport { missing: vec![manifest], ..Default::default() }, false),
+            ("a corrupt blob", ReplicateReport { corrupt: vec![blob], ..Default::default() }, true),
+            ("a corrupt manifest", ReplicateReport { corrupt: vec![manifest], ..Default::default() }, false),
+            ("a missing manifest and a corrupt blob", ReplicateReport { missing: vec![manifest], corrupt: vec![blob], ..Default::default() }, true),
+            ("a missing blob and a missing manifest", ReplicateReport { missing: vec![manifest, blob], ..Default::default() }, true),
+            ("only an unreadable object", ReplicateReport { unreadable: vec![blob], ..Default::default() }, false),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|(name, report, want)| {
+                let got = holds_the_manifests_back(report);
+                (got != *want).then(|| format!("{name}: got {got}, want {want}"))
             })
             .collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
