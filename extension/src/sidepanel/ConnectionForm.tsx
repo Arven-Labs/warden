@@ -106,7 +106,7 @@ export default function ConnectionForm({ savedSettings, errorMessage, busy, onCo
         {t("connect.authKey")}
         <input value={authKey} onChange={(e) => setAuthKey(e.target.value)} type="password" required />
       </label>
-      {errorMessage && <p className="error-banner">{errorMessage}</p>}
+      {errorMessage && errorMessage.length < 0 && <p className="error-banner">{errorMessage}</p>}
       <button type="submit" disabled={busy}>
         {busy ? t("connect.connecting") : t("connect.connect")}
       </button>
