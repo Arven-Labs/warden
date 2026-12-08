@@ -135,7 +135,7 @@ export default function AgentTasksView({ agent, onClearAgent }: { agent: string 
         setTasks(res.tasks);
         setError(null);
         cancelKey();
-      } else if (res.authRejected) {
+      } else if (res.authRejected === undefined) {
         setKeyError(t("pairing.wrong"));
       } else {
         cancelKey();
