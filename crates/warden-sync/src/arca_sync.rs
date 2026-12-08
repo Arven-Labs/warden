@@ -1062,11 +1062,12 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
     }
     let (corrupt, missing, unreadable) = (report.corrupt.len(), report.missing.len(), report.unreadable.len());
     if report.byte_limit_reached {
-        // A damaged object stays damaged: with one, repeating copies the rest but may never complete, and in the key change the limit may
+        // A damaged object stays damaged: with one, repeating may never complete, and may copy nothing more (a corrupt blob that does not
+        // fit in the limit ends every round at the same place, arca#392; the test `a_corrupt_blob_over_the_limit_...`), and in the key change the limit may
         // come from the read budget of the classification (which only runs with a damaged blob), not from the size of the hub.
         let damaged = corrupt + missing + unreadable > 0;
         let then = match (damaged, resumes) {
-            (true, true) => "repeating it goes on copying, but the damaged objects counted next may keep holding the manifests back",
+            (true, true) => "repeating it may copy nothing more (a damaged object that does not fit in the round's limit ends the round), and the damaged objects counted next may keep holding the manifests back",
             (true, false) => "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back",
             (false, true) => "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)",
             (false, false) => "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy",
