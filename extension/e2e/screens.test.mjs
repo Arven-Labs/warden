@@ -41,14 +41,15 @@ describe("panel screens", () => {
   it("chat: the conversation and its messages", () =>
     tela({}, async ({ page }) => {
       await page.getByText("Olá! Como posso ajudar?").waitFor();
-      assert.ok(await page.getByText("Conversa de teste").first().isVisible());
+      // The title is an <option> of the conversation selector: it is in the page, not "visible" text.
+      assert.equal(await page.locator("option", { hasText: "Conversa de teste" }).count(), 1);
       await snap(page, "02-chat");
     }));
 
   it("channels: one entry per agent", () =>
     tela({}, async ({ page }) => {
       await page.getByRole("button", { name: "Channels", exact: true }).click();
-      await page.getByText("revisor").first().waitFor();
+      await page.locator(".channel-name", { hasText: "revisor" }).waitFor();
       await snap(page, "03-canais");
     }));
 
