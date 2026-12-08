@@ -1659,11 +1659,20 @@ mod tests {
         assert!(shown.contains("the source listed 1 manifest(s) it did not hand over"), "{shown}");
 
         // the loop of the key change: a round that stops at the limit goes on past the missing manifest, and the end fails the same way
-        let limit = 2 * biggest_object(&hub.remote).await;
+        let limit = biggest_object(&hub.remote).await;
+        let before = counted.lists.load(Ordering::SeqCst);
+        let probe = engine_in(&hub.base, "probe").with_pull_limit(limit).pull(&counted).await.unwrap();
+        assert!(probe.byte_limit_reached && probe.copied > 0, "the premise: one round stops at the limit with something copied: {probe:?}");
+        assert_eq!(probe.missing, vec![manifest], "the premise: the manifest is already missing in that round: {probe:?}");
+        let after_probe = counted.lists.load(Ordering::SeqCst);
+        let single = after_probe - before;
         let replica = engine_in(&hub.base, "c").with_pull_limit(limit);
         let report = pull_to_the_end(&replica, &counted, 64).await.unwrap();
+        let looped = counted.lists.load(Ordering::SeqCst) - after_probe;
+        assert!(looped > single, "the loop went on past the missing manifest: {looped} list calls against {single} for one round");
         assert_eq!(report.missing, vec![manifest], "{report:?}");
-        assert!(ensure_complete(&report, "pull", false).is_err(), "{report:?}");
+        let shown = format!("{:#}", ensure_complete(&report, "pull", false).unwrap_err());
+        assert!(shown.contains("repeating the key change reads the hub again, from nothing"), "{shown}");
     }
 
     /// The arca's limit counts the bytes of a corrupt blob, and a corrupt blob that does not fit ends the round (`replicate.rs`, arca#392):
