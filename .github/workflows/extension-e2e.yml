@@ -1,0 +1,67 @@
+name: Extension E2E
+
+# The side panel of the browser extension, photographed and driven in a headless browser over `extension/dist`, with a pretend
+# `chrome.runtime` in place of the background (`extension/e2e/harness.mjs`) and made-up data. It proves the screen and what it asks of the
+# background, not the service worker, the WebSocket nor the hub. The photos are always uploaded, for someone to look at each one.
+# `pull_request`, not `pull_request_target`: the code of a PR never runs with the repository's token or secrets. Not a required check.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'extension/**'
+      - '.github/workflows/extension-e2e.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+concurrency:
+  group: extension-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Extension panel in a browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+
+      - name: npm ci
+        working-directory: extension
+        run: npm ci
+
+      - name: Build the extension
+        working-directory: extension
+        run: npm run build
+
+      - name: Chromium
+        working-directory: extension
+        run: npx playwright-core install --with-deps chromium
+
+      - name: Measurement (draft, do not merge)
+        working-directory: extension
+        timeout-minutes: 5
+        env:
+          WARDEN_E2E_SCREENS: ${{ github.workspace }}/e2e-screens
+        run: npm run e2e:medicao
+
+      # Always, not only on failure: the photos are meant to be looked at even when everything is green.
+      - name: Screen photos
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: extension-e2e-screens
+          path: e2e-screens
+          retention-days: 14
+          if-no-files-found: ignore
