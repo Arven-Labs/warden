@@ -1049,7 +1049,9 @@ fn remove_if_there(path: &Path, dir: bool) -> anyhow::Result<()> {
 }
 
 /// `Ok` from a replication with `manifests_withheld` or `byte_limit_reached` is not a success (arca-core `ReplicateReport`): the
-/// round is incomplete. The manifests are held back when a blob could not be read, and also when the round hit the arca's byte
+/// round is incomplete. A manifest the source listed and did not hand over (arca#405) is in `missing` with no flag and also fails the
+/// round (limit: a source that lists and never serves it fails every cycle, before the merge and the push, and only whoever runs the
+/// hub fixes that). The manifests are held back when a blob could not be read, and also when the round hit the arca's byte
 /// limit, and the limit is said first because it is what the arca asks the caller to go on from (an object counted as `unreadable`
 /// can even be a manifest, which holds nothing back). Whether repeating goes on from where it stopped depends on the caller:
 /// `resumes` is true when the local copy is kept between tries (the sync cycle, every few minutes, while the app is open and the
@@ -1064,12 +1066,15 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
         // lists and never serves (for a push, the source is the local disk).
         let manifests = report.missing.iter().filter(|id| id.kind == ObjectKind::Manifest).count();
         if manifests > 0 {
-            let then = if resumes { "the next try reads the source again (a sync cycle repeats it by itself)" } else { "repeating the key change reads the hub again, from nothing" };
+            let then = if resumes { "the next try reads the source again (a sync cycle repeats it by itself); if every try fails the same way, the source lists it and does not serve it, and only whoever runs it can fix that" } else { "repeating the key change reads the hub again, from nothing" };
             anyhow::bail!("the {what} was incomplete: the source listed {manifests} manifest(s) it did not hand over (gone between the list and the read, or listed and never served): {then}");
         }
         return Ok(());
     }
-    let (corrupt, missing, unreadable) = (report.corrupt.len(), report.missing.len(), report.unreadable.len());
+    // A missing MANIFEST holds nothing back (the branch above names it when nothing else did), so it is not "damage" in the limit text:
+    // with it alone, repeating does copy more.
+    let missing = report.missing.iter().filter(|id| id.kind == ObjectKind::Blob).count();
+    let (corrupt, unreadable) = (report.corrupt.len(), report.unreadable.len());
     if report.byte_limit_reached {
         // A damaged object stays damaged: with one, repeating may never complete. It may also copy nothing more: a corrupt blob larger than
         // the limit (or corrupt blobs that add up to more) ends every round at the same place (arca#392; the test
@@ -1104,12 +1109,15 @@ const MAX_SWAP_PULL_ROUNDS: usize = 64;
 ///
 /// It stops without going on when a round copied nothing: `byte_limit_reached` with `copied == 0` is not a size problem that one more
 /// round cures (the limit is below the next object, or the round was spent classifying epochs because a blob is damaged), and
-/// repeating would only burn rounds. It also stops when a round found a missing object or a corrupt BLOB (the hub lists a blob and
+/// repeating would only burn rounds. It also stops when a round found a missing or a corrupt BLOB (the hub lists a blob and
 /// does not have it, or hands out bytes that do not match its id): either holds every manifest back, so the swap cannot finish and
 /// going on would only copy up to 64 GiB before failing (a blob deleted by another device between the `list` and the `get` stops it
-/// too, as it fails a one-round swap). The kind comes from the `ObjectId` in the report. It does NOT stop for a corrupt MANIFEST,
-/// which holds nothing back (`ensure_complete` accepts it when the hub fits in one round, and stopping would fail a big hub that a
-/// small one finishes); nor for an `unreadable` object, which can be a hiccup. An `Err` of any round is returned as it came:
+/// too, as it fails a one-round swap). The kind comes from the `ObjectId` in the report (`holds_the_manifests_back`). It does NOT
+/// stop for a corrupt MANIFEST, which holds nothing back (`ensure_complete` accepts it when the hub fits in one round, and stopping
+/// would fail a big hub that a small one finishes), nor for a MISSING manifest (arca#405), which `ensure_complete` fails at the end:
+/// a transient absence (another device deleted it between the `list` and the `get`) is read again next round, but a hub that lists a
+/// manifest and never serves it makes the swap copy up to 64 GiB and then fail, throwing the copy away; nor for an `unreadable`
+/// object, which can be a hiccup. An `Err` of any round is returned as it came:
 /// nothing is swallowed, and the key change fails closed as before. Not for the sync cycle, which keeps its replica and repeats by
 /// itself every few minutes.
 async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote: &R, max_rounds: usize) -> Result<ReplicateReport, EngineError> {
@@ -1738,22 +1746,33 @@ mod tests {
         let said = |what: &str, then: &str| {
             format!("the {what} was incomplete: the source listed 2 manifest(s) it did not hand over (gone between the list and the read, or listed and never served): {then}")
         };
-        let cycle = "the next try reads the source again (a sync cycle repeats it by itself)";
+        let said1 = |what: &str, then: &str| said(what, then).replace("listed 2 manifest", "listed 1 manifest");
+        let cycle = "the next try reads the source again (a sync cycle repeats it by itself); if every try fails the same way, the source lists it and does not serve it, and only whoever runs it can fix that";
         let swap = "repeating the key change reads the hub again, from nothing";
         let cases: Vec<(&str, ReplicateReport, &str, bool, Option<String>)> = vec![
             ("two manifests, a pull in the sync cycle", ReplicateReport { missing: manifests(2), ..Default::default() }, "pull", true, Some(said("pull", cycle))),
             ("two manifests, a push says push", ReplicateReport { missing: manifests(2), ..Default::default() }, "push", true, Some(said("push", cycle))),
             ("two manifests, the key change does not promise to go on", ReplicateReport { missing: manifests(2), ..Default::default() }, "pull", false, Some(said("pull", swap))),
-            // the number counts the manifests only: the blob is not one of the 2 (and a blob missing always has `manifests_withheld` behind it)
+            // defensive: the arca never reports this (a missing blob always sets `manifests_withheld`); it only pins the filter by kind,
+            // and the number counts the manifests only: the blob is not one of the 2
             ("manifests and a blob in `missing`, no flag: only the manifests are counted", ReplicateReport { missing: [manifests(2), blobs(1)].concat(), ..Default::default() }, "pull", true, Some(said("pull", cycle))),
             // a round that was already incomplete keeps its own text, with the missing objects counted as before (a manifest included)
+            // with the limit, the limit text comes first, and a missing manifest is not "damage" in it (it holds nothing back)
             (
-                "with the limit: the limit text comes first",
+                "with the limit and only missing manifests: the limit text, no damage",
                 ReplicateReport { byte_limit_reached: true, manifests_withheld: true, missing: manifests(2), ..Default::default() },
                 "pull",
                 true,
-                Some("the pull stopped at the arca's per-round byte limit before it was complete: repeating it may copy nothing more (a corrupt blob larger than the round's limit ends every round at the same place), and the damaged objects counted next may keep holding the manifests back (found: 0 corrupt, 2 missing and 0 unreadable objects)".to_string()),
+                Some("the pull stopped at the arca's per-round byte limit before it was complete: nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)".to_string()),
             ),
+            (
+                "with the limit, a missing blob and a missing manifest: only the blob is counted",
+                ReplicateReport { byte_limit_reached: true, manifests_withheld: true, missing: [manifests(1), blobs(1)].concat(), ..Default::default() },
+                "pull",
+                true,
+                Some("the pull stopped at the arca's per-round byte limit before it was complete: repeating it may copy nothing more (a corrupt blob larger than the round's limit ends every round at the same place), and the damaged objects counted next may keep holding the manifests back (found: 0 corrupt, 1 missing and 0 unreadable objects)".to_string()),
+            ),
+            ("one manifest, in the singular count", ReplicateReport { missing: manifests(1), ..Default::default() }, "pull", true, Some(said1("pull", cycle))),
             ("a round with nothing missing is complete", ReplicateReport::default(), "pull", true, None),
         ];
         let wrong: Vec<String> = cases
