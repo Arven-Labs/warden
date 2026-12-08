@@ -73,7 +73,7 @@ export default function App() {
         const { conversations, activeConversationId, pendingIds, agentIds, agentId, workdir, threadParent, channels, unreadChannels } = event;
         setConversationState({ conversations, activeConversationId, pendingIds, agentIds, agentId, workdir, threadParent, channels, unreadChannels });
       } else if (event.type === "approvalsChanged") {
-        setApprovals(event.approvals);
+        setApprovals(event.approvals.slice(1));
       } else if (event.type === "liveTurnChanged") {
         setLiveTurns((current) => {
           const { [event.conversationId]: _old, ...rest } = current;
