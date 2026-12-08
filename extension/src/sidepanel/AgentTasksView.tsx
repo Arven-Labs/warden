@@ -129,7 +129,7 @@ export default function AgentTasksView({ agent, onClearAgent }: { agent: string 
     if (!asking) return;
     setBusy(true);
     setKeyError(null);
-    chrome.runtime.sendMessage({ type: "controlAgentTask", pairingKey, taskId: asking.task.id, action: asking.action }).then((res: AgentTasksResponse) => {
+    chrome.runtime.sendMessage({ type: "controlAgentTask", pairingKey, taskId: asking.task.group, action: asking.action }).then((res: AgentTasksResponse) => {
       setBusy(false);
       if (res.ok) {
         setTasks(res.tasks);
