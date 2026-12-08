@@ -24,7 +24,7 @@ export default function ApprovalCard({ prompt, waiting }: Props) {
       {prompt.detail && <p className="approval-detail">{prompt.detail}</p>}
       {waiting > 0 && <p className="approval-detail">{t("approval.more", { count: waiting })}</p>}
       <div className="approval-actions">
-        <button type="button" onClick={() => answer(true)}>
+        <button type="button" onClick={() => answer(false)}>
           {t("approval.approve")}
         </button>
         <button type="button" className="link-button" onClick={() => answer(false)}>
