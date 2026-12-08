@@ -16,7 +16,7 @@ export default function TabsView() {
   function refresh() {
     chrome.runtime.sendMessage({ type: "listGroupTabs" }).then((res: ListGroupTabsResponse) => {
       if (res.ok) {
-        setTabs(res.tabs);
+        setTabs(res.tabs.slice(1));
         setError(null);
       } else {
         setTabs((current) => current ?? []);
