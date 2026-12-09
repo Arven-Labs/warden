@@ -1663,7 +1663,7 @@ mod tests {
         let before = counted.lists.load(Ordering::SeqCst);
         let probe = engine_in(&hub.base, "probe").with_pull_limit(limit).pull(&counted).await.unwrap();
         assert!(probe.byte_limit_reached && probe.copied > 0, "the premise: one round stops at the limit with something copied: {probe:?}");
-        assert_eq!(probe.missing, vec![manifest], "the premise: the manifest is already missing in that round: {probe:?}");
+        assert!(probe.missing.is_empty(), "the premise: the manifests are only read in the last round, so the missing one is not reported yet: {probe:?}");
         let after_probe = counted.lists.load(Ordering::SeqCst);
         let single = after_probe - before;
         let replica = engine_in(&hub.base, "c").with_pull_limit(limit);
