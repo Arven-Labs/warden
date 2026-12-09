@@ -6,6 +6,13 @@
 
 ---
 
+### 2026-12-09 (3) — O site mãe é o repo `arven`, não o `warden/site` (só docs, este PR)
+
+- **Pedido**: revisão entre projetos, 1ª mensagem da sessão do workspace, ponto 3: três repos diziam ser dono de conta, planos e cobrança (`arven`, `warden/site` e `truthid/site`). Decisão do dono: **o `arven` é o único dono** (ADR 0008 dele, mesmo dia). Plan mode aprovado; só markdown, nada de código.
+- **O que mudou**: `project/HOSPEDAGEM.md` decisão 2 e `project/PENDING.md` P137. A frase da Sessão 272 ("o site mãe passa a morar neste repositório, numa pasta `site/`") está riscada com a data, porque era anterior ao repo `arven` (criado em 2026-12). O `warden/site` fica só landing e documentação, sem conta nem pagamento.
+- **O que NÃO mudou**: o contrato da seção B (o que o gateway e o orquestrador expõem ao "site mãe") e o dinheiro nos crates. P138, P168 e `ROADMAP.md` já tratam o site mãe como contraparte externa e não precisaram de edição; foram lidos por `grep` de `site mãe` e `site-mãe`.
+- **Limite**: o `arven` ainda é só vitrine estática; backend, IdP e gateway esperam o gatilho do ADR 0004 dele (P-04, P-05). Nada do Warden hospedado tem uso real até lá.
+
 ### 2026-12-09 (2) — O ciclo preso em `LocalChanges` se reproduz (warden#490, este PR)
 
 - **Pedido**: "sim" ao teste de reprodução do P187 (10). Plan mode aprovado; tipo Investigação, só `crates/warden-server/tests/arca_mode.rs`, sem código de produção.
