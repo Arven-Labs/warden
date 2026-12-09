@@ -6,6 +6,14 @@
 
 ---
 
+### 2026-12-09 — Texto de `LocalChanges` no ciclo (warden#489, este PR)
+
+- **Pedido**: "vamos de 1" (a decisão em aberto do texto "take a snapshot first"). Plan mode aprovado; você escolheu a opção A (braço novo no Warden, sem mexer no arca nem no `rev`).
+- **Mudança** (só `arca_sync.rs`): `engine_failure` ganha o braço `EngineError::LocalChanges` com texto próprio, para o `apply` e o `recover` do ciclo; `arca_accept_logins` mantém o texto dele. O teste antigo "outro erro" passou a usar `Rollback`. Prova "antes" (`c1bdda01`, passo Tests, nome lido): 1 falhou por asserção (`local_changes_in_the_cycle_do_not_tell_the_person_to_take_a_snapshot`); o teste antigo, com `Rollback`, passou.
+- **Revisão adversarial** (1 rodada, só leitura): a 1ª versão do texto prometia que "o próximo ciclo olha de novo" e mandava procurar um link ou pasta. O revisor mostrou, e eu confirmei em `arca_sync.rs:728`, que depois de um `apply` que falha o ciclo seguinte NÃO tira snapshot (o tip não é o que a pasta reflete), então uma edição feita durante a janela do `pull` fica presa; e que no `recover` o erro pode vir do caminho de uma pasta do diário, depois de entradas já recuperadas. O texto passou a não prometer resolução nem estado da pasta e a cobrir edição ou remoção na janela, arquivo grande e link ou arquivo no lugar de outro tipo. **O texto final não voltou ao revisor.**
+- **Aberto, lido e não reproduzido** (PENDING P187 (10)): o ciclo pode ficar preso em `LocalChanges` todo ciclo. Pede teste de reprodução antes de qualquer correção; tirar snapshot também nesse caso muda o que o ciclo publica: decisão sua.
+- **Não verificado**: mutação (nenhuma); nenhum teste passa pelo chamador real (`:723`, `:803`): trocar `engine_failure` por `.context` num deles sobrevive; CLI e celular.
+
 ### 2026-12-08 (2) — Telas e jornadas do painel da extensão (warden#471; mutações #473 a #486, fechadas)
 
 - **Pedido**: "telas de outros projetos"; o levantamento mostrou a extensão como a maior lacuna (7 telas e nenhuma foto nem jornada; só `extension/tests/*.test.mjs` de lógica). Plano aprovado em plan mode, incluindo o job de CI e o `playwright-core` (§4). Sessão individual.
