@@ -6,6 +6,13 @@
 
 ---
 
+### 2026-12-09 (2) — O ciclo preso em `LocalChanges` se reproduz (warden#490, este PR)
+
+- **Pedido**: "sim" ao teste de reprodução do P187 (10). Plan mode aprovado; tipo Investigação, só `crates/warden-server/tests/arca_mode.rs`, sem código de produção.
+- **Resultado**: `an_edit_made_after_a_failed_apply_is_never_published_and_blocks_the_cycle_until_it_is_undone` **passou no CI** (passo Tests, nome lido no log; run `48211446946`), então a hipótese se reproduz: B falha no 1º ciclo (arquivo vira pasta), a pessoa tira o obstáculo e edita `note.md`, e os 2 ciclos seguintes erram com o texto novo de `LocalChanges`, a edição segue no disco, o hub não ganha manifest, e devolver `note.md` ao estado antigo faz o ciclo passar (B igual a A, a edição se perdeu).
+- **Limites**: o teste monta o ESTADO (tip novo, folder velho, arquivo local diferente), não a janela entre o snapshot e o `apply` (não há costura); o texto do 1º erro (o do arquivo virar pasta) só entra na mensagem de uma falha e não foi lido; o teste não é de caracterização de uma decisão: documenta um limite que você pode querer fechar; sem mutação.
+- **Em aberto, suas**: se o ciclo deve guardar a edição antes de a pessoa devolver o arquivo (tirar um snapshot também com `tip != folder` muda o que o ciclo publica e pode apagar no grupo o que o `apply` falho não aplicou: o teste da linha 358 de `arca_mode.rs` existe para impedir isso), ou só avisar com um texto que diga "copie sua edição antes de devolver o arquivo".
+
 ### 2026-12-09 — Texto de `LocalChanges` no ciclo (warden#489, este PR)
 
 - **Pedido**: "vamos de 1" (a decisão em aberto do texto "take a snapshot first"). Plan mode aprovado; você escolheu a opção A (braço novo no Warden, sem mexer no arca nem no `rev`).
