@@ -384,6 +384,61 @@ async fn a_cycle_whose_apply_was_refused_never_turns_the_missing_files_into_dele
     assert_eq!(files(&a.vault), BTreeMap::from([("x/y".to_string(), "inside the folder".to_string())]));
 }
 
+/// P187 (10), investigation: the cycle takes a snapshot only when the tip is what the folder reflects (`arca_sync.rs`, before the pull).
+/// After an `apply` that failed, the tip is the group's and the folder is not, so no later cycle takes one: an edit the person makes
+/// to a file the group also changed is never published, and the `apply` refuses it with `LocalChanges` in every cycle until the file
+/// is put back. This builds the STATE that an edit made during the cycle's window leaves (there is no seam between the snapshot and the
+/// `apply` to inject it): the first failure is the file-turned-folder refusal of the test above, then the cause is removed and a new
+/// edit is made. If the second cycle passes, the hypothesis is false.
+#[tokio::test]
+async fn an_edit_made_after_a_failed_apply_is_never_published_and_blocks_the_cycle_until_it_is_undone() {
+    use arca_core::store::BlobStore;
+
+    let hub = hub().await;
+    let (a, key) = first_device("a-stuck-edit");
+    write(&a, "note.md", "v1");
+    write(&a, "x", "plain");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let (store_a, store_b) = (hub.store("dev-a"), hub.store("dev-b"));
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    let b = paired_device("b-stuck-edit", key);
+    b.engine.arca_enable(false, 3).await.unwrap();
+    b.engine.arca_sync(&store_b, 4).await.unwrap();
+    assert_eq!(files(&b.vault), files(&a.vault), "the premise: both devices start equal");
+
+    // A edits `note.md` and turns `x` into a folder; B cannot apply the second.
+    write(&a, "note.md", "v2 from a");
+    std::fs::remove_file(a.vault.join("x")).unwrap();
+    write(&a, "x/y", "inside the folder");
+    a.engine.arca_sync(&store_a, 10).await.unwrap();
+    let manifests_on_the_hub = store_a.list(ObjectKind::Manifest).await.unwrap().len();
+
+    let first = b.engine.arca_sync(&store_b, 11).await.expect_err("the premise: B cannot apply the change");
+    let first = format!("{first:#}");
+    assert_eq!(files(&b.vault).get("note.md").map(String::as_str), Some("v1"), "the premise: nothing was applied ({first})");
+
+    // The person removes the obstacle and edits the file the group also changed.
+    std::fs::remove_file(b.vault.join("x")).unwrap();
+    write(&b, "note.md", "v2 from b");
+
+    let mut seen = Vec::new();
+    for now in [12, 13] {
+        let error = b.engine.arca_sync(&store_b, now).await.map(|_| "the cycle passed".to_string()).unwrap_or_else(|e| format!("{e:#}"));
+        seen.push(error);
+    }
+    assert!(
+        seen.iter().all(|e| e.contains("this step stopped because a file or folder on this computer differs")),
+        "the cycle is stuck in LocalChanges every time (first failure was: {first}); seen: {seen:#?}"
+    );
+    assert_eq!(files(&b.vault).get("note.md").map(String::as_str), Some("v2 from b"), "the edit is still there, unpublished");
+    assert_eq!(store_a.list(ObjectKind::Manifest).await.unwrap().len(), manifests_on_the_hub, "B published nothing: the edit never reached the group");
+
+    // The way out: put the file back as it was.
+    write(&b, "note.md", "v1");
+    b.engine.arca_sync(&store_b, 14).await.expect("the cycle goes through once the file is back");
+    assert_eq!(files(&b.vault), files(&a.vault), "B ends equal to A; the edit 'v2 from b' is gone");
+}
+
 // ---- the hub the automatic loop talks to (arca_mode.json `hub_id`) ----
 
 #[tokio::test]
