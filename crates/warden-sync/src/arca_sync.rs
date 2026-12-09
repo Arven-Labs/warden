@@ -2283,7 +2283,7 @@ mod tests {
     #[test]
     fn local_changes_in_the_cycle_do_not_tell_the_person_to_take_a_snapshot() {
         let text = |what: &str| {
-            format!("{what}: this step stopped because a file or folder on this computer differs from what the sync expected (a file edited or removed while the cycle ran, a very large file, or a link, a file or a folder in the place of one of another kind). The next cycle tries again; if it stops here every time, put that file back as it was or move it out of the vault, and this device does not sync until then")
+            format!("{what}: this step stopped because a file or folder on this computer differs from what the sync expected (a file edited or removed while the cycle ran, a very large file, or a link, a file or a folder in the place of one of another kind). The next cycle tries again; if it stops here every time, copy any edit you made to that file somewhere else first (it is lost when the file goes back), then put the file back as it was or move it out of the vault, and this device does not sync until then")
         };
         let wrong: Vec<String> = ["applying what other devices changed to the vault", "finishing an interrupted apply"]
             .iter()
