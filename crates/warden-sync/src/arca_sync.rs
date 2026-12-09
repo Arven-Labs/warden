@@ -1166,6 +1166,12 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         EngineError::CleanupBlocked(kind) => anyhow::anyhow!(
             "{what}: a leftover copy of an old file cannot be checked or removed ({kind}), so the interrupted apply was not finished. It is in the vault folder or in the MCP logins folder: look for a file named `.arca-old-<number>` and fix the permissions of the folder that holds it (or the disk problem). Nothing was lost, and this device does not sync until it is fixed; the next cycle finishes it by itself"
         ),
+        // The arca's own text ("take a snapshot first") is false here: the cycle takes the snapshot at its start. The causes: a file edited
+        // after it (the next cycle takes it), a link or a folder where the apply would write (the snapshot skips it, so it stops every
+        // cycle until the person moves it), the arca's own temporary file replaced. The error carries no path, so none is named.
+        EngineError::LocalChanges => anyhow::anyhow!(
+            "{what}: a file this step would change differs on this computer from what the sync expected, or is not an ordinary file (a link or a folder), so nothing was changed there. The next cycle looks again; if it stops here every time, look for a link or a folder where the group has a file"
+        ),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
 }
