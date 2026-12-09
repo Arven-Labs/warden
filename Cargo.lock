@@ -298,7 +298,7 @@ checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
 [[package]]
 name = "arca-core"
 version = "0.0.0"
-source = "git+https://github.com/Arven-Labs/arca?rev=c6fd90d55f289a6ee48923ebb4f2a1490e9c7cc7#c6fd90d55f289a6ee48923ebb4f2a1490e9c7cc7"
+source = "git+https://github.com/Arven-Labs/arca?rev=445f405950c2371d9079f568a66e48e4913575be#445f405950c2371d9079f568a66e48e4913575be"
 dependencies = [
  "bip39",
  "chacha20poly1305",
@@ -1163,6 +1163,7 @@ dependencies = [
  "cipher 0.5.2",
  "cpufeatures 0.3.1",
  "rand_core 0.10.1",
+ "zeroize",
 ]
 
 [[package]]
@@ -1175,6 +1176,7 @@ dependencies = [
  "chacha20",
  "cipher 0.5.2",
  "poly1305",
+ "zeroize",
 ]
 
 [[package]]
