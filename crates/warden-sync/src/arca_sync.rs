@@ -1174,7 +1174,7 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         // can also come from the path of a folder in the journal, after earlier entries were recovered, so the text claims no state.
         // The error carries no path, so none is named. Not reproduced by a test of the cycle (no test builds this state).
         EngineError::LocalChanges => anyhow::anyhow!(
-            "{what}: this step stopped because a file or folder on this computer differs from what the sync expected (a file edited or removed while the cycle ran, a very large file, or a link, a file or a folder in the place of one of another kind). The next cycle tries again; if it stops here every time, put that file back as it was or move it out of the vault, and this device does not sync until then"
+            "{what}: this step stopped because a file or folder on this computer differs from what the sync expected (a file edited or removed while the cycle ran, a very large file, or a link, a file or a folder in the place of one of another kind). The next cycle tries again; if it stops here every time, copy any edit you made to that file somewhere else first (it is lost when the file goes back), then put the file back as it was or move it out of the vault, and this device does not sync until then"
         ),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
