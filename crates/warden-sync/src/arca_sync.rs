@@ -1166,11 +1166,15 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         EngineError::CleanupBlocked(kind) => anyhow::anyhow!(
             "{what}: a leftover copy of an old file cannot be checked or removed ({kind}), so the interrupted apply was not finished. It is in the vault folder or in the MCP logins folder: look for a file named `.arca-old-<number>` and fix the permissions of the folder that holds it (or the disk problem). Nothing was lost, and this device does not sync until it is fixed; the next cycle finishes it by itself"
         ),
-        // The arca's own text ("take a snapshot first") is false here: the cycle takes the snapshot at its start. The causes: a file edited
-        // after it (the next cycle takes it), a link or a folder where the apply would write (the snapshot skips it, so it stops every
-        // cycle until the person moves it), the arca's own temporary file replaced. The error carries no path, so none is named.
+        // The arca's own text ("take a snapshot first") is false here: the cycle takes a snapshot only when the tip is what the folder
+        // reflects (`arca_sync` before the pull), so after an `apply` that failed here the next cycle takes none, and an edit made while
+        // this one ran is NOT picked up: it stops every cycle until the person puts the file back or moves it out. The same for a link or
+        // a folder where the group has a file (or the reverse) and for a file over the arca's size limit (the snapshot skips it, the apply
+        // still compares it). The arca's temporary file replaced between its two steps is the one passing cause. In `recover` the error
+        // can also come from the path of a folder in the journal, after earlier entries were recovered, so the text claims no state.
+        // The error carries no path, so none is named. Not reproduced by a test of the cycle (no test builds this state).
         EngineError::LocalChanges => anyhow::anyhow!(
-            "{what}: a file this step would change differs on this computer from what the sync expected, or is not an ordinary file (a link or a folder), so nothing was changed there. The next cycle looks again; if it stops here every time, look for a link or a folder where the group has a file"
+            "{what}: this step stopped because a file or folder on this computer differs from what the sync expected (a file edited or removed while the cycle ran, a very large file, or a link, a file or a folder in the place of one of another kind). The next cycle tries again; if it stops here every time, put that file back as it was or move it out of the vault, and this device does not sync until then"
         ),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
@@ -2272,13 +2276,14 @@ mod tests {
     }
 
     /// The arca's own text for `LocalChanges` ("take a snapshot first") is false in the cycle, which takes the snapshot at its start
-    /// (the apply and the `recover` of the cycle both read it). Causes: a file edited after the snapshot (the next cycle takes it), a
-    /// link or a folder where the apply would write (the snapshot skips it, so it stops every cycle), the arca's own temporary file
-    /// replaced (`apply.rs` `commit`). The error carries no path, so the text names none.
+    /// (the apply and the `recover` of the cycle both read it). Causes that repeat every cycle: a file edited or removed while the
+    /// cycle ran (no snapshot is taken while the tip is not what the folder reflects), a link or a folder in the place of a file, a file
+    /// over the size limit; and the arca's own temporary file replaced (`apply.rs` `commit`), which passes. The error carries no path,
+    /// so the text names none, and it claims no state of the folder (the `recover` may have finished earlier entries).
     #[test]
     fn local_changes_in_the_cycle_do_not_tell_the_person_to_take_a_snapshot() {
         let text = |what: &str| {
-            format!("{what}: a file this step would change differs on this computer from what the sync expected, or is not an ordinary file (a link or a folder), so nothing was changed there. The next cycle looks again; if it stops here every time, look for a link or a folder where the group has a file")
+            format!("{what}: this step stopped because a file or folder on this computer differs from what the sync expected (a file edited or removed while the cycle ran, a very large file, or a link, a file or a folder in the place of one of another kind). The next cycle tries again; if it stops here every time, put that file back as it was or move it out of the vault, and this device does not sync until then")
         };
         let wrong: Vec<String> = ["applying what other devices changed to the vault", "finishing an interrupted apply"]
             .iter()
