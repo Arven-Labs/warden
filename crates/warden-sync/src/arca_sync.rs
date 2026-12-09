@@ -2260,9 +2260,29 @@ mod tests {
     /// Any other failure reads as it did before: what the cycle was doing, then the arca's own message.
     #[test]
     fn any_other_failure_keeps_what_the_cycle_was_doing_and_the_arcas_message() {
-        let message = said(EngineError::LocalChanges, "applying");
+        let message = said(EngineError::Rollback, "applying");
         assert!(message.starts_with("applying: "), "{message}");
-        assert!(message.ends_with(&EngineError::LocalChanges.to_string()), "{message}");
+        assert!(message.ends_with(&EngineError::Rollback.to_string()), "{message}");
+    }
+
+    /// The arca's own text for `LocalChanges` ("take a snapshot first") is false in the cycle, which takes the snapshot at its start
+    /// (the apply and the `recover` of the cycle both read it). Causes: a file edited after the snapshot (the next cycle takes it), a
+    /// link or a folder where the apply would write (the snapshot skips it, so it stops every cycle), the arca's own temporary file
+    /// replaced (`apply.rs` `commit`). The error carries no path, so the text names none.
+    #[test]
+    fn local_changes_in_the_cycle_do_not_tell_the_person_to_take_a_snapshot() {
+        let text = |what: &str| {
+            format!("{what}: a file this step would change differs on this computer from what the sync expected, or is not an ordinary file (a link or a folder), so nothing was changed there. The next cycle looks again; if it stops here every time, look for a link or a folder where the group has a file")
+        };
+        let wrong: Vec<String> = ["applying what other devices changed to the vault", "finishing an interrupted apply"]
+            .iter()
+            .filter_map(|what| {
+                let got = said(EngineError::LocalChanges, what);
+                (got != text(what)).then(|| format!("{what}: got {got:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert!(!said(EngineError::LocalChanges, "applying").contains("snapshot"), "no advice that the cycle already followed");
     }
 
     // ---------- turning the mode on after the Pull (`arca_enable_after_pull`) ----------
