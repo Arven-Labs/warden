@@ -2036,6 +2036,11 @@ mod tests {
             EngineError::Object(arca_core::Error::Encrypt),
             EngineError::Object(arca_core::Error::WrongKeyEpoch { found: 2, expected: 1 }),
             EngineError::Object(arca_core::Error::InvalidManifest("too many files")),
+            // The arca raises `ManifestTooLarge` from its precheck (before any blob) and, when the projection and the final list
+            // differ, from the final `seal` (after the blobs): the two are not told apart here, so it stays a stop. The merge variant
+            // is the same error with the text of a merge; nothing here may read either as "nothing was changed".
+            EngineError::Object(arca_core::Error::ManifestTooLarge),
+            EngineError::Object(arca_core::Error::MergedManifestTooLarge),
         ] {
             for first_attempt in [true, false] {
                 let failure = rotation_error_of(may_have_written.clone(), first_attempt);
