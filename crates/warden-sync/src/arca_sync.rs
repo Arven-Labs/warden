@@ -1201,7 +1201,7 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         // read in the code, not reproduced by a test of the cycle. Whether pairing again or swapping
         // sides cures it was not read. The `ManifestTooLarge` of a snapshot keeps the arca's text: there removing files helps. The count over `MAX_FILES` also gets here, as `merge_failure` swaps it for this variant (only the merge: the snapshot keeps the arca's text).
         EngineError::Object(arca_core::Error::MergedManifestTooLarge) => anyhow::anyhow!(
-            "{what}: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and this step applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version (if the two devices never merged before, removing a file the other device also has with the same content does not help); if every device shows this, none can publish a smaller version and it does not clear by itself."
+            "{what}: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and this step applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version; if every device shows this, none can publish a smaller version and it does not clear by itself."
         ),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
