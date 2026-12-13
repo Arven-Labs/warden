@@ -1188,9 +1188,7 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         // the manifest was stored, and the `?` leaves the cycle before the apply and the push, so it claims nothing was sent or applied,
         // never that nothing changed. That is read in the code, not reproduced by a test of the cycle. Whether pairing again or swapping
         // sides cures it was not read. The `ManifestTooLarge` of a snapshot keeps the arca's text: there removing files helps.
-        EngineError::Object(arca_core::Error::MergedManifestTooLarge) => anyhow::anyhow!(
-            "{what}: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version; if every device shows this, none can publish a smaller version and it does not clear by itself."
-        ),
+        other @ EngineError::Object(arca_core::Error::MergedManifestTooLarge) => anyhow::Error::from(other).context(what.to_string()),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
 }
