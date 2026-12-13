@@ -769,7 +769,7 @@ impl SyncEngine {
         let conflicts_dir = conflicts_dir_for(&self.manifest_path);
         create_private_dir(&conflicts_dir)?;
         loop {
-            let (outcome, saved) = engine.merge_with_losers(now_ms, &conflicts_dir, &roots).await.map_err(|e| engine_failure(e, "merging, and keeping the losers of config and secret conflicts"))?;
+            let (outcome, saved) = engine.merge_with_losers(now_ms, &conflicts_dir, &roots).await.map_err(merge_failure)?;
             match outcome {
                 MergeOutcome::Nothing { .. } => break,
                 MergeOutcome::Merged { conflicts, tips_after, .. } => {
@@ -1187,12 +1187,29 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         // The error comes from sealing the merge manifest, AFTER the losers of `config` and `secret` conflicts were saved and BEFORE
         // the manifest was stored, and the `?` leaves the cycle before the apply and the push, so it claims nothing was sent or applied,
         // never that nothing changed. That is read in the code, not reproduced by a test of the cycle. Whether pairing again or swapping
-        // sides cures it was not read. The `ManifestTooLarge` of a snapshot keeps the arca's text: there removing files helps.
+        // sides cures it was not read. The `ManifestTooLarge` of a snapshot keeps the arca's text: there removing files helps. The count over `MAX_FILES` also gets here, as `merge_failure` swaps it for this variant (only the merge: the snapshot keeps the arca's text).
         EngineError::Object(arca_core::Error::MergedManifestTooLarge) => anyhow::anyhow!(
             "{what}: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version; if every device shows this, none can publish a smaller version and it does not clear by itself."
         ),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
+}
+
+/// `engine_failure` for the merge of the cycle (the one caller of `merge_with_losers`).
+///
+/// A merge that goes over `MAX_FILES` reaches here as `InvalidManifest("too many files")`, not as `MergedManifestTooLarge`: the arca
+/// only converts the byte ceiling (`ManifestTooLarge`) when it seals the merged manifest, and `seal` checks the count first, so with
+/// both caps over this is the error the person gets. The count is the likely overflow of a merge (the JSON only passes 64 MiB first
+/// with paths averaging ~480 bytes, an estimate, not measured), so it reads as the same merge text (`engine_failure` has it, "more
+/// files (or longer paths)"). The swap lives here and not in `engine_failure` because the snapshot and the rotation also return
+/// this error, and there the arca's text is true (the person can remove files). It matches the arca's text at the pinned `rev`: the
+/// test makes the error with the arca's own `validate`, so a bump that changes the text breaks it.
+fn merge_failure(error: EngineError) -> anyhow::Error {
+    let error = match error {
+        EngineError::Object(arca_core::Error::InvalidManifest("too many files")) => EngineError::Object(arca_core::Error::MergedManifestTooLarge),
+        other => other,
+    };
+    engine_failure(error, "merging, and keeping the losers of config and secret conflicts")
 }
 
 /// The sync lock could not be taken (another Warden process kept it for the whole wait): nothing was written, and closing that
@@ -2315,6 +2332,73 @@ mod tests {
         assert!(message.starts_with("writing the first manifest: "), "{message}");
         assert!(message.contains(&EngineError::Object(arca_core::Error::ManifestTooLarge).to_string()), "{message}");
         assert!(message.contains("remove files or use shorter relative paths"), "{message}");
+    }
+
+    /// The error of a real manifest over `MAX_FILES`, made by the arca's own `validate` and not by a copied string: a `rev` bump that
+    /// changes its text breaks the tests below instead of leaving the swap in `merge_failure` dead.
+    fn too_many_files_error() -> arca_core::Error {
+        use arca_core::manifest::{Class, MAX_FILES};
+        let entry = |i: usize| FileEntry {
+            path: format!("{i:06}.md"),
+            class: Class::Vault,
+            blob: Hash32([0xAA; 32]),
+            size: 1,
+            sha256: Hash32([0xBB; 32]),
+        };
+        let manifest = Manifest {
+            format_version: arca_core::FORMAT_VERSION as u16,
+            key_epoch: 1,
+            base_version: None,
+            merged_from: vec![],
+            counter: 1,
+            device: "disp-a".to_string(),
+            created_at: 1_793_455_331_000,
+            files: (0..=MAX_FILES).map(entry).collect(),
+        };
+        assert_eq!(manifest.files.len(), MAX_FILES + 1);
+        let error = manifest.validate().unwrap_err();
+        assert!(matches!(error, arca_core::Error::InvalidManifest(_)), "{error:?}");
+        error
+    }
+
+    /// The count over `MAX_FILES` is the likely way a merge overflows (the 64 MiB of JSON only comes first with paths averaging
+    /// ~480 bytes), and `seal` checks the count BEFORE the bytes, so with both caps over it is the one the person sees. It reads as the
+    /// merge text of `MergedManifestTooLarge`, not as the arca's generic "invalid manifest: too many files" (twice, with the chain).
+    #[test]
+    fn a_merge_over_the_file_count_says_the_merge_text_and_not_the_generic_one() {
+        let swapped = format!("{:#}", merge_failure(EngineError::Object(too_many_files_error())));
+        let merged = said(EngineError::Object(arca_core::Error::MergedManifestTooLarge), "merging, and keeping the losers of config and secret conflicts");
+        assert_eq!(swapped, merged);
+        assert!(swapped.starts_with("merging, and keeping the losers of config and secret conflicts: "), "{swapped}");
+        assert!(!swapped.contains("too many files"), "{swapped}");
+    }
+
+    /// Outside the merge (the snapshot, the rotation) the same count error keeps the arca's text: there the person can remove files.
+    #[test]
+    fn the_file_count_error_outside_a_merge_keeps_the_arcas_text() {
+        let message = said(EngineError::Object(too_many_files_error()), "writing the first arca manifest");
+        assert!(message.starts_with("writing the first arca manifest: "), "{message}");
+        assert!(message.contains("too many files"), "{message}");
+        assert!(!message.contains("could not be merged"), "{message}");
+    }
+
+    /// Only the count is swapped: another invalid manifest in the merge (here the case-fold collision) stays generic.
+    #[test]
+    fn another_invalid_manifest_in_a_merge_stays_generic() {
+        let message = format!("{:#}", merge_failure(EngineError::Object(arca_core::Error::InvalidManifest("paths differ only by case"))));
+        assert!(message.starts_with("merging, and keeping the losers of config and secret conflicts: "), "{message}");
+        assert!(message.contains("paths differ only by case"), "{message}");
+        assert!(!message.contains("could not be merged"), "{message}");
+    }
+
+    /// The error by bytes goes through `merge_failure` with the same merge text it has through `engine_failure` (the #496 test fixes
+    /// the whole text).
+    #[test]
+    fn a_merge_over_the_json_ceiling_keeps_the_merge_text_through_merge_failure() {
+        let through = format!("{:#}", merge_failure(EngineError::Object(arca_core::Error::MergedManifestTooLarge)));
+        let direct = said(EngineError::Object(arca_core::Error::MergedManifestTooLarge), "merging, and keeping the losers of config and secret conflicts");
+        assert_eq!(through, direct);
+        assert!(through.contains("could not be merged"), "{through}");
     }
 
     /// The arca's own text for `LocalChanges` ("take a snapshot first") is false in the cycle, which takes the snapshot at its start
