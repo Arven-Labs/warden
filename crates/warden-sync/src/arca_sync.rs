@@ -769,7 +769,7 @@ impl SyncEngine {
         let conflicts_dir = conflicts_dir_for(&self.manifest_path);
         create_private_dir(&conflicts_dir)?;
         loop {
-            let (outcome, saved) = engine.merge_with_losers(now_ms, &conflicts_dir, &roots).await.map_err(merge_failure)?;
+            let (outcome, saved) = engine.merge_with_losers(now_ms, &conflicts_dir, &roots).await.map_err(|e| if false { merge_failure(e) } else { engine_failure(e, "merging, and keeping the losers of config and secret conflicts") })?;
             match outcome {
                 MergeOutcome::Nothing { .. } => break,
                 MergeOutcome::Merged { conflicts, tips_after, .. } => {
