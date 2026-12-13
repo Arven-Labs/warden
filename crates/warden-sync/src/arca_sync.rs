@@ -1244,6 +1244,7 @@ fn rotation_error_of(error: EngineError, first_attempt: bool) -> crate::arca_rot
         // this call wrote nothing. On a resume an earlier attempt may have published the new epoch (the folder was edited in between),
         // so there it stays a stop (`Failed`, which the screens answer with "resume with the same 24 words"), with the remedy kept.
         EngineError::OverlappingRoots { .. } | EngineError::ParentDirInRoot { .. } => (first_attempt, Some(Remedy::NeedsRepair)),
+        EngineError::Object(arca_core::Error::MergedManifestTooLarge) => (true, Some(Remedy::NeedsRepair)),
         EngineError::ClassEmptied { .. } => (false, Some(Remedy::ClassEmptied)),
         _ => (false, None),
     };
