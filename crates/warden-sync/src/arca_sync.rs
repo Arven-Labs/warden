@@ -2280,6 +2280,31 @@ mod tests {
         assert!(message.ends_with(&EngineError::Rollback.to_string()), "{message}");
     }
 
+    /// The arca's own text for `MergedManifestTooLarge` ("this needs a smaller vault on one of the devices") promises a way out the
+    /// cycle does not offer: it takes a snapshot only when there is one tip and it is what the folder reflects, so with two tips in
+    /// the store (the case that reaches the merge) no device publishes a smaller vault, and deleting files changes nothing. The text
+    /// says only what the code proves. The error comes from sealing the merge manifest, after the losers of login conflicts were
+    /// saved and before the manifest was stored, so it claims the merge was not stored or sent, never that nothing changed.
+    #[test]
+    fn a_merge_that_is_too_large_says_why_and_promises_no_way_out() {
+        let message = said(EngineError::Object(arca_core::Error::MergedManifestTooLarge), "merging");
+        assert_eq!(
+            message,
+            "merging: the versions of this device and of another one list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; the merge was not stored or sent. Each cycle stops here again while the same two versions are in the store."
+        );
+        assert!(!message.contains("smaller vault"), "{message}");
+        assert!(!message.contains("remove files"), "{message}");
+    }
+
+    /// The snapshot's `ManifestTooLarge` keeps the arca's text: there the person can act (the snapshot is of this device's own folder).
+    #[test]
+    fn a_snapshot_that_is_too_large_keeps_the_arcas_text_that_says_to_remove_files() {
+        let message = said(EngineError::Object(arca_core::Error::ManifestTooLarge), "writing the first manifest");
+        assert!(message.starts_with("writing the first manifest: "), "{message}");
+        assert!(message.ends_with(&EngineError::Object(arca_core::Error::ManifestTooLarge).to_string()), "{message}");
+        assert!(message.contains("remove files or use shorter relative paths"), "{message}");
+    }
+
     /// The arca's own text for `LocalChanges` ("take a snapshot first") is false in the cycle, which takes the snapshot at its start
     /// (the apply and the `recover` of the cycle both read it). Causes that repeat every cycle: a file edited or removed while the
     /// cycle ran (no snapshot is taken while the tip is not what the folder reflects), a link or a folder in the place of a file, a file
