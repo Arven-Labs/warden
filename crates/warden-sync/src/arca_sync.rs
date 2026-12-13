@@ -1176,6 +1176,15 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         EngineError::LocalChanges => anyhow::anyhow!(
             "{what}: this step stopped because a file or folder on this computer differs from what the sync expected (a file edited or removed while the cycle ran, a very large file, or a link, a file or a folder in the place of one of another kind). The next cycle tries again; if it stops here every time, copy any edit you made to that file somewhere else first (it is lost when the file goes back), then put the file back as it was or move it out of the vault, and this device does not sync until then"
         ),
+        // The arca's own text ("this needs a smaller vault on one of the devices") promises a way out the cycle does not offer: it takes a
+        // snapshot only when there is one tip and it is what the folder reflects, so with the two tips that reach the merge no device
+        // publishes a smaller vault, and deleting files changes nothing (the merge only joins manifests). The error comes from sealing
+        // the merge manifest, AFTER the losers of login conflicts were saved and BEFORE the manifest was stored, so the text says the
+        // merge was not stored or sent and never that nothing changed. It promises no way out: none was found in the app (whether pairing
+        // again or swapping sides cures it was not read). The `ManifestTooLarge` of a snapshot keeps the arca's text: there removing files helps.
+        EngineError::Object(arca_core::Error::MergedManifestTooLarge) => anyhow::anyhow!(
+            "{what}: the versions of this device and of another one list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; the merge was not stored or sent. Each cycle stops here again while the same two versions are in the store."
+        ),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
 }
