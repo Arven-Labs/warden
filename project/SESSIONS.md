@@ -6,6 +6,18 @@
 
 ---
 
+### 2026-12-13 — O `rev` do `arca-core` sobe de `445f405` para `c2f5032` (arca#410 a #492; warden#493, este PR)
+
+- **Pedido**: "o pin do warden", a pendência que o arca deixou ao tipar `ManifestTooLarge` (arca#492, P-45 (3) item 4). Plan mode aprovado. Sessão individual.
+- **O que li**: `git diff 445f405..origin/main` do arca (20 commits; API pública nova: só as variantes `Error::ManifestTooLarge` e `Error::MergedManifestTooLarge`, o resto é `pub(crate)`; `arca-core/Cargo.toml` sem mudança); no Warden, `arca_sync.rs` (`engine_failure`, `rotation_error_of`, o `scan_class_with` da linha 387, `list_kept`), `ci.yml`, `windows-check.yml` e os registros de warden#468 e #487 (o modelo).
+- **#493 (bump)**: `rev` nos 4 `Cargo.toml` (`warden-sync`, `warden-server` x2, `desktop/src-tauri`) e **1 linha** do `Cargo.lock` (o `source` do `arca-core`), editada à mão: o `serde` 1.0.230 já estava no lock e o `arca-core` não ganhou nem perdeu dependência. CI `CI` verde no `fa432ab` (run `49114600116`, 7 checks); `windows-check` por `workflow_dispatch` na branch, `success` (run `49114604505`, `headSha fa432ab`: compila o ramo não-Unix novo do `dirfd.rs`, que o CI do arca não compila).
+- **Teste (caracterização, verde de primeira, não conta entre os "que falharam")**: 2 casos novos em `only_the_errors_begin_epoch_returns_before_its_first_write_are_refusals`: `Object(ManifestTooLarge)` e `Object(MergedManifestTooLarge)` ficam `Failed` sem `Remedy`. Não há rodada vermelha (a variante não existe antes do bump: E0599). CI verde no `82b3517` (run `49116098131`, o commit base das mutações).
+- **Decisão**: o Warden **não** usa a variante nova para classificar a rotação. `ManifestTooLarge` sai da pré-checagem (antes de qualquer blob) e, no caso raro de a projeção divergir, do `seal` final (depois dos blobs); o Warden não distingue os dois, então o `_ => (false, None)` (`Failed`) é o certo.
+- **Auditoria (`security-auditor`, só leitura, sem build)**: nenhum crítico. Achados e conferências no P190. `Cargo.lock` e dependências conferidos por leitura (`git diff 445f405..c2f5032 -- crates/arca-core/Cargo.toml Cargo.toml` vazio).
+- **Mutações (2, #494 e #495, fechadas)**: M1 braço `Object(ManifestTooLarge) => (true, Some(NeedsRepair))` (run `49117360556`, `f81a4df`) e M2 o mesmo para `MergedManifestTooLarge` (run `49117371483`, `b05b975`). As duas derrubaram **só** `arca_sync::tests::only_the_errors_begin_epoch_returns_before_its_first_write_are_refusals`, como previsto (o `grep` das variantes no Warden dava 0 fora do teste novo).
+- **Não verificado**: nada foi compilado nem rodado na VM; celular e CLI (li só o desktop e o `warden-sync`); EMFILE (o scan do arca passa de ~3 para até 34 descritores abertos; não sei se algum processo do Warden roda perto do `ulimit -n`); macOS; o `.msi` (só `cargo check`, não o empacotamento do `build.yml`).
+- **Em aberto, suas**: mesclar o #493; o texto de `MergedManifestTooLarge` no Warden e o `NotFound` do scan (P190); o texto de `LocalChanges` e o item (d), do #487.
+
 ### 2026-12-09 (3) — O site mãe é o repo `arven`, não o `warden/site` (só docs, este PR)
 
 - **Pedido**: revisão entre projetos, 1ª mensagem da sessão do workspace, ponto 3: três repos diziam ser dono de conta, planos e cobrança (`arven`, `warden/site` e `truthid/site`). Decisão do dono: **o `arven` é o único dono** (ADR 0008 dele, mesmo dia). Plan mode aprovado; só markdown, nada de código.
