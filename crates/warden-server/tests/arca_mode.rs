@@ -16,6 +16,7 @@ use arca_core::engine::{Engine, Roots, Snapshot};
 use arca_core::hub::HubStore;
 use arca_core::manifest::Class;
 use arca_core::manifest::Hash32;
+use arca_core::manifest::MAX_FILES;
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::state::DeviceState;
 use arca_core::store::BlobStore;
@@ -2576,4 +2577,48 @@ async fn the_stranded_device_is_checked_before_any_offer_is_published() {
     assert!(matches!(result, Err(KeySwapError::NotInArcaMode)), "{result:?}");
     assert!(!new.engine.is_initialized());
     assert!(list_offers(&watcher).await.unwrap().is_empty(), "no offer was published");
+}
+
+/// MEDIÇÃO DESCARTÁVEL (NÃO MESCLAR): dois manifests irmãos do aceito, `x` com `x_files` caminhos e `y` com `y_files`, todos citando o
+/// blob do `note.md`, gravados no store local de `a`. Devolve o tempo de montagem e as premissas.
+async fn measure_two_sibling_tips(a: &Device, key: [u8; 32], x_files: usize, y_files: usize) -> String {
+    let started = std::time::Instant::now();
+    let keys = EpochKeys::derive(&VaultKey::from_bytes(key), 0);
+    let accepted = arca_view(a, key).heads().await.unwrap().tips.remove(0);
+    let store = DiskStore::open(store_path_for(&a.manifest)).unwrap();
+    let mut json_bytes = Vec::new();
+    for (device, prefix, count) in [("peer-x", "x", x_files), ("peer-y", "y", y_files)] {
+        let mut tip = accepted.manifest.clone();
+        tip.base_version = Some(Hash32(accepted.id.hash));
+        tip.counter = accepted.manifest.counter + 1;
+        tip.device = device.to_string();
+        tip.created_at = 3;
+        tip.files = (0..count)
+            .map(|i| {
+                let mut entry = accepted.manifest.files[0].clone();
+                entry.path = format!("{prefix}/{i:05}");
+                entry
+            })
+            .collect();
+        let sealed = tip.seal(&keys).unwrap();
+        json_bytes.push(sealed.bytes.len());
+        store.put(&sealed.id, &sealed.bytes).await.unwrap();
+    }
+    format!("montagem {:?}; bytes cifrados das pontas {json_bytes:?}; arquivos {}", started.elapsed(), x_files + y_files)
+}
+
+#[tokio::test]
+async fn medicao_do_ciclo_com_a_fusao_acima_da_contagem() {
+    let hub = hub().await;
+    let (a, key) = synced_device(&hub, "a-count").await;
+    let assembled = measure_two_sibling_tips(&a, key, MAX_FILES / 2 + 1, MAX_FILES / 2).await;
+    let tips = arca_view(&a, key).heads().await.unwrap().tips.len();
+
+    let started = std::time::Instant::now();
+    let result = a.engine.arca_sync(&hub.store("dev-a-count"), 10).await;
+    let cycle = started.elapsed();
+    let vault = files(&a.vault);
+
+    // MEDIÇÃO: o job fica vermelho de propósito para o log trazer os números (o `cargo test` esconde a saída de um teste verde).
+    panic!("MEDIÇÃO: {assembled}; pontas no store antes do ciclo {tips}; ciclo {cycle:?}; erro {:?}; cofre depois {vault:?}", result.map(|_| ()).map_err(|e| format!("{e:#}")));
 }
