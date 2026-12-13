@@ -1209,7 +1209,7 @@ fn merge_failure(error: EngineError) -> anyhow::Error {
         EngineError::Object(arca_core::Error::InvalidManifest("too many files")) => EngineError::Object(arca_core::Error::MergedManifestTooLarge),
         other => other,
     };
-    engine_failure(error, "merging, and keeping the losers of config and secret conflicts")
+    engine_failure(error, "merging")
 }
 
 /// The sync lock could not be taken (another Warden process kept it for the whole wait): nothing was written, and closing that
