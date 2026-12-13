@@ -2321,7 +2321,7 @@ mod tests {
         let message = said(EngineError::Object(arca_core::Error::MergedManifestTooLarge), "merging");
         assert_eq!(
             message,
-            "merging: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version; if every device shows this, none can publish a smaller version and it does not clear by itself."
+            "merging: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this step sent nothing and applied nothing. If another device is still syncing, removing files that exist only on it can let a later cycle merge its newer version; if every device shows this, none can publish a smaller version and it does not clear by itself."
         );
     }
 
