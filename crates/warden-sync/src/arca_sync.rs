@@ -1196,7 +1196,19 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
 }
 
 /// `engine_failure` for the merge of the cycle (the one caller of `merge_with_losers`).
+///
+/// A merge that goes over `MAX_FILES` reaches here as `InvalidManifest("too many files")`, not as `MergedManifestTooLarge`: the arca
+/// only converts the byte ceiling (`ManifestTooLarge`) when it seals the merged manifest, and `seal` checks the count first, so with
+/// both caps over this is the error the person gets. The count is the likely overflow of a merge (the JSON only passes 64 MiB first
+/// with paths averaging ~480 bytes, an estimate, not measured), so it reads as the same merge text (`engine_failure` has it, "more
+/// files (or longer paths)"). The swap lives here and not in `engine_failure` because the snapshot and the rotation also return
+/// this error, and there the arca's text is true (the person can remove files). It matches the arca's text at the pinned `rev`: the
+/// test makes the error with the arca's own `validate`, so a bump that changes the text breaks it.
 fn merge_failure(error: EngineError) -> anyhow::Error {
+    let error = match error {
+        EngineError::Object(arca_core::Error::InvalidManifest("too many files")) => EngineError::Object(arca_core::Error::MergedManifestTooLarge),
+        other => other,
+    };
     engine_failure(error, "merging, and keeping the losers of config and secret conflicts")
 }
 
