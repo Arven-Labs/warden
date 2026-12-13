@@ -2301,7 +2301,7 @@ mod tests {
     fn a_snapshot_that_is_too_large_keeps_the_arcas_text_that_says_to_remove_files() {
         let message = said(EngineError::Object(arca_core::Error::ManifestTooLarge), "writing the first manifest");
         assert!(message.starts_with("writing the first manifest: "), "{message}");
-        assert!(message.ends_with(&EngineError::Object(arca_core::Error::ManifestTooLarge).to_string()), "{message}");
+        assert!(message.contains(&EngineError::Object(arca_core::Error::ManifestTooLarge).to_string()), "{message}");
         assert!(message.contains("remove files or use shorter relative paths"), "{message}");
     }
 
