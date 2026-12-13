@@ -1176,14 +1176,16 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         EngineError::LocalChanges => anyhow::anyhow!(
             "{what}: this step stopped because a file or folder on this computer differs from what the sync expected (a file edited or removed while the cycle ran, a very large file, or a link, a file or a folder in the place of one of another kind). The next cycle tries again; if it stops here every time, copy any edit you made to that file somewhere else first (it is lost when the file goes back), then put the file back as it was or move it out of the vault, and this device does not sync until then"
         ),
-        // The arca's own text ("this needs a smaller vault on one of the devices") promises a way out the cycle does not offer: it takes a
-        // snapshot only when there is one tip and it is what the folder reflects, so with the two tips that reach the merge no device
-        // publishes a smaller vault, and deleting files changes nothing (the merge only joins manifests). The error comes from sealing
-        // the merge manifest, AFTER the losers of login conflicts were saved and BEFORE the manifest was stored, so the text says the
-        // merge was not stored or sent and never that nothing changed. It promises no way out: none was found in the app (whether pairing
-        // again or swapping sides cures it was not read). The `ManifestTooLarge` of a snapshot keeps the arca's text: there removing files helps.
+        // The arca's own text ("this needs a smaller vault on one of the devices") is right only when some device still publishes: the
+        // cycle takes a snapshot only when there is one tip and it is what the folder reflects, so a device that keeps syncing (its new
+        // version covers the old tip) can shrink the vault, and the next merge takes that newer version. When every device is stuck
+        // with two tips (they pushed before pulling each other) nobody snapshots and it does not clear by itself. The text says both.
+        // The error comes from sealing the merge manifest, AFTER the losers of `config` and `secret` conflicts were saved and BEFORE
+        // the manifest was stored, and the `?` leaves the cycle before the apply and the push, so it claims nothing was sent or applied,
+        // never that nothing changed. That is read in the code, not reproduced by a test of the cycle. Whether pairing again or swapping
+        // sides cures it was not read. The `ManifestTooLarge` of a snapshot keeps the arca's text: there removing files helps.
         EngineError::Object(arca_core::Error::MergedManifestTooLarge) => anyhow::anyhow!(
-            "{what}: the versions of this device and of another one list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; the merge was not stored or sent. Each cycle stops here again while the same two versions are in the store."
+            "{what}: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version; if every device shows this, none can publish a smaller version and it does not clear by itself."
         ),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
@@ -2289,20 +2291,17 @@ mod tests {
         assert!(message.ends_with(&EngineError::Rollback.to_string()), "{message}");
     }
 
-    /// The arca's own text for `MergedManifestTooLarge` ("this needs a smaller vault on one of the devices") promises a way out the
-    /// cycle does not offer: it takes a snapshot only when there is one tip and it is what the folder reflects, so with two tips in
-    /// the store (the case that reaches the merge) no device publishes a smaller vault, and deleting files changes nothing. The text
-    /// says only what the code proves. The error comes from sealing the merge manifest, after the losers of login conflicts were
-    /// saved and before the manifest was stored, so it claims the merge was not stored or sent, never that nothing changed.
+    /// The arca's own text for `MergedManifestTooLarge` ("this needs a smaller vault on one of the devices") holds only while some
+    /// device still publishes; with every device stuck on two tips nobody takes a snapshot. The text names the cause, says the cycle
+    /// sent and applied nothing (the error leaves the cycle before both; the losers of `config` and `secret` conflicts may already be
+    /// saved, so it never says nothing changed), and gives the way out only as a condition. Read in the code, not run by a cycle test.
     #[test]
-    fn a_merge_that_is_too_large_says_why_and_promises_no_way_out() {
+    fn a_merge_that_is_too_large_says_why_and_gives_the_way_out_only_as_a_condition() {
         let message = said(EngineError::Object(arca_core::Error::MergedManifestTooLarge), "merging");
         assert_eq!(
             message,
-            "merging: the versions of this device and of another one list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; the merge was not stored or sent. Each cycle stops here again while the same two versions are in the store."
+            "merging: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version; if every device shows this, none can publish a smaller version and it does not clear by itself."
         );
-        assert!(!message.contains("smaller vault"), "{message}");
-        assert!(!message.contains("remove files"), "{message}");
     }
 
     /// The snapshot's `ManifestTooLarge` keeps the arca's text: there the person can act (the snapshot is of this device's own folder).
