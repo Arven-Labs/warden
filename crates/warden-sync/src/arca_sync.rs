@@ -1182,14 +1182,17 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         // the first two by `(counter, hash)`). When every device is stuck with two tips (they pushed before pulling each other) nobody
         // snapshots and it does not clear by itself. The text says both. LIMIT, read not run: when the two versions have no common
         // ancestor (the first merge between two devices, root against root) the merge is the union, so removing a file that the stuck
-        // device also has does not shrink it and the file comes back; only what exists on the syncing device alone helps. With 3+ tips
+        // device also has does not shrink it and the file comes back; only what exists on the syncing device alone helps, which is why
+        // the text says "files that exist only on it" (true with or without an ancestor). With 3+ tips
         // the merges of the same cycle that succeeded were stored locally and advanced the state (nothing sent or applied from them).
         // The error comes from sealing the merge manifest, AFTER the losers of `config` and `secret` conflicts were saved and BEFORE
         // the manifest was stored, and the `?` leaves the cycle before the apply and the push, so it claims nothing was sent or applied,
-        // never that nothing changed. That is read in the code, not reproduced by a test of the cycle. Whether pairing again or swapping
+        // never that nothing changed. "This step" is the merge named in the prefix: the `recover` at the start of the cycle can finish
+        // an interrupted apply before it (`arca` `engine.rs` `recover`), so "this cycle applied nothing" would not be literal. That is
+        // read in the code, not reproduced by a test of the cycle. Whether pairing again or swapping
         // sides cures it was not read. The `ManifestTooLarge` of a snapshot keeps the arca's text: there removing files helps. The count over `MAX_FILES` also gets here, as `merge_failure` swaps it for this variant (only the merge: the snapshot keeps the arca's text).
         EngineError::Object(arca_core::Error::MergedManifestTooLarge) => anyhow::anyhow!(
-            "{what}: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version; if every device shows this, none can publish a smaller version and it does not clear by itself."
+            "{what}: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this step sent nothing and applied nothing. If another device is still syncing, removing files that exist only on it can let a later cycle merge its newer version; if every device shows this, none can publish a smaller version and it does not clear by itself."
         ),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
@@ -2313,7 +2316,7 @@ mod tests {
     }
 
     /// The arca's own text for `MergedManifestTooLarge` ("this needs a smaller vault on one of the devices") holds only while some
-    /// device still publishes; with every device stuck on two tips nobody takes a snapshot. The text names the cause, says the cycle
+    /// device still publishes; with every device stuck on two tips nobody takes a snapshot. The text names the cause, says this step
     /// sent and applied nothing (the error leaves the cycle before both; the losers of `config` and `secret` conflicts may already be
     /// saved, so it never says nothing changed), and gives the way out only as a condition. Read in the code, not run by a cycle test.
     #[test]
