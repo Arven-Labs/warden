@@ -1191,6 +1191,7 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         EngineError::Object(arca_core::Error::MergedManifestTooLarge) => anyhow::anyhow!(
             "{what}: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version; if every device shows this, none can publish a smaller version and it does not clear by itself."
         ),
+        EngineError::Object(arca_core::Error::InvalidManifest("too many files")) => engine_failure(EngineError::Object(arca_core::Error::MergedManifestTooLarge), what),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
 }
