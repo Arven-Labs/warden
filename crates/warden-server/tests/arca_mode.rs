@@ -2581,12 +2581,16 @@ async fn the_stranded_device_is_checked_before_any_offer_is_published() {
 
 /// Two tips that both descend from the manifest `a` accepted, with `x_files` and `y_files` paths of their own (`x/00000`, `y/00000`),
 /// every entry citing the blob of `note.md` (the merge only asks the store whether each cited blob is there). Made by hand and put
-/// in the local store, as a peer's would be after the pull. Returns the size of the larger sealed tip.
-async fn put_two_sibling_tips(a: &Device, key: [u8; 32], x_files: usize, y_files: usize) -> usize {
+/// in the local store, as a peer's would be after the pull. Returns the size of the larger sealed tip and the ids of the two tips.
+async fn put_two_sibling_tips(a: &Device, key: [u8; 32], x_files: usize, y_files: usize) -> (usize, Vec<ObjectId>) {
     let keys = EpochKeys::derive(&VaultKey::from_bytes(key), 0);
-    let accepted = arca_view(a, key).heads().await.unwrap().tips.remove(0);
+    let mut heads = arca_view(a, key).heads().await.unwrap();
+    assert_eq!(heads.tips.len(), 1, "the device starts from one accepted manifest");
+    let accepted = heads.tips.remove(0);
     let store = DiskStore::open(store_path_for(&a.manifest)).unwrap();
-    let mut largest = 0;
+    // wide enough for the largest index, so the paths stay in strict order whatever `MAX_FILES` becomes
+    let width = MAX_FILES.to_string().len();
+    let (mut largest, mut ids) = (0, Vec::new());
     for (device, prefix, count) in [("peer-x", "x", x_files), ("peer-y", "y", y_files)] {
         let mut tip = accepted.manifest.clone();
         tip.base_version = Some(Hash32(accepted.id.hash));
@@ -2596,31 +2600,37 @@ async fn put_two_sibling_tips(a: &Device, key: [u8; 32], x_files: usize, y_files
         tip.files = (0..count)
             .map(|i| {
                 let mut entry = accepted.manifest.files[0].clone();
-                entry.path = format!("{prefix}/{i:05}");
+                entry.path = format!("{prefix}/{i:0width$}");
                 entry
             })
             .collect();
         let sealed = tip.seal(&keys).unwrap();
         largest = largest.max(sealed.bytes.len());
         store.put(&sealed.id, &sealed.bytes).await.unwrap();
+        ids.push(sealed.id);
     }
-    largest
+    (largest, ids)
 }
 
 /// The wiring of the merge in the cycle (`arca_sync.rs`, the `map_err` of `merge_with_losers`): two tips that each fit but together
 /// have one file over `MAX_FILES`. The arca reports this as `InvalidManifest("too many files")`, not as the merge's own error, and
 /// the cycle has to show the merge text, not the generic one with the arca's sentence twice. The unit tests of `merge_failure` prove
-/// the swap on the error `validate()` returns; this proves the cycle sends the merge's error through it. The snapshot, the first
-/// manifest and the new epoch also call `engine_failure` and are not covered here. Characterization, green on the first run: no
-/// assertion fails without the swap on the skeleton; the mutations in the PR are the proof. Measured in CI (#506, closed): ~5 s to
-/// put the tips and ~11 s for the cycle.
+/// the swap on the error `validate()` returns; this proves the cycle sends the merge's error through it. The other points that
+/// seal a manifest (the snapshot, the first manifest, the new epoch) also go through `engine_failure` and are not covered here.
+/// Characterization: the swap is already on `main` (#501), so there is no red round; the proof is the mutations (the wiring of the
+/// merge in the cycle is caught only here). Cost, measured in CI: about 30 s of wall time for the whole test (the arca opens ~9 MB
+/// manifests several times, in debug).
 #[tokio::test]
-async fn a_cycle_whose_merge_goes_over_the_file_count_says_the_merge_text_and_changes_nothing() {
+async fn a_cycle_whose_merge_goes_over_the_file_count_says_the_merge_text_and_sends_nothing() {
     let hub = hub().await;
     let (a, key) = synced_device(&hub, "a-count").await;
-    let largest = put_two_sibling_tips(&a, key, MAX_FILES / 2 + 1, MAX_FILES / 2).await;
-    // Premises: two tips to merge, and what overflows is the COUNT (the merge text is the same for bytes): each sealed tip is far
-    // below the size ceiling, even doubled.
+    // one file over the ceiling, whatever its parity
+    let (x_files, y_files) = (MAX_FILES - MAX_FILES / 2 + 1, MAX_FILES / 2);
+    assert_eq!(x_files + y_files, MAX_FILES + 1, "the two tips together have one file over the ceiling");
+    let (largest, tips) = put_two_sibling_tips(&a, key, x_files, y_files).await;
+    // Premises: two tips to merge, and what overflows is the COUNT (the merge text is the same for bytes). The arca checks the count
+    // before the bytes today; the size premise keeps the test honest if a new arca reorders them: each sealed tip is far below the
+    // ceiling, even doubled.
     assert_eq!(arca_view(&a, key).heads().await.unwrap().tips.len(), 2, "two tips are waiting to be merged");
     assert!(2 * largest < MAX_MANIFEST_JSON_BYTES, "the merge is under the size ceiling, so only the count can overflow: {largest}");
     let before = files(&a.vault);
@@ -2637,4 +2647,9 @@ async fn a_cycle_whose_merge_goes_over_the_file_count_says_the_merge_text_and_ch
     );
     assert_eq!(files(&a.vault), before, "nothing was applied to the vault");
     assert_eq!(arca_view(&a, key).heads().await.unwrap().tips.len(), 2, "no merge manifest was stored: the two tips are still there");
+    // "sent nothing" is what the text tells the person: the hub has neither tip (only the manifest `a` pushed before)
+    let on_the_hub = hub.store("dev-a-count");
+    for tip in &tips {
+        assert!(!on_the_hub.has(tip).await.unwrap(), "the cycle failed before the push, so the hub has no tip of the merge");
+    }
 }
