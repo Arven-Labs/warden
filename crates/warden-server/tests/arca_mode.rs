@@ -2641,9 +2641,10 @@ async fn a_cycle_whose_merge_goes_over_the_file_count_says_the_merge_text_and_se
     assert_eq!(
         format!("{error:#}"),
         "merging, and keeping the losers of config and secret conflicts: two versions in the store list, together, more files (or longer \
-         paths) than one manifest can hold, so they could not be merged; this step sent nothing and applied nothing. If another device is \
-         still syncing, removing files that exist only on it can let a later cycle merge its newer version; if every device shows this, \
-         none can publish a smaller version and it does not clear by itself."
+         paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and this step applied nothing. If another device \
+         is still syncing, removing files on it can let a later cycle merge its newer version (if the two devices never merged before, \
+         only files that exist only on it help); if every device shows this, none can publish a smaller version and it does not clear \
+         by itself."
     );
     assert_eq!(files(&a.vault), before, "nothing was applied to the vault");
     assert_eq!(arca_view(&a, key).heads().await.unwrap().tips.len(), 2, "no merge manifest was stored: the two tips are still there");
