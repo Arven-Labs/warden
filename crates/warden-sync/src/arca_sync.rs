@@ -768,6 +768,7 @@ impl SyncEngine {
         // BEFORE it stores the merge manifest, so a refused folder stops the merge and the next cycle still sees the conflict (M-1).
         let conflicts_dir = conflicts_dir_for(&self.manifest_path);
         create_private_dir(&conflicts_dir)?;
+        let _ = engine.push(hub).await;
         loop {
             let (outcome, saved) = engine.merge_with_losers(now_ms, &conflicts_dir, &roots).await.map_err(merge_failure)?;
             match outcome {
