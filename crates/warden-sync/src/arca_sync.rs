@@ -1187,7 +1187,7 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         // The error comes from sealing the merge manifest, AFTER the losers of `config` and `secret` conflicts were saved and BEFORE
         // the manifest was stored, and the `?` leaves the cycle before the apply and the push, so it claims nothing was sent or applied,
         // never that nothing changed. That is read in the code, not reproduced by a test of the cycle. Whether pairing again or swapping
-        // sides cures it was not read. The `ManifestTooLarge` of a snapshot keeps the arca's text: there removing files helps.
+        // sides cures it was not read. The `ManifestTooLarge` of a snapshot keeps the arca's text: there removing files helps. The count over `MAX_FILES` also gets here, as `merge_failure` swaps it for this variant (only the merge: the snapshot keeps the arca's text).
         EngineError::Object(arca_core::Error::MergedManifestTooLarge) => anyhow::anyhow!(
             "{what}: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version; if every device shows this, none can publish a smaller version and it does not clear by itself."
         ),
@@ -2376,8 +2376,8 @@ mod tests {
     /// Outside the merge (the snapshot, the rotation) the same count error keeps the arca's text: there the person can remove files.
     #[test]
     fn the_file_count_error_outside_a_merge_keeps_the_arcas_text() {
-        let message = said(EngineError::Object(too_many_files_error()), "writing the first manifest");
-        assert!(message.starts_with("writing the first manifest: "), "{message}");
+        let message = said(EngineError::Object(too_many_files_error()), "writing the first arca manifest");
+        assert!(message.starts_with("writing the first arca manifest: "), "{message}");
         assert!(message.contains("too many files"), "{message}");
         assert!(!message.contains("could not be merged"), "{message}");
     }
