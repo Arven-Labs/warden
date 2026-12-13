@@ -1206,7 +1206,7 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
 /// test makes the error with the arca's own `validate`, so a bump that changes the text breaks it.
 fn merge_failure(error: EngineError) -> anyhow::Error {
     let error = match error {
-        EngineError::Object(arca_core::Error::InvalidManifest("too many files")) => EngineError::Object(arca_core::Error::MergedManifestTooLarge),
+        EngineError::Object(arca_core::Error::InvalidManifest("too many file")) => EngineError::Object(arca_core::Error::MergedManifestTooLarge),
         other => other,
     };
     engine_failure(error, "merging, and keeping the losers of config and secret conflicts")
