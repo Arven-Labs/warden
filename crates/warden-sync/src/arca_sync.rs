@@ -1178,8 +1178,12 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         ),
         // The arca's own text ("this needs a smaller vault on one of the devices") is right only when some device still publishes: the
         // cycle takes a snapshot only when there is one tip and it is what the folder reflects, so a device that keeps syncing (its new
-        // version covers the old tip) can shrink the vault, and the next merge takes that newer version. When every device is stuck
-        // with two tips (they pushed before pulling each other) nobody snapshots and it does not clear by itself. The text says both.
+        // version covers the old tip) can shrink the vault, and a later merge can take that newer version (with 3+ tips the merge takes
+        // the first two by `(counter, hash)`). When every device is stuck with two tips (they pushed before pulling each other) nobody
+        // snapshots and it does not clear by itself. The text says both. LIMIT, read not run: when the two versions have no common
+        // ancestor (the first merge between two devices, root against root) the merge is the union, so removing a file that the stuck
+        // device also has does not shrink it and the file comes back; only what exists on the syncing device alone helps. With 3+ tips
+        // the merges of the same cycle that succeeded were stored locally and advanced the state (nothing sent or applied from them).
         // The error comes from sealing the merge manifest, AFTER the losers of `config` and `secret` conflicts were saved and BEFORE
         // the manifest was stored, and the `?` leaves the cycle before the apply and the push, so it claims nothing was sent or applied,
         // never that nothing changed. That is read in the code, not reproduced by a test of the cycle. Whether pairing again or swapping
