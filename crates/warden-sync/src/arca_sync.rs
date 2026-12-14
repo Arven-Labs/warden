@@ -1182,14 +1182,26 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         // the first two by `(counter, hash)`). When every device is stuck with two tips (they pushed before pulling each other) nobody
         // snapshots and it does not clear by itself. The text says both. LIMIT, read not run: when the two versions have no common
         // ancestor (the first merge between two devices, root against root) the merge is the union, so removing a file that the stuck
-        // device also has does not shrink it and the file comes back; only what exists on the syncing device alone helps. With 3+ tips
+        // device also has, with the same content, does not shrink it and the file comes back, which is what the parenthesis of the text
+        // says (with different content the `vault` class keeps a winner plus a `.conflito-` copy, 2 entries, and removing the file does
+        // shrink, so the parenthesis is the negative form and never says "only"; `secret` and `config` keep no copy in the manifest).
+        // "Never merged before" is a simplification of "no common ancestor": two devices that never merged each other can still share
+        // one (A merged with B, then C merged with A), and after a key rotation (`begin_epoch` publishes with no base) devices that did
+        // merge could have none; that was not run. With a common ancestor (every merge after the first) the merge is three-way, so
+        // removing a file of the base that the other device did not change shrinks it (an edit on the other side keeps the file), and the
+        // text says "removing files on it" for that case. The arm is generic, but only the merge reaches it at this `rev`
+        // (`MergedManifestTooLarge` is born in `merge_inner`, whose one caller here is `arca_sync.rs:772` through `merge_failure`); the
+        // rotation test builds it by hand, and a `rev` bump that makes it reachable there would say "this cycle" with no cycle. With 3+ tips
         // the merges of the same cycle that succeeded were stored locally and advanced the state (nothing sent or applied from them).
         // The error comes from sealing the merge manifest, AFTER the losers of `config` and `secret` conflicts were saved and BEFORE
         // the manifest was stored, and the `?` leaves the cycle before the apply and the push, so it claims nothing was sent or applied,
-        // never that nothing changed. That is read in the code, not reproduced by a test of the cycle. Whether pairing again or swapping
+        // never that nothing changed. "This cycle sent nothing" is literal (nothing before the `?` sends: `recover`, the snapshot and the
+        // pull are local or inbound). "This step applied nothing" says the merge named in the prefix: the `recover` at the start of the
+        // cycle can finish an interrupted apply before it (`arca` `engine.rs` `recover`), so "this cycle applied nothing" would not be literal. That is
+        // read in the code, not reproduced by a test of the cycle. Whether pairing again or swapping
         // sides cures it was not read. The `ManifestTooLarge` of a snapshot keeps the arca's text: there removing files helps. The count over `MAX_FILES` also gets here, as `merge_failure` swaps it for this variant (only the merge: the snapshot keeps the arca's text).
         EngineError::Object(arca_core::Error::MergedManifestTooLarge) => anyhow::anyhow!(
-            "{what}: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version; if every device shows this, none can publish a smaller version and it does not clear by itself."
+            "{what}: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and this step applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version (if the two devices never merged before, removing a file the other device also has with the same content does not help); if every device shows this, none can publish a smaller version and it does not clear by itself."
         ),
         other => anyhow::Error::from(other).context(what.to_string()),
     }
@@ -2314,14 +2326,14 @@ mod tests {
 
     /// The arca's own text for `MergedManifestTooLarge` ("this needs a smaller vault on one of the devices") holds only while some
     /// device still publishes; with every device stuck on two tips nobody takes a snapshot. The text names the cause, says the cycle
-    /// sent and applied nothing (the error leaves the cycle before both; the losers of `config` and `secret` conflicts may already be
+    /// sent nothing and this step applied nothing (the error leaves the cycle before both; the losers of `config` and `secret` conflicts may already be
     /// saved, so it never says nothing changed), and gives the way out only as a condition. Read in the code, not run by a cycle test.
     #[test]
     fn a_merge_that_is_too_large_says_why_and_gives_the_way_out_only_as_a_condition() {
         let message = said(EngineError::Object(arca_core::Error::MergedManifestTooLarge), "merging");
         assert_eq!(
             message,
-            "merging: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version; if every device shows this, none can publish a smaller version and it does not clear by itself."
+            "merging: two versions in the store list, together, more files (or longer paths) than one manifest can hold, so they could not be merged; this cycle sent nothing and this step applied nothing. If another device is still syncing, removing files on it can let a later cycle merge its newer version (if the two devices never merged before, removing a file the other device also has with the same content does not help); if every device shows this, none can publish a smaller version and it does not clear by itself."
         );
     }
 
