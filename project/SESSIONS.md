@@ -6,6 +6,17 @@
 
 ---
 
+### 2026-12-14 — O `rev` do `arca-core` sobe para `a4b5417` (arca#504: o snapshot recusa a contagem acima de `MAX_FILES` antes da 1ª passada; warden#515, este PR)
+
+- **Pedido**: depois de fechar o arca (arca#504, Sessão 188 do arca), "o que fazemos agora?"; você aceitou a recomendação de subir o pin do Warden, e só isso. Sessão individual. **Nada pelo anchor** (produto da vez); manutenção.
+- **#515** (só 4 `Cargo.toml` e 1 linha do `Cargo.lock`, a do `source`; mesma receita do #418 e do #493): `c2f5032` → `a4b5417`. Os 3 commits do intervalo (`git log c2f5032..a4b5417` no arca): #504 (o único com código), #501 (ADR 0019, docs) e #503 (registro).
+- **Lido, não rodado**: `git diff c2f5032 a4b5417 -- crates/arca-core/src` não tem `pub` novo nem alterado (`ensure_file_count` é `pub(crate)`), nenhum tipo ganhou variante, o `Cargo.toml` e o `Cargo.lock` do arca não mudam no intervalo. O erro segue `InvalidManifest("too many files")` (`arca_sync.rs:1221`, `:2082`). **P190 (5), "ao subir o `rev`, conferir `check_file_count` e o `map_err` de `engine.rs:~1079`"**: `check_file_count` agora chama `ensure_file_count` (mesma variante, mesmo texto); o `map_err` do merge não está no diff do #504. A recusa nova é só do `build_snapshot`: o merge do ciclo não passa por ela (o cofre local de `a_cycle_whose_merge_goes_over_the_file_count_...` tem 1 arquivo, `arca_mode.rs:2627`).
+- **Texto que muda para a pessoa** (decisão sua no arca, P-45 (3b), Sessão 188): com contagem E bytes estourados no snapshot, o ciclo mostra "too many files" (texto do arca, via `engine_failure`) no lugar da frase com ação da Sessão 184. Nenhum teste do Warden fixa o texto antigo.
+- **Rotação**: `rotation_error_of` não muda (`InvalidManifest("too many files")` já está na lista "pode ter gravado", `arca_sync.rs:2082`, e a recusa antiga também vinha antes de qualquer `put`); o que muda é a contagem vencer o `ClassEmptied` quando os dois valem.
+- **CI** do `3de83bf` (run `49354519827`, lido no `headRefOid` pelo PR): `Changed areas`, `guard`, `Browser against a real hub`, `Rust (clippy and tests)`, `Frontend (desktop)`, `Mobile` e `Android` todos SUCCESS.
+- **Não verificado**: nenhum teste do Warden exercita a recusa antecipada pelo ciclo ou pela rotação (o CI verde só diz que compila e que os testes de antes seguem passando); disco frio e tempo real do ciclo com 100.001 arquivos; o texto "too many files" na tela do desktop e do celular não foi visto.
+- **Em aberto, suas**: mesclar o #515; o P190 (2), (3) e (4); os 3 alertas do Dependabot (`/dependencias warden`).
+
 ### 2026-12-13 (5) — S2 e a ressalva do I1 do texto do merge grande demais (P190 (1); warden#512, este PR)
 
 - **Pedido**: "S2 e a ressalva do I1 do texto da tela do #496". Plan mode aprovado; as redações foram escolhidas por você em 3 rodadas (abaixo). Sessão individual. Só texto e comentário; **nada pelo anchor** (produto da vez). Manutenção.
