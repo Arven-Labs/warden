@@ -14,7 +14,7 @@
 - **Classificação** (detalhe no P191): #42 não alcançável (código estático, `protobufjs/minimal`, sem `Any`); #43 não verificado (entrada do remetente; impacto não provado); #46 não alcançável por escopo, sem correção compatível, dispensa só com sua confirmação.
 - **CI** do `30b3d43` (run `49365997264`, lido pelo PR no `headRefOid`): só `Changed areas` e `guard` rodaram (SUCCESS); `Rust`, `Frontend`, `Mobile` e `Android` ficaram SKIPPED pelo filtro de áreas. **Então o CI verde não prova nada sobre o sidecar do WhatsApp**: ele só confere que o PR é só lockfile do sidecar.
 - **Não verificado**: o sidecar do WhatsApp com o `protobufjs` 7.6.6 (o CI não o exercita; não li se algum job o faz); o uso do `css-what` dentro do `@crxjs`; o que o Baileys decide pela posição dos campos decodificados.
-- **Em aberto, suas**: mesclar o #516; dispensar ou não o #46 (`not_used`); testar o canal do WhatsApp com o 7.6.6, se você o usa; o P190 (2), (3) e (4).
+- **Em aberto, suas**: ~~mesclar o #516~~ (mesclado em 2026-12-14 18:59 UTC; os alertas #42 e #43 ficaram `fixed`); ~~dispensar ou não o #46 (`not_used`)~~ **dispensado por você em 2026-12-14 19:12 UTC (`not_used`; alertas abertos: 0, relido da API depois do #516 e da dispensa; registro em warden#517, este PR)**; testar o canal do WhatsApp com o 7.6.6, se você o usa; o P190 (2), (3) e (4).
 
 ### 2026-12-14 — O `rev` do `arca-core` sobe para `a4b5417` (arca#504: o snapshot recusa a contagem acima de `MAX_FILES` antes da 1ª passada; warden#515, este PR)
 
