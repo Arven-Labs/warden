@@ -6,6 +6,16 @@
 
 ---
 
+### 2026-12-14 (2) — Triagem dos 3 alertas do Dependabot e `protobufjs` 7.6.6 no lockfile do sidecar (P191; warden#516, este PR)
+
+- **Pedido**: "oq fazemos agora?" e "pode ser o dependencias", depois "pode ser o pr do passo 1". Sessão individual; a skill `dependencias` só leu e relatou, e o PR veio depois da sua escolha. **Nada pelo anchor** (produto da vez); manutenção.
+- **Contagem antes**: 3 alertas abertos (linhas da saída da API, `gh api .../dependabot/alerts --paginate`), todos npm: #42 e #43 (`protobufjs`, `sidecar/whatsapp`, runtime) e #46 (`css-what`, `extension`, dev). Abertos em 2026-12-13, não são os #40 e #41 do warden#444. **Contagem depois: só vale depois do merge** (o GitHub reavalia o lockfile na `main`).
+- **#516** (`sidecar/whatsapp/package-lock.json`, 3 linhas; `npm update protobufjs --package-lock-only`): 7.6.5 → 7.6.6. O tarball do 7.6.6 (`npm pack --ignore-scripts`, fora do repo) tem o `integrity` do lock, a mesma lista de arquivos, o mesmo `postinstall` e as mesmas `dependencies`; mudam `src/decoder.js`, `src/reader.js`, os `dist/` e a `version`.
+- **Classificação** (detalhe no P191): #42 não alcançável (código estático, `protobufjs/minimal`, sem `Any`); #43 não verificado (entrada do remetente; impacto não provado); #46 não alcançável por escopo, sem correção compatível, dispensa só com sua confirmação.
+- **CI** do `30b3d43` (run `49365997264`, lido pelo PR no `headRefOid`): só `Changed areas` e `guard` rodaram (SUCCESS); `Rust`, `Frontend`, `Mobile` e `Android` ficaram SKIPPED pelo filtro de áreas. **Então o CI verde não prova nada sobre o sidecar do WhatsApp**: ele só confere que o PR é só lockfile do sidecar.
+- **Não verificado**: o sidecar do WhatsApp com o `protobufjs` 7.6.6 (o CI não o exercita; não li se algum job o faz); o uso do `css-what` dentro do `@crxjs`; o que o Baileys decide pela posição dos campos decodificados.
+- **Em aberto, suas**: mesclar o #516; dispensar ou não o #46 (`not_used`); testar o canal do WhatsApp com o 7.6.6, se você o usa; o P190 (2), (3) e (4).
+
 ### 2026-12-14 — O `rev` do `arca-core` sobe para `a4b5417` (arca#504: o snapshot recusa a contagem acima de `MAX_FILES` antes da 1ª passada; warden#515, este PR)
 
 - **Pedido**: depois de fechar o arca (arca#504, Sessão 188 do arca), "o que fazemos agora?"; você aceitou a recomendação de subir o pin do Warden, e só isso. Sessão individual. **Nada pelo anchor** (produto da vez); manutenção.
