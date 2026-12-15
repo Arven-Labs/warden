@@ -1151,8 +1151,12 @@ fn holds_the_manifests_back(report: &ReplicateReport) -> bool {
 ///   cannot be checked or removed (usually a folder without write permission). The arca keeps its journal, so every cycle stops here
 ///   until the cause is gone, and the person is told so: before the arca kept the journal this was silent. The error carries only
 ///   the `kind` (never a path), so the folder is not named. The text does not say to delete the leftover by hand: if the file beside
-///   it was edited, the recovery sets the old copy aside by itself and a hand would not. The same stop with a generic text remains
-///   for an `Io` that the recovery returns before it reaches the old copy (a folder it cannot even open): the journal is kept too.
+///   it was edited, the recovery sets the old copy aside by itself and a hand would not.
+/// - `FolderBlocked` (arca#523): the same `recover`, in the phase after the swap, could not even open the folder of an entry (usually a
+///   folder without permission). The journal is kept and the cycle stops, as with `CleanupBlocked`; the text does not send the person
+///   to look for `.arca-old-<number>`, because whether a leftover copy exists there is not known. The error carries only the `kind`.
+///   The same stop with a generic text remains for the `recover` of an apply cut BEFORE the swap finished (the phase that puts the
+///   folder back): there an `Io` of opening a folder is still returned as `Io`.
 fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
     match error {
         EngineError::Busy => anyhow::anyhow!("{what}: another program is using this vault or Warden's sync state, so this cycle did nothing; the next one tries again"),
@@ -1165,6 +1169,9 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         ),
         EngineError::CleanupBlocked(kind) => anyhow::anyhow!(
             "{what}: a leftover copy of an old file cannot be checked or removed ({kind}), so the interrupted apply was not finished. It is in the vault folder or in the MCP logins folder: look for a file named `.arca-old-<number>` and fix the permissions of the folder that holds it (or the disk problem). Nothing was lost, and this device does not sync until it is fixed; the next cycle finishes it by itself"
+        ),
+        EngineError::FolderBlocked(kind) => anyhow::anyhow!(
+            "{what}: a folder the interrupted apply touched cannot be opened ({kind}), so it was not finished. It is in the vault folder or in the MCP logins folder: fix the permissions of that folder (or the disk problem). Nothing was lost, and this device does not sync until it is fixed; the next cycle finishes it by itself"
         ),
         // The arca's own text ("take a snapshot first") is false here: the cycle takes a snapshot only when the tip is what the folder
         // reflects (`arca_sync` before the pull), so after an `apply` that failed here the next cycle takes none, and an edit made while
