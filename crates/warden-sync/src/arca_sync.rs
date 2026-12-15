@@ -1172,8 +1172,8 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         EngineError::CleanupBlocked(kind) => anyhow::anyhow!(
             "{what}: a leftover copy of an old file cannot be checked or removed ({kind}), so the interrupted apply was not finished. It is in the vault folder or in the MCP logins folder: look for a file named `.arca-old-<number>` and fix the permissions of the folder that holds it (or the disk problem). Nothing was lost, and this device does not sync until it is fixed; the next cycle finishes it by itself"
         ),
-        EngineError::FolderBlocked(kind) => anyhow::anyhow!(
-            "{what}: a folder the interrupted apply touched cannot be opened ({kind}), so it was not finished. It is in the vault folder or in the MCP logins folder: fix the permissions of that folder (or the disk problem). Nothing was lost, and this device does not sync until it is fixed; the next cycle finishes it by itself"
+        EngineError::FolderBlocked(_) => anyhow::anyhow!(
+            "{what}: a folder the interrupted apply touched cannot be opened, so it was not finished. It is in the vault folder or in the MCP logins folder: fix the permissions of that folder (or the disk problem). Nothing was lost, and this device does not sync until it is fixed; the next cycle finishes it by itself"
         ),
         // The arca's own text ("take a snapshot first") is false here: the cycle takes a snapshot only when the tip is what the folder
         // reflects (`arca_sync` before the pull), so after an `apply` that failed here the next cycle takes none, and an edit made while
