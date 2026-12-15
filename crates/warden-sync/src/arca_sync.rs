@@ -1151,8 +1151,14 @@ fn holds_the_manifests_back(report: &ReplicateReport) -> bool {
 ///   cannot be checked or removed (usually a folder without write permission). The arca keeps its journal, so every cycle stops here
 ///   until the cause is gone, and the person is told so: before the arca kept the journal this was silent. The error carries only
 ///   the `kind` (never a path), so the folder is not named. The text does not say to delete the leftover by hand: if the file beside
-///   it was edited, the recovery sets the old copy aside by itself and a hand would not. The same stop with a generic text remains
-///   for an `Io` that the recovery returns before it reaches the old copy (a folder it cannot even open): the journal is kept too.
+///   it was edited, the recovery sets the old copy aside by itself and a hand would not.
+/// - `FolderBlocked` (arca#523): the same `recover`, in the phase after the swap, could not even open the folder of an entry (usually a
+///   folder without permission). The journal is kept and the cycle stops, as with `CleanupBlocked`; the text does not send the person
+///   to look for `.arca-old-<number>`, because whether a leftover copy exists there is not known. The error carries only the `kind`.
+///   The same stop with a generic text remains for the `recover` of an apply cut BEFORE the swap finished (the phase that puts the
+///   folder back): there an `Io` of opening a folder is still returned as `Io`. In the phase after the swap, an `Io` that is not
+///   the opening of an entry's folder (the root itself, reading the file, the journal) stays generic too. LIMIT: the error has no path,
+///   and the folder that fails can be a parent without search permission, so the text cannot say which one to fix.
 fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
     match error {
         EngineError::Busy => anyhow::anyhow!("{what}: another program is using this vault or Warden's sync state, so this cycle did nothing; the next one tries again"),
@@ -1165,6 +1171,9 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
         ),
         EngineError::CleanupBlocked(kind) => anyhow::anyhow!(
             "{what}: a leftover copy of an old file cannot be checked or removed ({kind}), so the interrupted apply was not finished. It is in the vault folder or in the MCP logins folder: look for a file named `.arca-old-<number>` and fix the permissions of the folder that holds it (or the disk problem). Nothing was lost, and this device does not sync until it is fixed; the next cycle finishes it by itself"
+        ),
+        EngineError::FolderBlocked(kind) => anyhow::anyhow!(
+            "{what}: a folder the interrupted apply touched cannot be opened ({kind}), so it was not finished. It is in the vault folder or in the MCP logins folder: fix the permissions of that folder (or the disk problem). Nothing was lost, and this device does not sync until it is fixed; the next cycle finishes it by itself"
         ),
         // The arca's own text ("take a snapshot first") is false here: the cycle takes a snapshot only when the tip is what the folder
         // reflects (`arca_sync` before the pull), so after an `apply` that failed here the next cycle takes none, and an edit made while
@@ -2031,6 +2040,29 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_the_recovery_cannot_open_says_the_cause_that_nothing_was_lost_and_how_it_ends() {
+        // arca P-44 (`FolderBlocked`, arca#523): the recovery at the start of the cycle could not open the folder of an entry of the
+        // interrupted apply, so the journal stays and every cycle stops here until the cause is gone. The text names the cause (the
+        // `kind`), says nothing was lost and that this device does not sync meanwhile, and gives the way out in the words of a cycle,
+        // not of the arca's `recover`. Unlike `CleanupBlocked` it does not send the person to look for `.arca-old-<number>`: whether
+        // a leftover copy exists in that folder is not known. The error carries no path, so no folder is named.
+        for kind in [std::io::ErrorKind::PermissionDenied, std::io::ErrorKind::ReadOnlyFilesystem] {
+            let text = said(EngineError::FolderBlocked(kind), "finishing an interrupted apply");
+            assert!(text.starts_with("finishing an interrupted apply: "), "{text}");
+            assert!(text.contains("a folder the interrupted apply touched cannot be opened"), "{text}");
+            assert!(text.contains("so it was not finished"), "{text}");
+            assert!(text.contains("fix the permissions of that folder (or the disk problem)"), "the way out: {text}");
+            assert!(text.contains(&kind.to_string()), "the cause is named: {text}");
+            assert!(text.contains("Nothing was lost"), "{text}");
+            assert!(text.contains("this device does not sync until it is fixed"), "{text}");
+            assert!(text.contains("the next cycle finishes it"), "{text}");
+            assert!(text.contains("the vault folder or in the MCP logins folder"), "both roots the cycle recovers: {text}");
+            assert!(!text.contains("recover"), "the arca's word, not the person's: {text}");
+            assert!(!text.contains(".arca-old"), "no leftover copy is known to exist: {text}");
+        }
+    }
+
+    #[test]
     fn only_the_errors_begin_epoch_returns_before_its_first_write_are_refusals() {
         use crate::arca_rotation::{Remedy, RotationError};
         // The refusals: arca-core `begin_epoch` returns each of them before `build_snapshot` puts anything (read in the code; its
@@ -2074,6 +2106,8 @@ mod tests {
             EngineError::JournalTooLarge,
             // only the `recover` of a cycle returns it (`begin_epoch` never runs it), so it is not a refusal here either
             EngineError::CleanupBlocked(std::io::ErrorKind::PermissionDenied),
+            // the same for `FolderBlocked`: it comes from the same `recover`, which `begin_epoch` never runs
+            EngineError::FolderBlocked(std::io::ErrorKind::PermissionDenied),
             // an object error that is not one of the two refusals comes from inside `build_snapshot` (sealing, a manifest that does
             // not fit the rules), after the blobs may be out
             EngineError::Object(arca_core::Error::Decrypt),
