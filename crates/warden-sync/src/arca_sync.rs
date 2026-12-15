@@ -2031,6 +2031,27 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_the_recovery_cannot_open_says_the_cause_that_nothing_was_lost_and_how_it_ends() {
+        // P-44 (arca `FolderBlocked`, arca#523): the recovery at the start of the cycle could not open the folder of an entry of the
+        // interrupted apply, so the journal stays and every cycle stops here until the cause is gone. The text names the cause (the
+        // `kind`), says nothing was lost and that this device does not sync meanwhile, and gives the way out in the words of a cycle,
+        // not of the arca's `recover`. Unlike `CleanupBlocked` it does not send the person to look for `.arca-old-<number>`: whether
+        // a leftover copy exists in that folder is not known. The error carries no path, so no folder is named.
+        for kind in [std::io::ErrorKind::PermissionDenied, std::io::ErrorKind::ReadOnlyFilesystem] {
+            let text = said(EngineError::FolderBlocked(kind), "finishing an interrupted apply");
+            assert!(text.starts_with("finishing an interrupted apply: "), "{text}");
+            assert!(text.contains("a folder the interrupted apply touched cannot be opened"), "{text}");
+            assert!(text.contains(&kind.to_string()), "the cause is named: {text}");
+            assert!(text.contains("Nothing was lost"), "{text}");
+            assert!(text.contains("this device does not sync until it is fixed"), "{text}");
+            assert!(text.contains("the next cycle finishes it"), "{text}");
+            assert!(text.contains("the vault folder or in the MCP logins folder"), "both roots the cycle recovers: {text}");
+            assert!(!text.contains("recover"), "the arca's word, not the person's: {text}");
+            assert!(!text.contains(".arca-old"), "no leftover copy is known to exist: {text}");
+        }
+    }
+
+    #[test]
     fn only_the_errors_begin_epoch_returns_before_its_first_write_are_refusals() {
         use crate::arca_rotation::{Remedy, RotationError};
         // The refusals: arca-core `begin_epoch` returns each of them before `build_snapshot` puts anything (read in the code; its
@@ -2074,6 +2095,8 @@ mod tests {
             EngineError::JournalTooLarge,
             // only the `recover` of a cycle returns it (`begin_epoch` never runs it), so it is not a refusal here either
             EngineError::CleanupBlocked(std::io::ErrorKind::PermissionDenied),
+            // the same for `FolderBlocked`: it comes from the same `recover`, which `begin_epoch` never runs
+            EngineError::FolderBlocked(std::io::ErrorKind::PermissionDenied),
             // an object error that is not one of the two refusals comes from inside `build_snapshot` (sealing, a manifest that does
             // not fit the rules), after the blobs may be out
             EngineError::Object(arca_core::Error::Decrypt),
