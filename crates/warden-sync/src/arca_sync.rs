@@ -1156,7 +1156,9 @@ fn holds_the_manifests_back(report: &ReplicateReport) -> bool {
 ///   folder without permission). The journal is kept and the cycle stops, as with `CleanupBlocked`; the text does not send the person
 ///   to look for `.arca-old-<number>`, because whether a leftover copy exists there is not known. The error carries only the `kind`.
 ///   The same stop with a generic text remains for the `recover` of an apply cut BEFORE the swap finished (the phase that puts the
-///   folder back): there an `Io` of opening a folder is still returned as `Io`.
+///   folder back): there an `Io` of opening a folder is still returned as `Io`. In the phase after the swap, an `Io` that is not
+///   the opening of an entry's folder (the root itself, reading the file, the journal) stays generic too. LIMIT: the error has no path,
+///   and the folder that fails can be a parent without search permission, so the text cannot say which one to fix.
 fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
     match error {
         EngineError::Busy => anyhow::anyhow!("{what}: another program is using this vault or Warden's sync state, so this cycle did nothing; the next one tries again"),
@@ -2039,7 +2041,7 @@ mod tests {
 
     #[test]
     fn a_folder_the_recovery_cannot_open_says_the_cause_that_nothing_was_lost_and_how_it_ends() {
-        // P-44 (arca `FolderBlocked`, arca#523): the recovery at the start of the cycle could not open the folder of an entry of the
+        // arca P-44 (`FolderBlocked`, arca#523): the recovery at the start of the cycle could not open the folder of an entry of the
         // interrupted apply, so the journal stays and every cycle stops here until the cause is gone. The text names the cause (the
         // `kind`), says nothing was lost and that this device does not sync meanwhile, and gives the way out in the words of a cycle,
         // not of the arca's `recover`. Unlike `CleanupBlocked` it does not send the person to look for `.arca-old-<number>`: whether
@@ -2048,6 +2050,8 @@ mod tests {
             let text = said(EngineError::FolderBlocked(kind), "finishing an interrupted apply");
             assert!(text.starts_with("finishing an interrupted apply: "), "{text}");
             assert!(text.contains("a folder the interrupted apply touched cannot be opened"), "{text}");
+            assert!(text.contains("so it was not finished"), "{text}");
+            assert!(text.contains("fix the permissions of that folder (or the disk problem)"), "the way out: {text}");
             assert!(text.contains(&kind.to_string()), "the cause is named: {text}");
             assert!(text.contains("Nothing was lost"), "{text}");
             assert!(text.contains("this device does not sync until it is fixed"), "{text}");
