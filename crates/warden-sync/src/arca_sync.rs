@@ -1292,6 +1292,7 @@ fn rotation_error_of(error: EngineError, first_attempt: bool) -> crate::arca_rot
         // a manifest that lies, not a damaged disk). Either way a new key meets the same entries.
         EngineError::Integrity | EngineError::MissingObject | EngineError::Store(StoreError::Corrupt) if first_attempt => (true, Some(Remedy::NeedsRepair)),
         EngineError::Rollback => (true, Some(Remedy::StorageChanged)),
+        EngineError::FolderBlocked(_) => (true, Some(Remedy::NeedsRepair)),
         EngineError::Busy => (true, Some(Remedy::Busy)),
         // `check_disjoint` is the first thing `begin_epoch` does (arca-core `engine.rs`), before the state lock, the disk or the network:
         // this call wrote nothing. On a resume an earlier attempt may have published the new epoch (the folder was edited in between),
