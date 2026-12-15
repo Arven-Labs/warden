@@ -6,6 +6,16 @@
 
 ---
 
+### 2026-12-15 — O `rev` do `arca-core` sobe para `2db0b11` e o `FolderBlocked` ganha texto próprio (P192; warden#518, este PR)
+
+- **Decisões do dono:** subir o `rev` e dar texto próprio; redação A (espelha o `CleanupBlocked`); depois da revisão, manter a redação A e registrar o limite da pasta pai (A1).
+- **Feito:** `rev` `a4b5417` → `2db0b115e615ab65c8d2d21329dcfe174d71b273` em 4 `Cargo.toml` (`warden-sync`, `warden-server` ×2, `desktop/src-tauri`) e 1 linha do `Cargo.lock`; o commit `0c193ab` esqueceu o `desktop/src-tauri`, corrigido em `ee874f2` (o bump ficou em dois commits). Braço `FolderBlocked(kind)` em `engine_failure` (`arca_sync.rs`), docstring atualizado.
+- **Lido, não rodado:** `a4b5417` → `2db0b11`: só `FolderBlocked` é API nova; o resto é `Debug` manual (arca#515); `Cargo.toml` e `Cargo.lock` do arca não mudaram.
+- **Provas:** bump verde em `ee874f2` (run `49578384455`). Vermelho em `b41582b` (run `49581832027`): 1 teste caiu por asserção, `a_folder_the_recovery_cannot_open_says_the_cause_that_nothing_was_lost_and_how_it_ends`, com o texto genérico do arca no log; a linha nova em `may_have_written` é caracterização, verde de primeira. Verde em `c326aee` (run `49646183270`, 7 jobs). Mutações em `c326aee`: M1 (volta ao genérico), M2 (sem "Nothing was lost") e M3 (sem `kind`) caíram no teste do texto; M4 (`FolderBlocked` vira refusal) caiu em `only_the_errors_begin_epoch_returns_before_its_first_write_are_refusals`. Em M2 e M3 o `Android (arm64 APK)` também caiu em `Error resolving plugin [id: 'dev.flutter.flutter-plugin-loader']`, rede do Gradle, não do código (a mutação só toca Rust). PRs #519 a #522 fechados.
+- **Revisor adversarial (antes das mutações):** sem achado crítico; aplicado: o teste confere "so it was not finished" e a frase do remédio, "arca P-44" nos comentários, docstring com o limite da pasta pai. Não aplicado (decisão do dono, A1): texto.
+- **Não verificado:** os limites (a) a (g) do P192 (por leitura, sem medir); nenhum teste do ciclo prova "does not sync" e "the next cycle finishes it".
+- **Próximo (fonte lida: PENDING P192):** nada de código sem decisão sua.
+
 ### 2026-12-14 (2) — Triagem dos 3 alertas do Dependabot e `protobufjs` 7.6.6 no lockfile do sidecar (P191; warden#516, este PR)
 
 - **Pedido**: "oq fazemos agora?" e "pode ser o dependencias", depois "pode ser o pr do passo 1". Sessão individual; a skill `dependencias` só leu e relatou, e o PR veio depois da sua escolha. **Nada pelo anchor** (produto da vez); manutenção.
