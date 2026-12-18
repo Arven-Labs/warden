@@ -914,6 +914,9 @@ impl SyncEngine {
     fn vault_root_for_roots(&self) -> anyhow::Result<std::path::PathBuf> {
         let root = self.vault.root();
         let has_parent_dir = root.components().any(|part| part == std::path::Component::ParentDir);
+        if !has_parent_dir {
+            return Ok(root.clone());
+        }
         let real = resolve_for_guard(root)?;
         let (store, state) = (store_path_for(&self.manifest_path), state_path_for(&self.manifest_path));
         for kept_elsewhere in [&self.secrets_path, &self.manifest_path, &self.config_path, &store, &state] {
