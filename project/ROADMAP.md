@@ -288,7 +288,7 @@ usar as **CLIs de agente de código que a pessoa já tem instaladas e logadas na
 do Warden — não só o `opencode`, mas também **Claude Code**, **Codex**, **Antigravity** e o que mais aparecer. A ideia
 é facilitar a instalação para a pessoa (ela já tem a CLI autenticada na própria assinatura, não precisa colar chave
 nem passar por um fluxo OAuth nosso) e, de quebra, não ficar preso a um único motor. O usuário citou o **OpenBot**
-como exemplo desse arranjo (não verifiquei como o OpenBot faz; ver a nota do OpenBot acima).
+como exemplo desse arranjo (não verifiquei como o OpenBot faz; ver a nota do OpenBot abaixo).
 
 O que já existe no código, lido em 2026-12-18: o Warden já tem a camada `CodeEngine` (`crates/warden-core/src/code_engine/mod.rs`,
 `run_turn`/`abort`, com `TurnRequest`/`TurnOutcome`/`CodeEvent`/`Approver`) e o comentário dela já prevê outros motores
