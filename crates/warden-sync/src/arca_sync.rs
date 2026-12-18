@@ -936,7 +936,7 @@ impl SyncEngine {
                 );
             }
         }
-        Ok(if has_parent_dir { real } else { root.clone() })
+        Ok(if has_parent_dir { real } else { resolve_for_guard(root)? })
     }
 
     /// The `secret` root: the MCP logins folder, when the host wired one in. The arca takes every file of a root, so this refuses
