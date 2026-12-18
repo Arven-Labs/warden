@@ -2723,6 +2723,108 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_vault_path_without_a_parent_dir_that_holds_the_sync_key_is_refused_and_nothing_is_written() {
+        let device = device_with_vault_at("plain-holds-key", |base| base.to_path_buf());
+        let message = device.engine.arca_enable_after_pull(false, false, 7).await.expect_err("a vault that holds the sync key is refused").to_string();
+        assert!(message.contains("sync_secrets.json") && message.contains("holds"), "{message}");
+        assert!(!store_path_for(&device.base.join("sync_manifest.json")).exists(), "the arca's store was not opened");
+        assert!(load_mode(&mode_path_for(&device.base.join("sync_manifest.json"))).unwrap().is_none(), "the mode was not turned on");
+    }
+
+    #[tokio::test]
+    async fn a_vault_path_without_a_parent_dir_that_leads_to_or_into_a_folder_of_clear_text_files_is_refused() {
+        // The same four places as the `..` case, now with plain paths: with the logins not accepted, nothing else looks at them.
+        let cases: [(&str, &[&str], &str, &str); 4] = [
+            ("logins", &["mcp_oauth"], "mcp_oauth", "mcp_oauth"),
+            ("inside-logins", &["mcp_oauth", "sub"], "mcp_oauth", "mcp_oauth"),
+            ("conflicts", &["arca-conflicts"], "mcp_oauth", "arca-conflicts"),
+            ("above-logins-elsewhere", &["elsewhere"], "elsewhere/mcp_oauth", "elsewhere/mcp_oauth"),
+        ];
+        let mut wrong = Vec::new();
+        for (name, parts, logins, named) in cases {
+            let device = device_with_vault_and_logins_at(
+                name,
+                |base| {
+                    std::fs::create_dir_all(base.join("mcp_oauth/sub")).unwrap();
+                    std::fs::create_dir_all(base.join("arca-conflicts")).unwrap();
+                    std::fs::create_dir_all(base.join("elsewhere/mcp_oauth")).unwrap();
+                    parts.iter().fold(base.to_path_buf(), |path, part| path.join(part))
+                },
+                |base| base.join(logins),
+            );
+            std::fs::create_dir_all(device.base.join(logins)).unwrap();
+            std::fs::write(device.base.join(logins).join("token.json"), b"secret").unwrap();
+            let result = device.engine.arca_enable_after_pull(false, false, 7).await;
+            let manifest = device.base.join("sync_manifest.json");
+            match result {
+                Err(e) if e.to_string().contains(&format!("overlaps {}", device.base.join(named).display())) => {}
+                other => wrong.push(format!("{name}: {other:?}")),
+            }
+            if store_path_for(&manifest).exists() {
+                wrong.push(format!("{name}: the arca's store was opened"));
+            }
+            if load_mode(&mode_path_for(&manifest)).unwrap().is_some() {
+                wrong.push(format!("{name}: the mode was turned on"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_vault_path_without_a_parent_dir_that_is_a_link_into_the_warden_folder_is_refused() {
+        let mut wrong = Vec::new();
+        // A link to the folder that holds the sync key, and a link to the logins folder: both have no `..` in the path as written.
+        let holds = device_with_vault_at("plain-link-holds", |base| {
+            std::os::unix::fs::symlink(base, base.join("link")).unwrap();
+            base.join("link")
+        });
+        match holds.engine.arca_enable_after_pull(false, false, 7).await {
+            Err(e) if e.to_string().contains("sync_secrets.json") && e.to_string().contains("holds") => {}
+            other => wrong.push(format!("link-holds: {other:?}")),
+        }
+        if store_path_for(&holds.base.join("sync_manifest.json")).exists() {
+            wrong.push("link-holds: the arca's store was opened".to_string());
+        }
+        if load_mode(&mode_path_for(&holds.base.join("sync_manifest.json"))).unwrap().is_some() {
+            wrong.push("link-holds: the mode was turned on".to_string());
+        }
+        let logins = device_with_vault_at("plain-link-logins", |base| {
+            std::fs::create_dir_all(base.join("mcp_oauth")).unwrap();
+            std::os::unix::fs::symlink(base.join("mcp_oauth"), base.join("link")).unwrap();
+            base.join("link")
+        });
+        std::fs::write(logins.base.join("mcp_oauth/token.json"), b"secret").unwrap();
+        match logins.engine.arca_enable_after_pull(false, false, 7).await {
+            Err(e) if e.to_string().contains(&format!("overlaps {}", logins.base.join("mcp_oauth").display())) => {}
+            other => wrong.push(format!("link-logins: {other:?}")),
+        }
+        if store_path_for(&logins.base.join("sync_manifest.json")).exists() {
+            wrong.push("link-logins: the arca's store was opened".to_string());
+        }
+        if load_mode(&mode_path_for(&logins.base.join("sync_manifest.json"))).unwrap().is_some() {
+            wrong.push("link-logins: the mode was turned on".to_string());
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_vault_path_without_a_parent_dir_that_is_a_link_to_a_safe_folder_keeps_the_raw_root_and_syncs() {
+        let device = device_with_vault_at("plain-link-safe", |base| {
+            std::fs::create_dir_all(base.join("real")).unwrap();
+            std::os::unix::fs::symlink(base.join("real"), base.join("link")).unwrap();
+            base.join("link")
+        });
+        std::fs::write(device.base.join("real/note.md"), b"hello").unwrap();
+        let enabled = device.engine.arca_enable_after_pull(false, false, 7).await;
+        assert!(enabled.is_ok(), "{enabled:?}");
+        assert_eq!(blobs_in_store(&device).await, 1, "the file under the link was read");
+        let (_, roots) = device.engine.arca_engine(false, false).unwrap();
+        assert_eq!(roots.vault, Some(device.base.join("link")), "the arca gets the raw root, the link included");
+    }
+
+    #[tokio::test]
     async fn a_vault_with_a_parent_dir_in_its_path_can_be_rotated() {
         let device = device_with_vault_at("rotate", |base| base.join("x").join("..").join("vault"));
         std::fs::create_dir_all(device.base.join("x")).unwrap();
