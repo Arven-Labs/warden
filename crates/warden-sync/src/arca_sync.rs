@@ -367,8 +367,9 @@ impl SyncEngine {
     /// refused. (`heads` gives the tips of the store, not "the manifest this device accepted": after a pull that was not applied yet
     /// they differ, which the text of the refusal says.) A vault whose tips never listed a file still rotates. A folder that cannot be
     /// read is also a refusal, with the real error: `begin_epoch` would meet it in its own scan and stop with `Failed`, which tells the
-    /// person to resume with the same 24 words after nothing was written. "Gone" is only a root whose path (a link included) does not
-    /// exist: the scan returns `NotFound` also when a link points nowhere or an ancestor changes mid-walk, and those are unreadable.
+    /// person to resume with the same 24 words after nothing was written. "Gone" is only a root path that itself does not exist (a link
+    /// at the root counts as existing while the link exists; a link above the root that does not resolve counts as gone): the scan
+    /// returns `NotFound` also when a link at the root points nowhere or an ancestor changes mid-walk, and those are unreadable.
     ///
     /// Meant for the first attempt. A resume has a manifest of the new epoch in the store, which the engine of the current epoch sees as
     /// a newer epoch it has not acknowledged (`NeedsNewKey`), so `heads` fails and this check steps aside: `begin_epoch` runs, and its
@@ -391,8 +392,14 @@ impl SyncEngine {
             Ok(Ok(scan)) => !scan.candidates.is_empty(),
             // The scan also returns `NotFound` when the root path still exists but leads nowhere (a link to a folder that is
             // not there, like an unmounted disk) or when an ancestor changes in the middle of the walk. Only a root that is
-            // really gone (its link, if any, included) takes the emptied-folder refusal; the others are unreadable folders.
-            Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound && std::fs::symlink_metadata(&root).is_err() => false,
+            // really gone (the lstat of the root says `NotFound`) takes the emptied-folder refusal; the others are unreadable
+            // folders, as any other lstat error is.
+            Ok(Err(error))
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && matches!(std::fs::symlink_metadata(&root), Err(e) if e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                false
+            }
             Ok(Err(error)) => return Err(RotationError::Refused(format!("{VAULT_UNREADABLE_REFUSAL}{error}")).into()),
             Err(error) => return Err(RotationError::Refused(format!("{VAULT_UNREADABLE_REFUSAL}{error}")).into()),
         };

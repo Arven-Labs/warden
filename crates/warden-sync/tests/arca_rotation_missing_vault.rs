@@ -197,7 +197,9 @@ async fn assert_nothing_was_published(device: &Device, premise: &Premise, result
 
 /// P190 (2): the scan also returns `NotFound` when the vault root path still exists but leads nowhere (here a vault configured
 /// through a link whose target folder is not there, like an unmounted disk). The refusal must say the folder cannot be read, not
-/// send the person to put files back into a folder that still exists. Unix only (the link).
+/// send the person to put files back into a folder that still exists. Unix only (the link). The other cause of that `NotFound`,
+/// an ancestor changed in the middle of the scan, is a race this test cannot provoke without arca-core's test-only hook; it falls
+/// in the same guard, so it is covered by reading, not by this test.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_vault_folder_that_is_a_link_pointing_nowhere_is_refused_as_unreadable_not_as_emptied() {
