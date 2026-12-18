@@ -2090,7 +2090,7 @@ mod tests {
     }
 
     /// P192 (g), arca#515: o `Debug` de uma cópia de conflito `secret` não mostra `id`, `path` nem `sha_prefix` (os dois
-    /// primeiros levam o nome do arquivo secreto; o último são 8 bytes do `sha256` do texto claro); `vault` os mostra.
+    /// primeiros levam o nome do arquivo secreto; o último são 8 bytes do `sha256` do texto claro); `config` e `vault` os mostram.
     #[test]
     fn debug_of_a_loser_item_hides_the_path_and_hash_only_for_the_secret_class() {
         let dir = Path::new("/conflicts");
@@ -2124,7 +2124,7 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
-    /// P192 (g), arca#515: o `Debug` de um arquivo guardado `secret` não mostra `id`, `folder` nem `sha_prefix`; `vault` os mostra.
+    /// P192 (g), arca#515: o `Debug` de um arquivo guardado `secret` não mostra `id`, `folder` nem `sha_prefix`; `config` e `vault` os mostram.
     #[test]
     fn debug_of_a_kept_item_hides_the_folder_and_hash_only_for_the_secret_class() {
         let prefix = [0u8, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77];
