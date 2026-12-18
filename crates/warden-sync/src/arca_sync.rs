@@ -137,7 +137,9 @@ pub struct ArcaSyncReport {
 }
 
 /// A copy of the loser of a conflict, as the screen sees it: no absolute path and never the text (it is a login in clear text).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The `Debug` hides `id`, `path` and `sha_prefix` for a `secret` copy (the first two carry the login's file name; the last is 8
+/// bytes of the clear text's sha256; P192 g, arca#515).
+#[derive(Clone, PartialEq, Eq)]
 pub struct LoserItem {
     /// The copy's path inside `arca-conflicts/`, with `/`. Opaque to the caller: it only hands it back to `arca_clear_losers`.
     pub id: String,
@@ -152,6 +154,27 @@ pub struct LoserItem {
     pub edited: bool,
     pub size_bytes: Option<u64>,
     pub modified_at_ms: Option<u64>,
+}
+
+impl std::fmt::Debug for LoserItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // sem `..`: um campo novo na struct é erro de compilação aqui, não omissão calada
+        let LoserItem { id, class, path, device, sha_prefix, edited, size_bytes, modified_at_ms } = self;
+        let secret = *class == Class::Secret;
+        let id: &dyn std::fmt::Debug = if secret { &"<redacted>" } else { id };
+        let path: &dyn std::fmt::Debug = if secret { &"<redacted>" } else { path };
+        let sha_prefix: &dyn std::fmt::Debug = if secret { &"<redacted>" } else { sha_prefix };
+        f.debug_struct("LoserItem")
+            .field("id", id)
+            .field("class", class)
+            .field("path", path)
+            .field("device", device)
+            .field("sha_prefix", sha_prefix)
+            .field("edited", edited)
+            .field("size_bytes", size_bytes)
+            .field("modified_at_ms", modified_at_ms)
+            .finish()
+    }
 }
 
 /// Why a copy was not deleted.
@@ -174,8 +197,9 @@ pub struct LosersCleared {
 
 /// A file the arca set aside when it could not give an original back (`.arca-kept-<hex>`), as the screen sees it. It is a file of
 /// the person, not a copy the arca made, and its own name says nothing: only the folder tells what it is. Never the content (it may
-/// be a login in clear text) and never an absolute path.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// be a login in clear text) and never an absolute path. The `Debug` hides `id`, `folder` and `sha_prefix` for a `secret` file (the
+/// first two carry the login's file name; the last is 8 bytes of the clear text's sha256; P192 g, arca#515).
+#[derive(Clone, PartialEq, Eq)]
 pub struct KeptItem {
     /// `<class>/<path inside that class's folder>`, with `/`. Opaque to the caller: it only hands it back to `arca_clear_kept`.
     pub id: String,
@@ -189,6 +213,26 @@ pub struct KeptItem {
     pub edited: bool,
     pub size_bytes: Option<u64>,
     pub modified_at_ms: Option<u64>,
+}
+
+impl std::fmt::Debug for KeptItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // sem `..`: um campo novo na struct é erro de compilação aqui, não omissão calada
+        let KeptItem { id, class, folder, sha_prefix, edited, size_bytes, modified_at_ms } = self;
+        let secret = *class == Class::Secret;
+        let id: &dyn std::fmt::Debug = if secret { &"<redacted>" } else { id };
+        let folder: &dyn std::fmt::Debug = if secret { &"<redacted>" } else { folder };
+        let sha_prefix: &dyn std::fmt::Debug = if secret { &"<redacted>" } else { sha_prefix };
+        f.debug_struct("KeptItem")
+            .field("id", id)
+            .field("class", class)
+            .field("folder", folder)
+            .field("sha_prefix", sha_prefix)
+            .field("edited", edited)
+            .field("size_bytes", size_bytes)
+            .field("modified_at_ms", modified_at_ms)
+            .finish()
+    }
 }
 
 /// The kept file as the screen sees it. The id is the class and the path inside that class's folder, with `/` (never absolute: when the
