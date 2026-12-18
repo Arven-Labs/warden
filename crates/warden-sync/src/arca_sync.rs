@@ -725,7 +725,7 @@ impl SyncEngine {
 
         let recovered = engine.recover(&roots).await.map_err(|e| engine_failure(e, "finishing an interrupted apply"))?;
         // Two originals with the same content become one `.arca-kept-<hash>` file, and the arca lists its path once per original
-        // in `Recovered.kept` (`journal.rs` `keep`): count the files left aside, not the entries of that list.
+        // in `Recovered.kept` (`journal.rs` `keep`): count the distinct paths it reported, not its entries.
         let mut kept_files = recovered.kept;
         kept_files.sort();
         kept_files.dedup();

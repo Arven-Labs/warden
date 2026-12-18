@@ -2087,12 +2087,19 @@ async fn two_old_copies_of_the_same_content_become_one_kept_file_and_are_counted
     std::fs::write(a.oauth.join(".arca-old-2"), "same-old").unwrap();
 
     let report = a.engine.arca_sync(&hub.store("dev-a"), 3).await.expect("a kept file does not stop the cycle");
-    let kept_files = std::fs::read_dir(&a.oauth)
+    let mut kept_files: Vec<String> = std::fs::read_dir(&a.oauth)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name.starts_with(".arca-kept-"))
-        .count();
-    assert_eq!(kept_files, 2, "the two equal old copies became one kept file, the other content another");
+        .collect();
+    kept_files.sort();
+    let mut expected = vec![
+        format!(".arca-kept-{}", &sha256_hex("same-old")[..16]),
+        format!(".arca-kept-{}", &sha256_hex("other-old")[..16]),
+    ];
+    expected.sort();
+    assert_eq!(kept_files, expected, "the two equal old copies became one kept file, the other content another");
+    assert!(!a.oauth.join(".arca-old-0").exists() && !a.oauth.join(".arca-old-1").exists() && !a.oauth.join(".arca-old-2").exists(), "no old copy is left behind");
     assert_eq!(report.recovered_kept, 2, "the cycle counts the kept files once each, not once per original");
 }
 
