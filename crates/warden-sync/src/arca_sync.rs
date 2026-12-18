@@ -915,8 +915,8 @@ impl SyncEngine {
         let root = self.vault.root();
         let has_parent_dir = root.components().any(|part| part == std::path::Component::ParentDir);
         let real = resolve_for_guard(root)?;
-        let (store, state) = (store_path_for(&self.manifest_path), state_path_for(&self.manifest_path));
-        for kept_elsewhere in [&self.secrets_path, &self.manifest_path, &self.config_path, &store, &state] {
+        let store = store_path_for(&self.manifest_path);
+        for kept_elsewhere in [&self.secrets_path, &self.manifest_path, &self.config_path, &store] {
             if resolve_for_guard(kept_elsewhere)?.starts_with(&real) {
                 anyhow::bail!(
                     "the vault folder {} holds {}: it cannot be synced as the vault, because the sync key and the arca's own files would go to the hub with it; point the vault path at the folder of the notes",
