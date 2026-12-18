@@ -170,8 +170,9 @@ async fn rotate(device: &Device) -> (Result<(), RotationFailure>, VaultKey) {
     (result, new_key)
 }
 
-/// What a refused rotation leaves: the call failed, and the store, the key, the epoch and the folder pointer are as they were.
-async fn assert_nothing_was_published(device: &Device, premise: &Premise, result: Result<(), RotationFailure>, new_key: &VaultKey, what: &str) {
+/// What a refused rotation leaves: the call failed, and the store, the key, the epoch and the folder pointer are as they were. Returns
+/// the refusal text for the caller's own checks.
+async fn assert_refused_without_writing(device: &Device, premise: &Premise, result: Result<(), RotationFailure>, new_key: &VaultKey, what: &str) -> String {
     let after = device.store_view(&premise.old_key, new_key).await;
     assert!(result.is_err(), "{what}: the rotation was accepted, and the store now holds (epoch, files): {after:?}");
     // A refusal "before this attempt wrote anything" (`Refused`), not a stop half way (`Failed`, which tells the person to resume).
@@ -184,8 +185,35 @@ async fn assert_nothing_was_published(device: &Device, premise: &Premise, result
     assert_eq!(device.listing(), premise.listing, "{what}: files or folders appeared or vanished under the device's folder");
     // The text says what happened and what to do, and nothing about a phrase: on a resume none was shown, and each screen decides.
     let RotationError::Refused(text) = &failure.error else { unreachable!("checked above") };
-    assert!(text.contains("no file"), "{what}: the refusal does not say the folder has no file: {text}");
     assert!(!text.contains("thrown away"), "{what}: the refusal says something about the phrase: {text}");
+    text.clone()
+}
+
+/// What a refused rotation leaves, plus the emptied-folder text those cases share.
+async fn assert_nothing_was_published(device: &Device, premise: &Premise, result: Result<(), RotationFailure>, new_key: &VaultKey, what: &str) {
+    let text = assert_refused_without_writing(device, premise, result, new_key, what).await;
+    assert!(text.contains("no file"), "{what}: the refusal does not say the folder has no file: {text}");
+}
+
+/// P190 (2): the scan also returns `NotFound` when the vault root path still exists but leads nowhere (here a vault configured
+/// through a link whose target folder is not there, like an unmounted disk). The refusal must say the folder cannot be read, not
+/// send the person to put files back into a folder that still exists. Unix only (the link).
+#[cfg(unix)]
+#[tokio::test]
+async fn a_vault_folder_that_is_a_link_pointing_nowhere_is_refused_as_unreadable_not_as_emptied() {
+    let device = device_in_arca_mode("folder-dangling-link").await;
+    std::fs::remove_dir_all(device.vault()).unwrap();
+    let missing = device.base.join("not-mounted");
+    std::os::unix::fs::symlink(&missing, device.vault()).unwrap();
+    assert!(std::fs::symlink_metadata(device.vault()).unwrap().file_type().is_symlink(), "premise: the vault folder path is a link");
+    assert!(std::fs::metadata(device.vault()).is_err(), "premise: the link points to a folder that is not there");
+    let premise = assert_first_attempt_premise(&device).await;
+
+    let (result, new_key) = rotate(&device).await;
+    let text = assert_refused_without_writing(&device, &premise, result, &new_key, "vault folder link pointing nowhere").await;
+    assert!(text.contains("the vault folder cannot be read"), "the refusal does not say the folder cannot be read: {text}");
+    assert!(!text.contains("no file") && !text.contains("put back ALL"), "the refusal sends the person to restore files although the folder path still exists: {text}");
+    assert!(std::fs::symlink_metadata(device.vault()).unwrap().file_type().is_symlink(), "the refused rotation replaced the vault link");
 }
 
 #[tokio::test]
