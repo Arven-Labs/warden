@@ -893,16 +893,18 @@ impl SyncEngine {
         Ok((engine, roots))
     }
 
-    /// The vault folder as the arca is given it. The arca refuses a `..` in a root because it compares the paths as written, and
-    /// taking the `..` off the text would be wrong when a folder before it is a link (`link/..` is the parent of where the link
-    /// points, not the folder that holds the link). So a path with a `..` goes as where it really leads (`resolve_for_guard`); one
-    /// without goes as it is, which is what has worked until now, a root that is itself a link included (P187, item 2).
+    /// The vault folder as the arca is given it. Both refusal checks below run on where the folder really leads (`resolve_for_guard`),
+    /// for every vault, with or without a `..`. A vault is refused in two cases. One: it holds the sync key, the manifest, the config
+    /// or the arca's store and state, which would go to the hub as files. Two: it is, holds or sits inside the logins folder or the
+    /// conflicts folder, which keep clear-text files that must not go to the group as notes (a vault inside one is refused as a
+    /// precaution, even where the file is outside it). This used to check only paths with a `..`; a path with no `..` that pointed
+    /// there was accepted and sent those files as notes (P189).
     ///
-    /// Every vault is refused, with or without a `..`, in two cases, checked by where it really leads. One: it holds the sync key,
-    /// the manifest, the config or the arca's store and state, which would go to the hub as files. Two: it is, holds or sits inside
-    /// the logins folder or the conflicts folder, which keep clear-text files that must not go to the group as notes (a vault inside
-    /// one is refused as a precaution, even where the file is outside it). This used to check only paths with a `..`; a path with no
-    /// `..` that pointed there was accepted and sent those files as notes (P189). A vault inside `arca-store` is not looked at either: it holds only encrypted files.
+    /// The arca refuses a `..` in a root because it compares the paths as written, and taking the `..` off the text would be wrong
+    /// when a folder before it is a link (`link/..` is the parent of where the link points, not the folder that holds the link). So
+    /// the path given to the arca is where it really leads when there is a `..`, and as written when there is not (a root that is
+    /// itself a link keeps working, P187, item 2). A vault inside `arca-store` is not refused by these checks: it holds only
+    /// encrypted files.
     fn vault_root_for_roots(&self) -> anyhow::Result<std::path::PathBuf> {
         let root = self.vault.root();
         let has_parent_dir = root.components().any(|part| part == std::path::Component::ParentDir);
@@ -2602,11 +2604,12 @@ mod tests {
         confirm_with(pending, device, &words, true).await
     }
 
-    // ---------- a `vault_path` with `..` (P187, item 2) ----------
+    // ---------- vault paths with and without `..`, plain or through a link (P187, item 2; P189) ----------
 
-    /// A device whose vault folder is written as `vault_of(base)`: the person's `vault_path` can hold a `..`. `vault_of` runs before the
-    /// engine exists, so it is where a test makes the folders or links the path goes through: `Vault::new` creates its root
-    /// (`create_dir_all`, which walks a `..`), so a folder the path names would be made as a plain one by the time the engine is built.
+    /// A device whose vault folder is written as `vault_of(base)`: the person's `vault_path` can hold a `..`, be a plain path or
+    /// be a link (P189). `vault_of` runs before the engine exists, so it is where a test makes the folders or links the path goes
+    /// through: `Vault::new` creates its root (`create_dir_all`, which walks a `..`), so a folder the path names would be made as
+    /// a plain one by the time the engine is built.
     fn device_with_vault_at(name: &str, vault_of: impl FnOnce(&Path) -> PathBuf) -> Device {
         device_with_vault_and_logins_at(name, vault_of, |base| base.join("mcp_oauth"))
     }
@@ -2614,7 +2617,7 @@ mod tests {
     /// Like `device_with_vault_at`, with the logins folder written as `logins_of(base)` (it is beside the manifest in production, and not in every host).
     fn device_with_vault_and_logins_at(name: &str, vault_of: impl FnOnce(&Path) -> PathBuf, logins_of: impl FnOnce(&Path) -> PathBuf) -> Device {
         let base = std::env::temp_dir().join(format!(
-            "warden-sync-dotdot-{name}-{}",
+            "warden-sync-vault-path-{name}-{}",
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ));
         std::fs::create_dir_all(&base).unwrap();
@@ -2730,6 +2733,75 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_vault_path_that_is_a_warden_file_is_refused_with_the_guard_message() {
+        let device = device_with_vault_at("file-as-vault", |base| base.join("sync_secrets.json"));
+        let error = device.engine.arca_enable_with(false, false, 7).await.expect_err("a file cannot be the vault folder").to_string();
+        assert!(error.contains("sync_secrets.json") && error.contains("holds"), "{error}");
+        assert!(mode_of(&device).is_none(), "the mode was not turned on");
+    }
+
+    #[test]
+    fn a_vault_holding_any_one_warden_file_is_refused() {
+        // One folder per kept file (key, manifest, config), the other Warden paths outside the vault: each check has to catch its own.
+        let mut wrong = Vec::new();
+        for kept in ["sync_secrets.json", "sync_manifest.json", "config.toml"] {
+            let base = std::env::temp_dir().join(format!(
+                "warden-sync-kept-{kept}-{}",
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            ));
+            let vault = base.join("vault");
+            let outside = base.join("outside");
+            std::fs::create_dir_all(&vault).unwrap();
+            std::fs::create_dir_all(&outside).unwrap();
+            let at = |name: &str| if name == kept { vault.join(name) } else { outside.join(name) };
+            let engine = SyncEngine::new(vault.clone(), at("config.toml"), at("sync_secrets.json"), at("sync_manifest.json")).with_oauth_dir(base.join("mcp_oauth"));
+            match engine.vault_root_for_roots() {
+                Err(e) if e.to_string().contains("holds") && e.to_string().contains(kept) => {}
+                other => wrong.push(format!("{kept}: {other:?}")),
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_vault_holding_only_the_arca_store_or_state_of_a_symlinked_manifest_is_refused() {
+        // `arca-store` and `arca_state.json` live beside the manifest, so a plain layout cannot put only one of them in the vault.
+        // With the manifest (and the other one) linked outside, the kept entry being checked is the one that refuses.
+        let mut wrong = Vec::new();
+        for kept in ["arca-store", "arca_state.json"] {
+            let base = std::env::temp_dir().join(format!(
+                "warden-sync-kept-{kept}-{}",
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            ));
+            let vault = base.join("vault");
+            let outside = base.join("outside");
+            std::fs::create_dir_all(&vault).unwrap();
+            std::fs::create_dir_all(&outside).unwrap();
+            std::fs::write(outside.join("sync_manifest.json"), b"{}").unwrap();
+            std::os::unix::fs::symlink(outside.join("sync_manifest.json"), vault.join("sync_manifest.json")).unwrap();
+            std::fs::create_dir_all(outside.join("arca-store")).unwrap();
+            if kept == "arca-store" {
+                std::fs::create_dir_all(vault.join("arca-store")).unwrap();
+            } else {
+                std::os::unix::fs::symlink(outside.join("arca-store"), vault.join("arca-store")).unwrap();
+            }
+            if kept == "arca_state.json" {
+                std::fs::write(vault.join("arca_state.json"), b"{}").unwrap();
+            } else {
+                std::fs::write(outside.join("arca_state.json"), b"{}").unwrap();
+                std::os::unix::fs::symlink(outside.join("arca_state.json"), vault.join("arca_state.json")).unwrap();
+            }
+            let engine = SyncEngine::new(vault.clone(), base.join("config.toml"), base.join("sync_secrets.json"), vault.join("sync_manifest.json")).with_oauth_dir(base.join("mcp_oauth"));
+            match engine.vault_root_for_roots() {
+                Err(e) if e.to_string().contains("holds") && e.to_string().contains(kept) => {}
+                other => wrong.push(format!("{kept}: {other:?}")),
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[tokio::test]
     async fn a_vault_path_without_a_parent_dir_that_leads_to_or_into_a_folder_of_clear_text_files_is_refused() {
         // The same four places as the `..` case, now with plain paths: with the logins not accepted, nothing else looks at them.
         let cases: [(&str, &[&str], &str, &str); 4] = [
@@ -2778,8 +2850,13 @@ mod tests {
             base.join("link")
         });
         match holds.engine.arca_enable_after_pull(false, false, 7).await {
-            Err(e) if e.to_string().contains("sync_secrets.json") && e.to_string().contains("holds") => {}
-            other => wrong.push(format!("link-holds: {other:?}")),
+            Err(e) => {
+                let message = e.to_string();
+                if !(message.contains("sync_secrets.json") && message.contains("holds")) {
+                    wrong.push(format!("link-holds: wrong message: {message}"));
+                }
+            }
+            Ok(_) => wrong.push("link-holds: the mode was turned on".to_string()),
         }
         if store_path_for(&holds.base.join("sync_manifest.json")).exists() {
             wrong.push("link-holds: the arca's store was opened".to_string());
@@ -3276,6 +3353,18 @@ mod tests {
         let error = format!("{:#}", device.engine.arca_enable_after_pull(false, false, 1).await.unwrap_err());
         assert!(error.contains("Pull") && error.contains("not turned on"), "{error}");
         assert!(mode_of(&device).is_none(), "the first arca manifest must not be made from a vault that may be behind");
+    }
+
+    #[tokio::test]
+    async fn a_paired_vault_pointing_into_the_warden_folder_is_refused_before_the_pull() {
+        // The gateway is dead, so a Pull would fail with the Pull message: getting the guard message proves it ran before any Pull
+        // attempt, and therefore no legacy bundle can be applied to the Warden folder (P189).
+        let device = device_with_vault_at("paired-holds-key", |base| base.to_path_buf());
+        pair_on_arweave(&device);
+        let error = format!("{:#}", device.engine.arca_enable_after_pull(false, false, 1).await.unwrap_err());
+        assert!(error.contains("sync_secrets.json") && error.contains("holds"), "{error}");
+        assert!(!error.contains("Pull"), "the Pull was attempted before the guard: {error}");
+        assert!(mode_of(&device).is_none(), "the mode was not turned on");
     }
 
     #[tokio::test]
