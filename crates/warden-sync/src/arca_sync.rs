@@ -166,7 +166,7 @@ impl std::fmt::Debug for LoserItem {
         let secret = *class == Class::Secret;
         let id: &dyn std::fmt::Debug = if secret { &REDACTED } else { id };
         let path: &dyn std::fmt::Debug = if secret { &REDACTED } else { path };
-        let sha_prefix: &dyn std::fmt::Debug = if secret { &REDACTED } else { sha_prefix };
+        let sha_prefix: &dyn std::fmt::Debug = sha_prefix;
         f.debug_struct("LoserItem")
             .field("id", id)
             .field("class", class)
