@@ -2752,6 +2752,7 @@ mod tests {
         let engine = SyncEngine::new(secrets.clone(), config, secrets, manifest.clone());
         let error = engine.arca_enable_with(false, false, 7).await.expect_err("a file cannot be the vault folder").to_string();
         assert!(error.contains("sync_secrets.json") && error.contains("holds"), "{error}");
+        assert!(!store_path_for(&manifest).exists(), "the arca's store was not opened");
         assert!(load_mode(&mode_path_for(&manifest)).unwrap().is_none(), "the mode was not turned on");
     }
 
@@ -2771,8 +2772,13 @@ mod tests {
             let at = |name: &str| if name == kept { vault.join(name) } else { outside.join(name) };
             let engine = SyncEngine::new(vault.clone(), at("config.toml"), at("sync_secrets.json"), at("sync_manifest.json")).with_oauth_dir(base.join("mcp_oauth"));
             match engine.vault_root_for_roots() {
-                Err(e) if e.to_string().contains("holds") && e.to_string().contains(kept) => {}
-                other => wrong.push(format!("{kept}: {other:?}")),
+                Err(e) => {
+                    let message = e.to_string();
+                    if !(message.contains("holds") && message.contains(kept)) {
+                        wrong.push(format!("{kept}: wrong message: {message}"));
+                    }
+                }
+                Ok(_) => wrong.push(format!("{kept}: accepted")),
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
@@ -2795,6 +2801,9 @@ mod tests {
             std::fs::create_dir_all(&outside).unwrap();
             std::fs::write(outside.join("sync_manifest.json"), b"{}").unwrap();
             std::os::unix::fs::symlink(outside.join("sync_manifest.json"), vault.join("sync_manifest.json")).unwrap();
+            // The conflicts folder is the sibling of the manifest: link it outside too, so the overlap check cannot refuse instead.
+            std::fs::create_dir_all(outside.join("arca-conflicts")).unwrap();
+            std::os::unix::fs::symlink(outside.join("arca-conflicts"), vault.join("arca-conflicts")).unwrap();
             std::fs::create_dir_all(outside.join("arca-store")).unwrap();
             if kept == "arca-store" {
                 std::fs::create_dir_all(vault.join("arca-store")).unwrap();
@@ -2809,8 +2818,13 @@ mod tests {
             }
             let engine = SyncEngine::new(vault.clone(), base.join("config.toml"), base.join("sync_secrets.json"), vault.join("sync_manifest.json")).with_oauth_dir(base.join("mcp_oauth"));
             match engine.vault_root_for_roots() {
-                Err(e) if e.to_string().contains("holds") && e.to_string().contains(kept) => {}
-                other => wrong.push(format!("{kept}: {other:?}")),
+                Err(e) => {
+                    let message = e.to_string();
+                    if !(message.contains("holds") && message.contains(kept)) {
+                        wrong.push(format!("{kept}: wrong message: {message}"));
+                    }
+                }
+                Ok(_) => wrong.push(format!("{kept}: accepted")),
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
