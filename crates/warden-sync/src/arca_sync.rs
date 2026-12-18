@@ -394,12 +394,7 @@ impl SyncEngine {
             // not there, like an unmounted disk) or when an ancestor changes in the middle of the walk. Only a root that is
             // really gone (the lstat of the root says `NotFound`) takes the emptied-folder refusal; the others are unreadable
             // folders, as any other lstat error is.
-            Ok(Err(error))
-                if error.kind() == std::io::ErrorKind::NotFound
-                    && matches!(std::fs::symlink_metadata(&root), Err(e) if e.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                false
-            }
+            Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => false,
             Ok(Err(error)) => return Err(RotationError::Refused(format!("{VAULT_UNREADABLE_REFUSAL}{error}")).into()),
             Err(error) => return Err(RotationError::Refused(format!("{VAULT_UNREADABLE_REFUSAL}{error}")).into()),
         };
