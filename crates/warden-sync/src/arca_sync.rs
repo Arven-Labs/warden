@@ -395,8 +395,7 @@ impl SyncEngine {
             // really gone (the lstat of the root says `NotFound`) takes the emptied-folder refusal; the others are unreadable
             // folders, as any other lstat error is.
             Ok(Err(error))
-                if error.kind() == std::io::ErrorKind::NotFound
-                    && matches!(std::fs::symlink_metadata(&root), Err(e) if e.kind() == std::io::ErrorKind::NotFound) =>
+                if error.kind() == std::io::ErrorKind::NotFound && std::fs::symlink_metadata(&root).is_ok() =>
             {
                 false
             }
