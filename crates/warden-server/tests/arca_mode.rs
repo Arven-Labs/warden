@@ -2196,6 +2196,8 @@ async fn a_folder_the_recovery_cannot_open_stops_the_cycle_and_the_next_one_fini
         return;
     }
     let manifests_on_the_hub = store_a.list(ObjectKind::Manifest).await.unwrap().len();
+    let local = DiskStore::open(store_path_for(&a.manifest)).unwrap();
+    let local_before = (local.list(ObjectKind::Manifest).await.unwrap().len(), local.list(ObjectKind::Blob).await.unwrap().len());
 
     let blocked = a.engine.arca_sync(&store_a, 6).await;
     std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -2209,6 +2211,11 @@ async fn a_folder_the_recovery_cannot_open_stops_the_cycle_and_the_next_one_fini
     assert_eq!(files(&a.vault), before, "the stopped cycle neither applied nor pulled anything");
     assert!(!a.vault.join("from-b.md").exists(), "the other device's file was not pulled while the cycle stops");
     assert_eq!(store_a.list(ObjectKind::Manifest).await.unwrap().len(), manifests_on_the_hub, "the stopped cycle published nothing");
+    assert_eq!(
+        (local.list(ObjectKind::Manifest).await.unwrap().len(), local.list(ObjectKind::Blob).await.unwrap().len()),
+        local_before,
+        "the stopped cycle pulled no object into the local store"
+    );
 
     let report = a.engine.arca_sync(&store_a, 7).await.expect("the next cycle finishes the apply and syncs once the folder can be opened");
     assert!(!journal_path.exists(), "the journal went with the old copy");
