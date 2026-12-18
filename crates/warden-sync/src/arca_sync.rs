@@ -81,7 +81,7 @@ pub struct SkippedLogin {
 
 impl std::fmt::Debug for SkippedLogin {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // no `..`: a new field in the struct is a compile error here, not a silent omission
+        // without `..`: a new field in the struct is a compile error here, not a silent omission
         let SkippedLogin { path: _, reason } = self;
         f.debug_struct("SkippedLogin").field("path", &REDACTED).field("reason", reason).finish()
     }
@@ -212,7 +212,7 @@ pub struct LosersCleared {
 
 impl std::fmt::Debug for LosersCleared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // sem `..`: um campo novo na struct é erro de compilação aqui, não omissão calada
+        // without `..`: a new field in the struct is a compile error here, not a silent omission
         let LosersCleared { removed, not_removed, kept_tmp } = self;
         let not_removed: Vec<(&str, &NotCleared)> = not_removed.iter().map(|(_, why)| (REDACTED, why)).collect();
         f.debug_struct("LosersCleared")
@@ -2199,24 +2199,26 @@ mod tests {
     #[test]
     fn debug_of_a_skipped_login_hides_the_path_always_and_the_report_hides_its_paths() {
         let mut wrong: Vec<String> = Vec::new();
-        let login = SkippedLogin { path: "oauth/token-github.json".into(), reason: "not a login" };
-        let text = format!("{login:?}");
-        if text.contains("token-github") {
-            wrong.push(format!("SkippedLogin: path printed: {text}"));
-        }
-        for must in ["path: \"<redacted>\"", "reason: \"not a login\""] {
-            if !text.contains(must) {
-                wrong.push(format!("SkippedLogin: missing {must:?}: {text}"));
+        for (path, needle) in [("oauth/token-github.json", "token-github"), ("plain.json", "plain.json")] {
+            let login = SkippedLogin { path: path.into(), reason: "not a login" };
+            let text = format!("{login:?}");
+            if text.contains(needle) {
+                wrong.push(format!("SkippedLogin: path {path:?} printed: {text}"));
             }
-        }
-        let report = ArcaSyncReport { secret_skipped: vec![login], pulled: 2, ..Default::default() };
-        let text = format!("{report:?}");
-        if text.contains("token-github") {
-            wrong.push(format!("ArcaSyncReport: path printed: {text}"));
-        }
-        for must in ["pulled: 2", "reason: \"not a login\""] {
-            if !text.contains(must) {
-                wrong.push(format!("ArcaSyncReport: missing {must:?}: {text}"));
+            for must in ["path: \"<redacted>\"", "reason: \"not a login\""] {
+                if !text.contains(must) {
+                    wrong.push(format!("SkippedLogin: missing {must:?}: {text}"));
+                }
+            }
+            let report = ArcaSyncReport { secret_skipped: vec![login], pulled: 2, ..Default::default() };
+            let text = format!("{report:?}");
+            if text.contains(needle) {
+                wrong.push(format!("ArcaSyncReport: path {path:?} printed: {text}"));
+            }
+            for must in ["pulled: 2", "reason: \"not a login\""] {
+                if !text.contains(must) {
+                    wrong.push(format!("ArcaSyncReport: missing {must:?}: {text}"));
+                }
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
@@ -2232,17 +2234,18 @@ mod tests {
             not_removed: vec![
                 ("secret/github.json.conflito-dev-a-0011223344556677".into(), NotCleared::Edited),
                 ("config/settings.toml.conflito-dev-b-0011223344556677".into(), NotCleared::Gone),
+                ("token-slack.json".into(), NotCleared::Failed),
             ],
             kept_tmp: 3,
         };
         let text = format!("{cleared:?}");
         let mut wrong: Vec<String> = Vec::new();
-        for leaked in ["github.json", "settings.toml", "secret/", "config/"] {
+        for leaked in ["github.json", "settings.toml", "secret/", "config/", "token-slack.json"] {
             if text.contains(leaked) {
                 wrong.push(format!("LosersCleared: {leaked:?} printed: {text}"));
             }
         }
-        for must in ["removed: 2", "kept_tmp: 3", "(\"<redacted>\", Edited)", "(\"<redacted>\", Gone)"] {
+        for must in ["removed: 2", "kept_tmp: 3", "(\"<redacted>\", Edited)", "(\"<redacted>\", Gone)", "(\"<redacted>\", Failed)"] {
             if !text.contains(must) {
                 wrong.push(format!("LosersCleared: missing {must:?}: {text}"));
             }
