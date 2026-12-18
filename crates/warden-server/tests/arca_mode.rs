@@ -2152,6 +2152,71 @@ async fn an_old_copy_the_cycle_cannot_remove_stops_it_with_the_cause_and_the_nex
     assert_eq!(std::fs::read_to_string(sub.join("note.md")).unwrap(), "new");
 }
 
+/// P192 (b) (arca `FolderBlocked`, arca#523): the recovery at the start of the cycle cannot open the folder of an entry of an
+/// interrupted apply (`sub` has no permission). The cycle stops with the `FolderBlocked` text, sends and pulls nothing (another
+/// device's file waits on the hub), and keeps the journal and the old copy; once the folder can be opened, the next cycle finishes
+/// the apply and syncs normally.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_the_recovery_cannot_open_stops_the_cycle_and_the_next_one_finishes_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let hub = hub().await;
+    let (a, key) = first_device("a-blocked-folder");
+    write(&a, "sub/note.md", "old");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let store_a = hub.store("dev-a");
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+
+    // Another device publishes a file while a's interrupted apply waits there: a cycle that ran would pull it.
+    let b = paired_device("b-blocked-folder", key);
+    b.engine.arca_enable(false, 3).await.unwrap();
+    let store_b = hub.store("dev-b");
+    b.engine.arca_sync(&store_b, 4).await.unwrap();
+    write(&b, "from-b.md", "from b");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+
+    let journal = format!(
+        r#"{{"version":1,"phase":"committed","entries":[{{"n":0,"kind":"update","path":"sub/note.md","from_sha":"{}","to_sha":"{}"}}]}}"#,
+        sha256_hex("old"),
+        sha256_hex("new")
+    );
+    let journal_path = a.vault.join(".arca-apply-journal");
+    std::fs::write(&journal_path, journal).unwrap();
+    std::fs::set_permissions(&journal_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let sub = a.vault.join("sub");
+    std::fs::write(sub.join("note.md"), "new").unwrap();
+    std::fs::write(sub.join(".arca-old-0"), "old").unwrap();
+    let before = files(&a.vault);
+    // The journal lives in the vault's root, which stays readable; only the entry's folder cannot be opened.
+    std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&sub).is_ok() {
+        // running as root: the permission stops nothing, so the test proves nothing
+        eprintln!("skipped: running as root, so the folder stays readable");
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o700)).unwrap();
+        return;
+    }
+    let manifests_on_the_hub = store_a.list(ObjectKind::Manifest).await.unwrap().len();
+
+    let blocked = a.engine.arca_sync(&store_a, 6).await;
+    std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let error = format!("{:#}", blocked.expect_err("a cycle that cannot open the folder of the interrupted apply stops"));
+    assert!(error.contains("a folder the interrupted apply touched cannot be opened"), "{error}");
+    assert!(error.contains(&std::io::ErrorKind::PermissionDenied.to_string()), "the cause is named: {error}");
+    assert!(error.contains("this device does not sync until it is fixed"), "the person is told it stops, and what ends it: {error}");
+    assert!(error.contains("the next cycle finishes it by itself"), "{error}");
+    assert!(journal_path.exists(), "the journal stays: it is what says the interrupted apply is not finished");
+    assert_eq!(std::fs::read_to_string(sub.join(".arca-old-0")).unwrap(), "old", "nothing was lost");
+    assert_eq!(files(&a.vault), before, "the stopped cycle neither applied nor pulled anything");
+    assert!(!a.vault.join("from-b.md").exists(), "the other device's file was not pulled while the cycle stops");
+    assert_eq!(store_a.list(ObjectKind::Manifest).await.unwrap().len(), manifests_on_the_hub, "the stopped cycle published nothing");
+
+    let report = a.engine.arca_sync(&store_a, 7).await.expect("the next cycle finishes the apply and syncs once the folder can be opened");
+    assert!(!journal_path.exists(), "the journal went with the old copy");
+    assert!(!sub.join(".arca-old-0").exists());
+    assert_eq!(report.recovered_kept, 0);
+    assert_eq!(files(&a.vault), map(&[("from-b.md", "from b"), ("sub/note.md", "new")]), "the next cycle finished the apply and pulled the other device's file");
+}
+
 #[tokio::test]
 async fn turning_the_mode_on_with_a_work_file_of_the_arca_in_the_logins_folder_does_not_send_it() {
     let (a, key) = first_device("a-enable-work-file");
