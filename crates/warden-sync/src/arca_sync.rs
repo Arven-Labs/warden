@@ -67,6 +67,9 @@ const VAULT_EMPTIED_REFUSAL: &str = concat!(
 /// of the operating system follows it. Nothing was written. It has no path: the error is the OS message only.
 const VAULT_UNREADABLE_REFUSAL: &str = "the vault folder cannot be read, and the newest manifest in this device's store lists vault files, so no new key epoch was published. Check that the disk or mount point the folder lives on is mounted and that this program may read it, then try again: ";
 
+/// What `Debug` shows instead of a sensitive field of a `secret` item (P192 g, arca#515).
+const REDACTED: &str = "<redacted>";
+
 /// A file of the logins folder that the snapshot left out, and why (the arca's own reason text).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedLogin {
@@ -161,9 +164,9 @@ impl std::fmt::Debug for LoserItem {
         // sem `..`: um campo novo na struct é erro de compilação aqui, não omissão calada
         let LoserItem { id, class, path, device, sha_prefix, edited, size_bytes, modified_at_ms } = self;
         let secret = *class == Class::Secret;
-        let id: &dyn std::fmt::Debug = if secret { &"<redacted>" } else { id };
-        let path: &dyn std::fmt::Debug = if secret { &"<redacted>" } else { path };
-        let sha_prefix: &dyn std::fmt::Debug = if secret { &"<redacted>" } else { sha_prefix };
+        let id: &dyn std::fmt::Debug = if secret { &REDACTED } else { id };
+        let path: &dyn std::fmt::Debug = if secret { &REDACTED } else { path };
+        let sha_prefix: &dyn std::fmt::Debug = if secret { &REDACTED } else { sha_prefix };
         f.debug_struct("LoserItem")
             .field("id", id)
             .field("class", class)
@@ -197,8 +200,9 @@ pub struct LosersCleared {
 
 /// A file the arca set aside when it could not give an original back (`.arca-kept-<hex>`), as the screen sees it. It is a file of
 /// the person, not a copy the arca made, and its own name says nothing: only the folder tells what it is. Never the content (it may
-/// be a login in clear text) and never an absolute path. The `Debug` hides `id`, `folder` and `sha_prefix` for a `secret` file (the
-/// first two carry the login's file name; the last is 8 bytes of the clear text's sha256; P192 g, arca#515).
+/// be a login in clear text) and never an absolute path. The `Debug` hides `id`, `folder` and `sha_prefix` for a `secret` file (`id`
+/// and `folder` carry the login's folder path, and `id` also the hash prefix in `.arca-kept-<hex>`; the last is 8 bytes of the
+/// clear text's sha256; P192 g, arca#515).
 #[derive(Clone, PartialEq, Eq)]
 pub struct KeptItem {
     /// `<class>/<path inside that class's folder>`, with `/`. Opaque to the caller: it only hands it back to `arca_clear_kept`.
@@ -220,9 +224,9 @@ impl std::fmt::Debug for KeptItem {
         // sem `..`: um campo novo na struct é erro de compilação aqui, não omissão calada
         let KeptItem { id, class, folder, sha_prefix, edited, size_bytes, modified_at_ms } = self;
         let secret = *class == Class::Secret;
-        let id: &dyn std::fmt::Debug = if secret { &"<redacted>" } else { id };
-        let folder: &dyn std::fmt::Debug = if secret { &"<redacted>" } else { folder };
-        let sha_prefix: &dyn std::fmt::Debug = if secret { &"<redacted>" } else { sha_prefix };
+        let id: &dyn std::fmt::Debug = if secret { &REDACTED } else { id };
+        let folder: &dyn std::fmt::Debug = if secret { &REDACTED } else { folder };
+        let sha_prefix: &dyn std::fmt::Debug = if secret { &REDACTED } else { sha_prefix };
         f.debug_struct("KeptItem")
             .field("id", id)
             .field("class", class)
@@ -2092,7 +2096,7 @@ mod tests {
         let dir = Path::new("/conflicts");
         let prefix = [0u8, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77];
         let mut wrong: Vec<String> = Vec::new();
-        for (class, hidden) in [(Class::Secret, true), (Class::Vault, false)] {
+        for (class, hidden) in [(Class::Secret, true), (Class::Config, false), (Class::Vault, false)] {
             let file = dir.join("oauth").join("token-github.json.conflito-pa-0011223344556677");
             let copy = LoserCopy { class, path: "token-github.json".into(), device: "pa".into(), sha_prefix: prefix, file, edited: false };
             let item = loser_item(dir, &copy);
@@ -2125,10 +2129,19 @@ mod tests {
     fn debug_of_a_kept_item_hides_the_folder_and_hash_only_for_the_secret_class() {
         let prefix = [0u8, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77];
         let secret_root = Path::new("/home/p/logins");
+        let config_root = Path::new("/home/p/config");
         let vault_root = Path::new("/home/p/vault");
         let mut wrong: Vec<String> = Vec::new();
-        for (class, root, folder, hidden) in [(Class::Secret, secret_root, "token-github", true), (Class::Vault, vault_root, "notes", false)] {
-            let roots = Roots { vault: Some(vault_root.to_path_buf()), config: None, secret: Some(secret_root.to_path_buf()) };
+        for (class, root, folder, hidden) in [
+            (Class::Secret, secret_root, "token-github", true),
+            (Class::Config, config_root, "settings", false),
+            (Class::Vault, vault_root, "notes", false),
+        ] {
+            let roots = Roots {
+                vault: Some(vault_root.to_path_buf()),
+                config: Some(config_root.to_path_buf()),
+                secret: Some(secret_root.to_path_buf()),
+            };
             let file = root.join(folder).join(".arca-kept-0011223344556677");
             let original = KeptOriginal { class, file, sha_prefix: prefix, edited: false };
             let item = kept_item(&roots, &original);
