@@ -2169,6 +2169,62 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
+    /// P197: the path of a skipped login is a login's file name (the screen shows it on purpose); a stray `{:?}` must not
+    /// print it, in `SkippedLogin` nor through `ArcaSyncReport`, while the reason and the report's counts stay.
+    #[test]
+    fn debug_of_a_skipped_login_hides_the_path_always_and_the_report_hides_its_paths() {
+        let mut wrong: Vec<String> = Vec::new();
+        let login = SkippedLogin { path: "oauth/token-github.json".into(), reason: "not a login" };
+        let text = format!("{login:?}");
+        if text.contains("token-github") {
+            wrong.push(format!("SkippedLogin: path printed: {text}"));
+        }
+        for must in ["path: \"<redacted>\"", "reason: \"not a login\""] {
+            if !text.contains(must) {
+                wrong.push(format!("SkippedLogin: missing {must:?}: {text}"));
+            }
+        }
+        let report = ArcaSyncReport { secret_skipped: vec![login], pulled: 2, ..Default::default() };
+        let text = format!("{report:?}");
+        if text.contains("token-github") {
+            wrong.push(format!("ArcaSyncReport: path printed: {text}"));
+        }
+        for must in ["pulled: 2", "reason: \"not a login\""] {
+            if !text.contains(must) {
+                wrong.push(format!("ArcaSyncReport: missing {must:?}: {text}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// P197: `LosersCleared` has no class field and comes from clearing conflict copies (`config`/`secret`) and kept files
+    /// (any class); in the `Gone` branch the id is whatever the caller asked for. So `Debug` hides every id and keeps the
+    /// counts and the reasons.
+    #[test]
+    fn debug_of_losers_cleared_hides_every_id_and_keeps_the_counts_and_reasons() {
+        let cleared = LosersCleared {
+            removed: 2,
+            not_removed: vec![
+                ("secret/github.json.conflito-dev-a-0011223344556677".into(), NotCleared::Edited),
+                ("config/settings.toml.conflito-dev-b-0011223344556677".into(), NotCleared::Gone),
+            ],
+            kept_tmp: 3,
+        };
+        let text = format!("{cleared:?}");
+        let mut wrong: Vec<String> = Vec::new();
+        for leaked in ["github.json", "settings.toml", "secret/", "config/"] {
+            if text.contains(leaked) {
+                wrong.push(format!("LosersCleared: {leaked:?} printed: {text}"));
+            }
+        }
+        for must in ["removed: 2", "kept_tmp: 3", "(\"<redacted>\", Edited)", "(\"<redacted>\", Gone)"] {
+            if !text.contains(must) {
+                wrong.push(format!("LosersCleared: missing {must:?}: {text}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     #[test]
     fn a_leftover_old_file_that_cannot_be_removed_says_the_cause_that_nothing_was_lost_and_how_it_ends() {
         // P-44 (arca `CleanupBlocked`): the recovery at the start of the cycle could not remove or check the old copy the arca set

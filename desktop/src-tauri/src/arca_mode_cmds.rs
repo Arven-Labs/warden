@@ -2416,6 +2416,106 @@ mod tests {
         }
     }
 
+    /// P197: the `Debug` of a conflict copy's payload hides `id`, `path` and `sha_prefix` for `secret` (the first two carry
+    /// the login's file name, the last is 8 bytes of the clear text's sha256) and shows them for `config` and `vault`.
+    #[test]
+    fn debug_of_a_loser_payload_hides_the_path_and_hash_only_for_the_secret_class() {
+        let mut wrong: Vec<String> = Vec::new();
+        for (class, name, hidden) in [(Class::Secret, "secret", true), (Class::Config, "config", false), (Class::Vault, "vault", false)] {
+            let payload = LoserPayload {
+                id: format!("{name}/github.json.conflito-dev-a-0011223344556677"),
+                class: name,
+                path: "github.json".to_string(),
+                device: "dev-a".to_string(),
+                sha_prefix: "0011223344556677".to_string(),
+                edited: false,
+                size_bytes: Some(10),
+                modified_at_ms: Some(5),
+            };
+            let text = format!("{payload:?}");
+            for (what, shown) in [
+                ("id", format!("id: {:?}", payload.id)),
+                ("path", format!("path: {:?}", payload.path)),
+                ("sha_prefix", "sha_prefix: \"0011223344556677\"".to_string()),
+            ] {
+                if text.contains(&shown) == hidden {
+                    wrong.push(format!("{class:?}: {what} {}: {text}", !hidden));
+                }
+            }
+            if hidden {
+                for must in ["id: \"<redacted>\"", "path: \"<redacted>\"", "sha_prefix: \"<redacted>\""] {
+                    if !text.contains(must) {
+                        wrong.push(format!("{class:?}: missing {must:?}: {text}"));
+                    }
+                }
+            }
+            for must in [
+                format!("class: \"{name}\""),
+                "device: \"dev-a\"".to_string(),
+                "edited: false".to_string(),
+                "size_bytes: Some(10)".to_string(),
+                "modified_at_ms: Some(5)".to_string(),
+            ] {
+                if !text.contains(&must) {
+                    wrong.push(format!("{class:?}: missing {must:?}: {text}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// P197: `NotClearedPayload`/`ClearPayload` hide every id (no class field; a `Gone` id is whatever the caller asked for),
+    /// and `SkippedLoginPayload`/`SyncPayload` hide the login path; reasons and counts stay.
+    #[test]
+    fn debug_of_cleared_and_skipped_payloads_hides_the_ids_and_paths() {
+        let mut wrong: Vec<String> = Vec::new();
+        let not_cleared = NotClearedPayload { id: "secret/github.json.conflito-dev-a-0011223344556677".into(), reason: "edited" };
+        let text = format!("{not_cleared:?}");
+        if text.contains("github.json") {
+            wrong.push(format!("NotClearedPayload: id printed: {text}"));
+        }
+        for must in ["id: \"<redacted>\"", "reason: \"edited\""] {
+            if !text.contains(must) {
+                wrong.push(format!("NotClearedPayload: missing {must:?}: {text}"));
+            }
+        }
+        let clear = ClearPayload { removed: 1, skipped: vec![not_cleared], kept_tmp: 2 };
+        let text = format!("{clear:?}");
+        if text.contains("github.json") {
+            wrong.push(format!("ClearPayload: id printed: {text}"));
+        }
+        for must in ["removed: 1", "kept_tmp: 2", "id: \"<redacted>\""] {
+            if !text.contains(must) {
+                wrong.push(format!("ClearPayload: missing {must:?}: {text}"));
+            }
+        }
+        let skipped = SkippedLoginPayload { path: "oauth/token-github.json".into(), reason: "not a login" };
+        let text = format!("{skipped:?}");
+        if text.contains("token-github") {
+            wrong.push(format!("SkippedLoginPayload: path printed: {text}"));
+        }
+        for must in ["path: \"<redacted>\"", "reason: \"not a login\""] {
+            if !text.contains(must) {
+                wrong.push(format!("SkippedLoginPayload: missing {must:?}: {text}"));
+            }
+        }
+        let sync = SyncPayload::from(ArcaSyncReport {
+            pulled: 3,
+            secret_skipped: vec![SkippedLogin { path: "oauth/token-github.json".into(), reason: "not a login" }],
+            ..Default::default()
+        });
+        let text = format!("{sync:?}");
+        if text.contains("token-github") {
+            wrong.push(format!("SyncPayload: path printed: {text}"));
+        }
+        for must in ["pulled: 3", "path: \"<redacted>\"", "reason: \"not a login\""] {
+            if !text.contains(must) {
+                wrong.push(format!("SyncPayload: missing {must:?}: {text}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     #[test]
     fn what_deleting_did_reaches_the_screen_with_a_reason_for_each_copy_that_stayed() {
         let cleared = LosersCleared {
@@ -2478,6 +2578,47 @@ mod tests {
         for (class, name) in [(Class::Config, "config"), (Class::Secret, "secret"), (Class::Vault, "vault")] {
             assert_eq!(KeptPayload::from(kept(|i| i.class = class)).class, name);
         }
+    }
+
+    /// P197: the `Debug` of a kept file's payload hides `id`, `folder` and `sha_prefix` for `secret` (`id` and `folder` carry
+    /// the login's folder path, and `id` also the hash prefix) and shows them for `config` and `vault`.
+    #[test]
+    fn debug_of_a_kept_payload_hides_the_folder_and_hash_only_for_the_secret_class() {
+        let mut wrong: Vec<String> = Vec::new();
+        for (class, name, hidden) in [(Class::Secret, "secret", true), (Class::Config, "config", false), (Class::Vault, "vault", false)] {
+            let payload = KeptPayload {
+                id: format!("{name}/notes/.arca-kept-0011223344556677"),
+                class: name,
+                folder: "token-github".to_string(),
+                sha_prefix: "0011223344556677".to_string(),
+                edited: false,
+                size_bytes: Some(10),
+                modified_at_ms: Some(5),
+            };
+            let text = format!("{payload:?}");
+            for (what, shown) in [
+                ("id", format!("id: {:?}", payload.id)),
+                ("folder", format!("folder: {:?}", payload.folder)),
+                ("sha_prefix", "sha_prefix: \"0011223344556677\"".to_string()),
+            ] {
+                if text.contains(&shown) == hidden {
+                    wrong.push(format!("{class:?}: {what} {}: {text}", !hidden));
+                }
+            }
+            if hidden {
+                for must in ["id: \"<redacted>\"", "folder: \"<redacted>\"", "sha_prefix: \"<redacted>\""] {
+                    if !text.contains(must) {
+                        wrong.push(format!("{class:?}: missing {must:?}: {text}"));
+                    }
+                }
+            }
+            for must in [format!("class: \"{name}\""), "edited: false".to_string(), "size_bytes: Some(10)".to_string()] {
+                if !text.contains(&must) {
+                    wrong.push(format!("{class:?}: missing {must:?}: {text}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[tokio::test]
