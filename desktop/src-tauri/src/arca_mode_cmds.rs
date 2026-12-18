@@ -19,6 +19,9 @@ use warden_sync::SyncEngine;
 use crate::remote_cmds::DEVICE_NAME;
 use crate::AppState;
 
+/// What `Debug` shows instead of a sensitive field of a `secret` payload (P197).
+const REDACTED: &str = "<redacted>";
+
 /// What the screen needs to decide which buttons to show.
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -123,12 +126,21 @@ pub struct SyncPayload {
     pub secret_emptied: bool,
 }
 
-/// A local login file the cycle did not send, and why (the arca's own words; the screen translates the ones it knows).
-#[derive(Serialize, Debug, PartialEq, Eq, Clone)]
+/// A local login file the cycle did not send, and why (the arca's own words; the screen translates the ones it knows). The
+/// `Debug` hides `path` (a login's file name; P197) and keeps the reason.
+#[derive(Serialize, PartialEq, Eq, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SkippedLoginPayload {
     pub path: String,
     pub reason: String,
+}
+
+impl std::fmt::Debug for SkippedLoginPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // no `..`: a new field in the struct is a compile error here, not a silent omission
+        let SkippedLoginPayload { path: _, reason } = self;
+        f.debug_struct("SkippedLoginPayload").field("path", &REDACTED).field("reason", reason).finish()
+    }
 }
 
 impl From<ArcaSyncReport> for SyncPayload {
@@ -182,8 +194,9 @@ pub async fn run_sync_allowing_empty_and_adopt(engine: &SyncEngine, runner: &Syn
 }
 
 /// A copy of a conflict's loser as the screen gets it: the file name, the device, the size and the date, never the text (a login in
-/// clear text) nor the absolute path. `id` is only meant to be handed back to `arca_losers_clear`.
-#[derive(Serialize, Debug, PartialEq, Eq, Clone)]
+/// clear text) nor the absolute path. `id` is only meant to be handed back to `arca_losers_clear`. The `Debug` hides `id`, `path`
+/// and `sha_prefix` for a `secret` copy (P197).
+#[derive(Serialize, PartialEq, Eq, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct LoserPayload {
     pub id: String,
@@ -194,6 +207,27 @@ pub struct LoserPayload {
     pub edited: bool,
     pub size_bytes: Option<u64>,
     pub modified_at_ms: Option<u64>,
+}
+
+impl std::fmt::Debug for LoserPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // no `..`: a new field in the struct is a compile error here, not a silent omission
+        let LoserPayload { id, class, path, device, sha_prefix, edited, size_bytes, modified_at_ms } = self;
+        let secret = *class == "secret";
+        let id: &dyn std::fmt::Debug = if secret { &REDACTED } else { id };
+        let path: &dyn std::fmt::Debug = if secret { &REDACTED } else { path };
+        let sha_prefix: &dyn std::fmt::Debug = if secret { &REDACTED } else { sha_prefix };
+        f.debug_struct("LoserPayload")
+            .field("id", id)
+            .field("class", class)
+            .field("path", path)
+            .field("device", device)
+            .field("sha_prefix", sha_prefix)
+            .field("edited", edited)
+            .field("size_bytes", size_bytes)
+            .field("modified_at_ms", modified_at_ms)
+            .finish()
+    }
 }
 
 impl From<LoserItem> for LoserPayload {
@@ -207,10 +241,20 @@ impl From<LoserItem> for LoserPayload {
     }
 }
 
-#[derive(Serialize, Debug, PartialEq, Eq, Clone)]
+/// Why a conflict copy or kept file was not deleted. Like `LosersCleared`, it carries no class and the `Gone` branch copies a
+/// caller id, so the `Debug` hides `id` always (it may be a login's path; P197) and keeps the reason.
+#[derive(Serialize, PartialEq, Eq, Clone)]
 pub struct NotClearedPayload {
     pub id: String,
     pub reason: &'static str,
+}
+
+impl std::fmt::Debug for NotClearedPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // no `..`: a new field in the struct is a compile error here, not a silent omission
+        let NotClearedPayload { id: _, reason } = self;
+        f.debug_struct("NotClearedPayload").field("id", &REDACTED).field("reason", reason).finish()
+    }
 }
 
 /// What deleting copies did, for the screen.
@@ -249,8 +293,9 @@ pub async fn losers_clear(engine: &SyncEngine, ids: &[String]) -> Result<ClearPa
 
 /// A file the arca set aside when it could not give an original back (`.arca-kept-*`), as the screen gets it: the class, the folder
 /// (relative to the class's folder), the size and the date, never the content (it may be a login in clear text) nor the absolute
-/// path. `id` is only meant to be handed back to `arca_kept_clear`.
-#[derive(Serialize, Debug, PartialEq, Eq, Clone)]
+/// path. `id` is only meant to be handed back to `arca_kept_clear`. The `Debug` hides `id`, `folder` and `sha_prefix` for a
+/// `secret` file (P197).
+#[derive(Serialize, PartialEq, Eq, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct KeptPayload {
     pub id: String,
@@ -260,6 +305,26 @@ pub struct KeptPayload {
     pub edited: bool,
     pub size_bytes: Option<u64>,
     pub modified_at_ms: Option<u64>,
+}
+
+impl std::fmt::Debug for KeptPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // no `..`: a new field in the struct is a compile error here, not a silent omission
+        let KeptPayload { id, class, folder, sha_prefix, edited, size_bytes, modified_at_ms } = self;
+        let secret = *class == "secret";
+        let id: &dyn std::fmt::Debug = if secret { &REDACTED } else { id };
+        let folder: &dyn std::fmt::Debug = if secret { &REDACTED } else { folder };
+        let sha_prefix: &dyn std::fmt::Debug = if secret { &REDACTED } else { sha_prefix };
+        f.debug_struct("KeptPayload")
+            .field("id", id)
+            .field("class", class)
+            .field("folder", folder)
+            .field("sha_prefix", sha_prefix)
+            .field("edited", edited)
+            .field("size_bytes", size_bytes)
+            .field("modified_at_ms", modified_at_ms)
+            .finish()
+    }
 }
 
 impl From<KeptItem> for KeptPayload {

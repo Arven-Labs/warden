@@ -67,15 +67,24 @@ const VAULT_EMPTIED_REFUSAL: &str = concat!(
 /// of the operating system follows it. Nothing was written. It has no path: the error is the OS message only.
 const VAULT_UNREADABLE_REFUSAL: &str = "the vault folder cannot be read, and the newest manifest in this device's store lists vault files, so no new key epoch was published. Check that the disk or mount point the folder lives on is mounted and that this program may read it, then try again: ";
 
-/// What `Debug` shows instead of a sensitive field of a `secret` item (P192 g, arca#515).
+/// What `Debug` shows instead of a sensitive field of a `secret` item (P192 g, arca#515; P197).
 const REDACTED: &str = "<redacted>";
 
-/// A file of the logins folder that the snapshot left out, and why (the arca's own reason text).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A file of the logins folder that the snapshot left out, and why (the arca's own reason text). The `Debug` hides `path`
+/// (a login's file name or folder; P197) and keeps the reason.
+#[derive(Clone, PartialEq, Eq)]
 pub struct SkippedLogin {
     /// Relative to the logins folder, `/` as separator. Escaped for display (`display_name`): not a key.
     pub path: String,
     pub reason: &'static str,
+}
+
+impl std::fmt::Debug for SkippedLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // no `..`: a new field in the struct is a compile error here, not a silent omission
+        let SkippedLogin { path: _, reason } = self;
+        f.debug_struct("SkippedLogin").field("path", &REDACTED).field("reason", reason).finish()
+    }
 }
 
 /// How many blobs of the hub copy one `arca_verify` round reads whole. Fixed until the real cost on a big vault is measured.
@@ -189,13 +198,29 @@ pub enum NotCleared {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// What deleting conflict copies or kept files did. It carries no class field and serves both `config`/`secret` conflict copies
+/// and kept files of any class; in the `Gone` branch the id is whatever the caller asked for. So the `Debug` hides every id in
+/// `not_removed` (it may be a login's path; P197) and keeps the counts and the reasons.
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct LosersCleared {
     pub removed: usize,
     /// Each id asked for that was not deleted, with why. An id that is not in the list is `Gone`.
     pub not_removed: Vec<(String, NotCleared)>,
     /// Work files (`.tmp-*`) the arca could neither give back nor delete: they may hold a login and the list does not show them.
     pub kept_tmp: usize,
+}
+
+impl std::fmt::Debug for LosersCleared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // sem `..`: um campo novo na struct é erro de compilação aqui, não omissão calada
+        let LosersCleared { removed, not_removed, kept_tmp } = self;
+        let not_removed: Vec<(&str, &NotCleared)> = not_removed.iter().map(|(_, why)| (REDACTED, why)).collect();
+        f.debug_struct("LosersCleared")
+            .field("removed", removed)
+            .field("not_removed", &not_removed)
+            .field("kept_tmp", kept_tmp)
+            .finish()
+    }
 }
 
 /// A file the arca set aside when it could not give an original back (`.arca-kept-<hex>`), as the screen sees it. It is a file of
