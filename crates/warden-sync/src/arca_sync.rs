@@ -509,9 +509,6 @@ impl SyncEngine {
         if pending_send {
             anyhow::bail!("a Send is waiting for the phone: finish or cancel it before turning the arca mode on");
         }
-        // Before the legacy Pull: a paired vault that points into the Warden folder must not have a bundle applied to it before the
-        // guard (which `arca_enable_with` would only reach after the Pull) refuses it (P189).
-        self.vault_root_for_roots()?;
         let mut needs_reload = false;
         if self.status()?.paired {
             let pulled = self
