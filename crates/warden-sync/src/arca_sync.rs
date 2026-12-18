@@ -2041,6 +2041,77 @@ mod tests {
         assert_eq!(kept_item(&roots, &top).folder, "");
     }
 
+    /// P192 (g), arca#515: o `Debug` de uma cópia de conflito `secret` não mostra `id`, `path` nem `sha_prefix` (os dois
+    /// primeiros levam o nome do arquivo secreto; o último são 8 bytes do `sha256` do texto claro); `vault` os mostra.
+    #[test]
+    fn debug_of_a_loser_item_hides_the_path_and_hash_only_for_the_secret_class() {
+        let dir = Path::new("/conflicts");
+        let prefix = [0u8, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77];
+        let mut wrong: Vec<String> = Vec::new();
+        for (class, hidden) in [(Class::Secret, true), (Class::Vault, false)] {
+            let file = dir.join("oauth").join("token-github.json.conflito-pa-0011223344556677");
+            let copy = LoserCopy { class, path: "token-github.json".into(), device: "pa".into(), sha_prefix: prefix, file, edited: false };
+            let item = loser_item(dir, &copy);
+            let text = format!("{item:?}");
+            for (what, shown) in [
+                ("id", format!("id: {:?}", item.id)),
+                ("path", format!("path: {:?}", item.path)),
+                ("sha_prefix", "sha_prefix: \"0011223344556677\"".to_string()),
+            ] {
+                if text.contains(&shown) == hidden {
+                    wrong.push(format!("{class:?}: {what} {}: {text}", !hidden));
+                }
+            }
+            if hidden {
+                for must in ["id: \"<redacted>\"", "path: \"<redacted>\"", "sha_prefix: \"<redacted>\""] {
+                    if !text.contains(must) {
+                        wrong.push(format!("{class:?}: falta {must:?}: {text}"));
+                    }
+                }
+            }
+            if !text.contains(&format!("class: {class:?}")) || !text.contains("device: \"pa\"") || !text.contains("edited: false") {
+                wrong.push(format!("{class:?}: falta class/device/edited: {text}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// P192 (g), arca#515: o `Debug` de um arquivo guardado `secret` não mostra `id`, `folder` nem `sha_prefix`; `vault` os mostra.
+    #[test]
+    fn debug_of_a_kept_item_hides_the_folder_and_hash_only_for_the_secret_class() {
+        let prefix = [0u8, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77];
+        let secret_root = Path::new("/home/p/logins");
+        let vault_root = Path::new("/home/p/vault");
+        let mut wrong: Vec<String> = Vec::new();
+        for (class, root, folder, hidden) in [(Class::Secret, secret_root, "token-github", true), (Class::Vault, vault_root, "notes", false)] {
+            let roots = Roots { vault: Some(vault_root.to_path_buf()), config: None, secret: Some(secret_root.to_path_buf()) };
+            let file = root.join(folder).join(".arca-kept-0011223344556677");
+            let original = KeptOriginal { class, file, sha_prefix: prefix, edited: false };
+            let item = kept_item(&roots, &original);
+            let text = format!("{item:?}");
+            for (what, shown) in [
+                ("id", format!("id: {:?}", item.id)),
+                ("folder", format!("folder: {:?}", item.folder)),
+                ("sha_prefix", "sha_prefix: \"0011223344556677\"".to_string()),
+            ] {
+                if text.contains(&shown) == hidden {
+                    wrong.push(format!("{class:?}: {what} {}: {text}", !hidden));
+                }
+            }
+            if hidden {
+                for must in ["id: \"<redacted>\"", "folder: \"<redacted>\"", "sha_prefix: \"<redacted>\""] {
+                    if !text.contains(must) {
+                        wrong.push(format!("{class:?}: falta {must:?}: {text}"));
+                    }
+                }
+            }
+            if !text.contains(&format!("class: {class:?}")) || !text.contains("edited: false") {
+                wrong.push(format!("{class:?}: falta class/edited: {text}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     #[test]
     fn a_leftover_old_file_that_cannot_be_removed_says_the_cause_that_nothing_was_lost_and_how_it_ends() {
         // P-44 (arca `CleanupBlocked`): the recovery at the start of the cycle could not remove or check the old copy the arca set
