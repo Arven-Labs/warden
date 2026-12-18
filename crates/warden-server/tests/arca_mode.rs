@@ -2051,22 +2051,26 @@ async fn an_apply_whose_login_a_person_edited_afterwards_is_not_overwritten_and_
 
 /// P190 (4): two old copies set aside by the same interrupted apply that have the same content become ONE `.arca-kept-<hash>` file,
 /// and the cycle counts that file once. The arca reports the destination path once per original (`journal.rs` `keep`), so the
-/// count has to count the files on disk, not the paths in the report.
+/// count has to count the files on disk, not the paths in the report. The recovery walks the entries in reverse, so the reported
+/// paths come in the order A, B, A: the duplicates are not adjacent and the count has to sort before deduplicating.
 #[tokio::test]
 async fn two_old_copies_of_the_same_content_become_one_kept_file_and_are_counted_once() {
     let hub = hub().await;
     let (a, _) = first_device("a-kept-once");
     write_login(&a, "github.json", "same-old");
-    write_login(&a, "slack.json", "same-old");
+    write_login(&a, "slack.json", "other-old");
+    write_login(&a, "notion.json", "same-old");
     a.engine.arca_enable(false, 1).await.unwrap();
     a.engine.arca_sync(&hub.store("dev-a"), 2).await.unwrap();
 
     let journal = format!(
-        r#"{{"version":1,"phase":"open","entries":[{{"n":0,"kind":"update","path":"github.json","from_sha":"{}","to_sha":"{}"}},{{"n":1,"kind":"update","path":"slack.json","from_sha":"{}","to_sha":"{}"}}]}}"#,
+        r#"{{"version":1,"phase":"open","entries":[{{"n":0,"kind":"update","path":"github.json","from_sha":"{}","to_sha":"{}"}},{{"n":1,"kind":"update","path":"slack.json","from_sha":"{}","to_sha":"{}"}},{{"n":2,"kind":"update","path":"notion.json","from_sha":"{}","to_sha":"{}"}}]}}"#,
         sha256_hex("same-old"),
         sha256_hex("new-github"),
+        sha256_hex("other-old"),
+        sha256_hex("new-slack"),
         sha256_hex("same-old"),
-        sha256_hex("new-slack")
+        sha256_hex("new-notion")
     );
     let journal_path = a.oauth.join(".arca-apply-journal");
     std::fs::write(&journal_path, journal).unwrap();
@@ -2077,8 +2081,10 @@ async fn two_old_copies_of_the_same_content_become_one_kept_file_and_are_counted
     }
     std::fs::write(a.oauth.join("github.json"), "edited github").unwrap();
     std::fs::write(a.oauth.join("slack.json"), "edited slack").unwrap();
+    std::fs::write(a.oauth.join("notion.json"), "edited notion").unwrap();
     std::fs::write(a.oauth.join(".arca-old-0"), "same-old").unwrap();
-    std::fs::write(a.oauth.join(".arca-old-1"), "same-old").unwrap();
+    std::fs::write(a.oauth.join(".arca-old-1"), "other-old").unwrap();
+    std::fs::write(a.oauth.join(".arca-old-2"), "same-old").unwrap();
 
     let report = a.engine.arca_sync(&hub.store("dev-a"), 3).await.expect("a kept file does not stop the cycle");
     let kept_files = std::fs::read_dir(&a.oauth)
@@ -2086,8 +2092,8 @@ async fn two_old_copies_of_the_same_content_become_one_kept_file_and_are_counted
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|name| name.starts_with(".arca-kept-"))
         .count();
-    assert_eq!(kept_files, 1, "the two old copies of the same content became one kept file on disk");
-    assert_eq!(report.recovered_kept, 1, "the cycle counts the kept file once, not once per original");
+    assert_eq!(kept_files, 2, "the two equal old copies became one kept file, the other content another");
+    assert_eq!(report.recovered_kept, 2, "the cycle counts the kept files once each, not once per original");
 }
 
 /// P-44 (arca `CleanupBlocked`): the arca committed the swap of `sub/note.md` and was cut before it removed the old copy it set aside
