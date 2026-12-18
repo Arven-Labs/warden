@@ -2489,7 +2489,7 @@ mod tests {
     #[test]
     fn debug_of_a_loser_payload_hides_the_path_and_hash_unless_the_class_is_public() {
         let mut wrong: Vec<String> = Vec::new();
-        for (label, name, hidden) in [("secret", "secret", true), ("config", "config", false), ("vault", "vault", false), ("unknown class", "Secret", true)] {
+        for (label, name, hidden) in [("secret", "secret", true), ("config", "config", false), ("vault", "vault", false), ("unknown class", "other", true)] {
             let payload = LoserPayload {
                 id: format!("{name}/github.json.conflito-dev-a-0011223344556677"),
                 class: name,
@@ -2667,7 +2667,7 @@ mod tests {
     #[test]
     fn debug_of_a_kept_payload_hides_the_folder_and_hash_unless_the_class_is_public() {
         let mut wrong: Vec<String> = Vec::new();
-        for (label, name, hidden) in [("secret", "secret", true), ("config", "config", false), ("vault", "vault", false), ("unknown class", "Secret", true)] {
+        for (label, name, hidden) in [("secret", "secret", true), ("config", "config", false), ("vault", "vault", false), ("unknown class", "other", true)] {
             let payload = KeptPayload {
                 id: format!("{name}/notes/.arca-kept-0011223344556677"),
                 class: name,
