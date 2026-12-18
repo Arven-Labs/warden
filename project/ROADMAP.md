@@ -281,6 +281,27 @@ presumivelmente pra permitir usar a conta/assinatura que o usuário já paga em 
 de) uma chave de API bruta. Usuário sinalizou que "vem a hora" de puxar isso pra frente. Ver
 P51, substitui/evolui P12.
 
+### CLIs de agentes instaladas como motores por baixo, em vez de OAuth de provedores (ideia, 2026-12-18, pedido do usuário, só registro)
+
+Em vez de implementar o OAuth de contas de consumidor dos provedores de IA (Anthropic/Claude, OpenAI/GPT etc.),
+usar as **CLIs de agente de código que a pessoa já tem instaladas e logadas na máquina dela** como motor por baixo
+do Warden — não só o `opencode`, mas também **Claude Code**, **Codex**, **Antigravity** e o que mais aparecer. A ideia
+é facilitar a instalação para a pessoa (ela já tem a CLI autenticada na própria assinatura, não precisa colar chave
+nem passar por um fluxo OAuth nosso) e, de quebra, não ficar preso a um único motor. O usuário citou o **OpenBot**
+como exemplo desse arranjo (não verifiquei como o OpenBot faz; ver a nota do OpenBot acima).
+
+O que já existe no código, lido em 2026-12-18: o Warden já tem a camada `CodeEngine` (`crates/warden-core/src/code_engine/mod.rs`,
+`run_turn`/`abort`, com `TurnRequest`/`TurnOutcome`/`CodeEvent`/`Approver`) e o comentário dela já prevê outros motores
+(Crush, Codex CLI, Aider, nativo) atrás da mesma interface; hoje só há o `OpencodeEngine` (`code_engine/opencode.rs`),
+e o `process.rs` sobe um `opencode serve` por pasta de projeto (binário `opencode`, versão testada `1.18.34`, aviso de
+versão diferente, `npm install -g opencode-ai` na mensagem de não instalado). **A ideia é só registro; não há escopo
+nem prioridade.** Em aberto: quais CLIs e em quais versões; como integrar cada uma sem depender do modo interativo/TUI
+(SDK, servidor local, JSON/stream de eventos ou pty); como mapear permissões/aprovações, sessão, seleção de modelo e
+uso em tokens por CLI; o que fazer onde a CLI/credencial mora (máquina do hub, cliente remoto, celular); termos de uso
+de cada assinatura; e se a ideia vale só para o modo Code (`CodeEngine`) ou também como provedor de modelo para o resto
+do Warden. Relacionada a P51/P116 (OAuth de contas), P79 (roteador), P89/P103 (motor de código). Detalhe em
+`PENDING.md` P196.
+
 ### ~~Estrutura padrão do vault + visualização pela interface~~ — feito (Sessão 57)
 
 Implementado nas duas partes — ver `PENDING.md` P52 (resolvida) e `ARCHITECTURE.md`. Parte 1:
