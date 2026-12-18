@@ -2740,10 +2740,19 @@ mod tests {
 
     #[tokio::test]
     async fn a_vault_path_that_is_a_warden_file_is_refused_with_the_guard_message() {
-        let device = device_with_vault_at("file-as-vault", |base| base.join("sync_secrets.json"));
-        let error = device.engine.arca_enable_with(false, false, 7).await.expect_err("a file cannot be the vault folder").to_string();
+        let base = std::env::temp_dir().join(format!(
+            "warden-sync-file-as-vault-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let dead = ArweaveClient::new("http://127.0.0.1:1/graphql", "http://127.0.0.1:1");
+        let (config, secrets, manifest) = (base.join("config.toml"), base.join("sync_secrets.json"), base.join("sync_manifest.json"));
+        // Initialize first with a real folder: `Vault::new` creates its root, so the file has to exist before it becomes the root.
+        SyncEngine::new(base.join("vault"), config.clone(), secrets.clone(), manifest.clone()).with_arweave_client(dead).init_fresh().unwrap();
+        let engine = SyncEngine::new(secrets.clone(), config, secrets, manifest.clone());
+        let error = engine.arca_enable_with(false, false, 7).await.expect_err("a file cannot be the vault folder").to_string();
         assert!(error.contains("sync_secrets.json") && error.contains("holds"), "{error}");
-        assert!(mode_of(&device).is_none(), "the mode was not turned on");
+        assert!(load_mode(&mode_path_for(&manifest)).unwrap().is_none(), "the mode was not turned on");
     }
 
     #[test]
