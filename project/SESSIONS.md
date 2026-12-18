@@ -6,6 +6,16 @@
 
 ---
 
+### 2026-12-18 — Lockfile: `vite` 7.3.8 e `semver` 7.8.6 fecham os 5 alertas do Dependabot (P193; warden#523, este PR)
+
+- **Pedido**: abertura do projeto viu 5 alertas abertos; você aceitou a recomendação de triar com `/dependencias warden` e depois autorizou o PR de lockfile. Sessão individual. **Nada pelo anchor** (produto da vez); manutenção.
+- **Triagem**: 5 linhas abertas lidas da API (`semver` #49 e #50, `vite` #52, #53 e #54). `semver` 7.8.5 vem de `sharp@0.35.5` (`baileys` no sidecar, `next` no site); `vite` 7.3.7 é devDependency direta (`^7.0.4`) em desktop, web e extensão. Patches 7.8.6 e 7.3.8 cabem nos ranges. Classificação: `semver` não alcançável (tarball do `sharp@0.35.5` com `integrity` conferido; usos em `dist/libvips.mjs` com strings fixas); `vite` não alcançável (dev; `desktop/vite.config.ts:19` usa `host: TAURI_DEV_HOST ou false`, web e extension sem `server.host`, nenhum workflow com `--host`).
+- **#523** (só 5 `package-lock.json`, 3 linhas cada: `version`, `resolved`, `integrity`; `npm update <pkg> --package-lock-only --ignore-scripts`): `vite` 7.3.7 → 7.3.8 em desktop, web e extension; `semver` 7.8.5 → 7.8.6 em sidecar/whatsapp e site. Tarballs dos dois patches conferem `integrity` e têm mesmos `dependencies`/`optionalDependencies`/`peerDependencies`/`engines`/`bin`/`scripts` e nº de arquivos.
+- **CI** do `e71668a9` (run `50215814404`, lido no `headRefOid`): `CI`, `CI Private Files`, `Desktop E2E`, `Extension E2E` e `Web E2E` SUCCESS; dentro do `CI`, `Frontend (web)`, `Frontend (desktop)`, `Frontend (extension)` e `Frontend (site)` SUCCESS (`npm ci` e `npm run build` com os lockfiles novos); `Rust`, `Mobile` e `Android` SKIPPED pelo filtro de áreas.
+- **Security-auditor (antes de sair de rascunho)**: sem achados. Conferiu por leitura que o diff só toca os 5 pacotes, que os tarballs não têm lifecycle hook nem mudança de deps (vite: só `dist/node/chunks/config.js`; semver: só `classes/range.js`, `internal/constants.js` e `internal/trim-comparator-whitespace.js`), e que o `semver` do sharp só chega a `Range` em `satisfies(process.versions.node, pkg.engines.node)` com string fixa. Não validou contra o registry (hash do lockfile conferido só com o tarball baixado) nem rodou sharp/vite.
+- **Não verificado**: o sidecar do WhatsApp rodando com o `semver` 7.8.6 (nenhum job do CI o exercita); se o Next passa algum valor dinâmico ao `sharp`; se o GitHub fecha os 5 alertas no merge e o que acontece com os #47/#48/#51 (`semver@6.3.1`, `auto_dismissed` pelo GitHub em 2026-12-15, lockfiles ainda fixam 6.3.1).
+- **Em aberto, suas**: mesclar o #523; reler a contagem de alertas depois do merge; P192, P190 e P189 seguem como na abertura.
+
 ### 2026-12-15 — O `rev` do `arca-core` sobe para `2db0b11` e o `FolderBlocked` ganha texto próprio (P192; warden#518, este PR)
 
 - **Decisões do dono:** subir o `rev` e dar texto próprio; redação A (espelha o `CleanupBlocked`); depois da revisão, manter a redação A e registrar o limite da pasta pai (A1).
