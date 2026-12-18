@@ -225,7 +225,7 @@ impl std::fmt::Debug for KeptItem {
         let KeptItem { id, class, folder, sha_prefix, edited, size_bytes, modified_at_ms } = self;
         let secret = *class == Class::Secret;
         let id: &dyn std::fmt::Debug = if secret { &REDACTED } else { id };
-        let folder: &dyn std::fmt::Debug = if secret { &REDACTED } else { folder };
+        let folder: &dyn std::fmt::Debug = folder;
         let sha_prefix: &dyn std::fmt::Debug = if secret { &REDACTED } else { sha_prefix };
         f.debug_struct("KeptItem")
             .field("id", id)
