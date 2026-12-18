@@ -22,7 +22,7 @@ httparse = "1"
 rand = "0.8"
 reqwest.workspace = true
 # `bundled` compiles SQLite from source, so nothing has to be installed on the host (Linux, Windows and the image alike).
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 # TLS for the endpoint itself (P168 b), the same crates and features as `warden-server`. The provider is `ring`, chosen in code: the
 # workspace also compiles `aws-lc-rs` (through reqwest), and rustls refuses to guess between the two.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
