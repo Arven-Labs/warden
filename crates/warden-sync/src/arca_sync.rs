@@ -509,6 +509,9 @@ impl SyncEngine {
         if pending_send {
             anyhow::bail!("a Send is waiting for the phone: finish or cancel it before turning the arca mode on");
         }
+        // Before the legacy Pull: a paired vault that points into the Warden folder must not have a bundle applied to it before the
+        // guard (which `arca_enable_with` would only reach after the Pull) refuses it (P189).
+        self.vault_root_for_roots()?;
         let mut needs_reload = false;
         if self.status()?.paired {
             let pulled = self
@@ -874,6 +877,9 @@ impl SyncEngine {
     /// `arca_engine` for secrets that are not (yet) the ones in the file: the key swap builds the engine of the new key before
     /// it saves the key.
     fn arca_engine_with(&self, secrets: crate::manifest::SyncSecrets, secret_accepted: bool, create_logins: bool) -> anyhow::Result<(Engine<DiskStore>, Roots)> {
+        // The guard runs before the folder is created here, so a refused path (for example an existing file) gets the guard's message
+        // and this function writes nothing. (`Vault::new` may have created the folder empty when the engine was built; P189.)
+        self.vault_root_for_roots()?;
         std::fs::create_dir_all(self.vault.root())?;
         self.arca_engine_open(secrets, secret_accepted, create_logins)
     }
