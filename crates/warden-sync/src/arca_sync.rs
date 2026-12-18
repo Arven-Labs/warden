@@ -727,7 +727,6 @@ impl SyncEngine {
         // Two originals with the same content become one `.arca-kept-<hash>` file, and the arca lists its path once per original
         // in `Recovered.kept` (`journal.rs` `keep`): count the distinct paths it reported, not its entries.
         let mut kept_files = recovered.kept;
-        kept_files.sort();
         kept_files.dedup();
         report.recovered_kept = kept_files.len();
         let mut folder = load_folder(&folder_path)?;
