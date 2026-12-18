@@ -898,16 +898,14 @@ impl SyncEngine {
     /// points, not the folder that holds the link). So a path with a `..` goes as where it really leads (`resolve_for_guard`); one
     /// without goes as it is, which is what has worked until now, a root that is itself a link included (P187, item 2).
     ///
-    /// A path with a `..` is also refused in two cases. One: where it leads holds the sync key, the manifest, the config or the arca's
-    /// store and state, which would go to the hub as files. Two: it is, holds or sits inside the logins folder or the conflicts
-    /// folder, which keep clear-text files that must not go to the group as notes (a vault inside one is refused as a precaution,
-    /// even where the file is outside it). The `..` used to be refused, by accident, before this could happen; a path with no `..`
-    /// that points there is not looked at (the same as before, and not changed here). A vault inside `arca-store` is not looked at either: it holds only encrypted files.
+    /// Every vault is refused, with or without a `..`, in two cases, checked by where it really leads. One: it holds the sync key,
+    /// the manifest, the config or the arca's store and state, which would go to the hub as files. Two: it is, holds or sits inside
+    /// the logins folder or the conflicts folder, which keep clear-text files that must not go to the group as notes (a vault inside
+    /// one is refused as a precaution, even where the file is outside it). This used to check only paths with a `..`; a path with no
+    /// `..` that pointed there was accepted and sent those files as notes (P189). A vault inside `arca-store` is not looked at either: it holds only encrypted files.
     fn vault_root_for_roots(&self) -> anyhow::Result<std::path::PathBuf> {
         let root = self.vault.root();
-        if !root.components().any(|part| part == std::path::Component::ParentDir) {
-            return Ok(root.clone());
-        }
+        let has_parent_dir = root.components().any(|part| part == std::path::Component::ParentDir);
         let real = resolve_for_guard(root)?;
         let (store, state) = (store_path_for(&self.manifest_path), state_path_for(&self.manifest_path));
         for kept_elsewhere in [&self.secrets_path, &self.manifest_path, &self.config_path, &store, &state] {
@@ -930,7 +928,7 @@ impl SyncEngine {
                 );
             }
         }
-        Ok(real)
+        Ok(if has_parent_dir { real } else { root.clone() })
     }
 
     /// The `secret` root: the MCP logins folder, when the host wired one in. The arca takes every file of a root, so this refuses
