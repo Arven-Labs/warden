@@ -2489,7 +2489,7 @@ mod tests {
                 wrong.push(format!("ClearPayload: missing {must:?}: {text}"));
             }
         }
-        let skipped = SkippedLoginPayload { path: "oauth/token-github.json".into(), reason: "not a login" };
+        let skipped = SkippedLoginPayload { path: "oauth/token-github.json".into(), reason: "not a login".to_string() };
         let text = format!("{skipped:?}");
         if text.contains("token-github") {
             wrong.push(format!("SkippedLoginPayload: path printed: {text}"));
