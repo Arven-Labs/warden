@@ -163,7 +163,7 @@ impl std::fmt::Debug for LoserItem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // sem `..`: um campo novo na struct é erro de compilação aqui, não omissão calada
         let LoserItem { id, class, path, device, sha_prefix, edited, size_bytes, modified_at_ms } = self;
-        let secret = *class == Class::Secret;
+        let secret = *class != Class::Vault;
         let id: &dyn std::fmt::Debug = if secret { &REDACTED } else { id };
         let path: &dyn std::fmt::Debug = if secret { &REDACTED } else { path };
         let sha_prefix: &dyn std::fmt::Debug = if secret { &REDACTED } else { sha_prefix };
@@ -223,7 +223,7 @@ impl std::fmt::Debug for KeptItem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // sem `..`: um campo novo na struct é erro de compilação aqui, não omissão calada
         let KeptItem { id, class, folder, sha_prefix, edited, size_bytes, modified_at_ms } = self;
-        let secret = *class == Class::Secret;
+        let secret = *class != Class::Vault;
         let id: &dyn std::fmt::Debug = if secret { &REDACTED } else { id };
         let folder: &dyn std::fmt::Debug = if secret { &REDACTED } else { folder };
         let sha_prefix: &dyn std::fmt::Debug = if secret { &REDACTED } else { sha_prefix };
