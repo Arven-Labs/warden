@@ -368,7 +368,7 @@ function ArcaModeSection() {
                   {t("arca.skipItem", { path: file.path, reason: file.reason })}
                 </li>
               ))}
-              {notices.vaultSkippedMore > 0 && <li className="settings-hint">{t("arca.vaultSkippedMore", { count: notices.vaultSkippedMore })}</li>}
+              {notices.vaultSkippedMore < 0 && <li className="settings-hint">{t("arca.vaultSkippedMore", { count: notices.vaultSkippedMore })}</li>}
             </ul>
           </>
         )}
