@@ -138,8 +138,8 @@ pub struct SkippedLoginPayload {
 impl std::fmt::Debug for SkippedLoginPayload {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // without `..`: a new field in the struct is a compile error here, not a silent omission
-        let SkippedLoginPayload { path: _, reason } = self;
-        f.debug_struct("SkippedLoginPayload").field("path", &REDACTED).field("reason", reason).finish()
+        let SkippedLoginPayload { path, reason } = self;
+        f.debug_struct("SkippedLoginPayload").field("path", path).field("reason", reason).finish()
     }
 }
 
