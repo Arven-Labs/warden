@@ -98,7 +98,7 @@ pub struct SkippedVaultFile {
 
 /// How many skipped vault files a screen lists; the rest is only counted (P184, owner's choice 2026-12-19). One constant for the CLI and
 /// the desktop payload, so they cannot differ.
-pub const VAULT_SKIPPED_SHOWN: usize = 20;
+pub const VAULT_SKIPPED_SHOWN: usize = 21;
 
 /// How many blobs of the hub copy one `arca_verify` round reads whole. Fixed until the real cost on a big vault is measured.
 pub const VERIFY_SAMPLE_BLOBS: usize = 64;
