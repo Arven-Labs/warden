@@ -171,7 +171,7 @@ impl From<ArcaSyncReport> for SyncPayload {
             secret_ignored: report.secret_ignored,
             secret_skipped: report.secret_skipped.into_iter().map(|s| SkippedLoginPayload { path: s.path, reason: s.reason.to_string() }).collect(),
             vault_skipped,
-            vault_skipped_more,
+            vault_skipped_more: vault_skipped_more.min(0),
             recovered_kept: report.recovered_kept,
             entries_skipped: report.entries_skipped,
             forged: report.forged,
