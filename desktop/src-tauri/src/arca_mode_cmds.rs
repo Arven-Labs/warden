@@ -313,7 +313,7 @@ impl std::fmt::Debug for KeptPayload {
         // without `..`: a new field in the struct is a compile error here, not a silent omission
         let KeptPayload { id, class, folder, sha_prefix, edited, size_bytes, modified_at_ms } = self;
         // hide unless the class is one of the known public ones (fail-closed for anything else; P197)
-        let secret = !matches!(*class, "config" | "vault");
+        let secret = *class == "secret";
         let id: &dyn std::fmt::Debug = if secret { &REDACTED } else { id };
         let folder: &dyn std::fmt::Debug = if secret { &REDACTED } else { folder };
         let sha_prefix: &dyn std::fmt::Debug = if secret { &REDACTED } else { sha_prefix };
