@@ -58,7 +58,7 @@ export interface SyncReport {
   forged: number;
   /** The logins were accepted but their folder is gone: the class was left out of the cycle and nothing was removed. */
   secretFolderMissing: boolean;
-  /** Every file of the vault is gone from this computer: the vault was left out of the cycle, nothing was removed elsewhere. */
+  /** No file of the vault was accepted (all gone, or all left out): the vault was left out of the cycle, nothing was removed elsewhere. */
   vaultEmptied: boolean;
   /** The logins folder has no login left to send: the class was left out of the cycle, nothing was removed elsewhere. */
   secretEmptied: boolean;
