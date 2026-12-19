@@ -122,7 +122,7 @@ impl ArcaSyncReport {
     /// The first `VAULT_SKIPPED_SHOWN` skipped vault files and how many more there are. The total is the sum of the two.
     pub fn vault_skipped_shown(&self) -> (&[SkippedVaultFile], usize) {
         let shown = self.vault_skipped.len().min(VAULT_SKIPPED_SHOWN);
-        (&self.vault_skipped[..shown], self.vault_skipped.len() - shown)
+        (&self.vault_skipped[..shown], self.vault_skipped.len())
     }
 }
 
