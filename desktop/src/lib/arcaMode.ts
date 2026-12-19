@@ -288,7 +288,7 @@ export function noticesOf(report: SyncReport): {
   return {
     counts: counts.filter((c) => c.count > 0),
     skipped: report.secretSkipped.map((s) => ({ path: s.path, reasonKey: SKIP_REASONS.get(s.reason) ?? null, reason: s.reason })),
-    vaultSkipped: [],
+    vaultSkipped: report.vaultSkipped,
     folderMissing: report.secretFolderMissing,
     vaultEmptied: report.vaultEmptied,
     loginsEmptied: report.secretEmptied,

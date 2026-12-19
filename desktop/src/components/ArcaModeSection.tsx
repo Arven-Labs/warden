@@ -359,6 +359,18 @@ function ArcaModeSection() {
             {t(notice.key, { count: notice.count })}
           </p>
         ))}
+        {notices.vaultSkipped.length > 0 && (
+          <>
+            <p className="settings-hint">{t("arca.vaultSkippedTitle", { count: notices.vaultSkipped.length })}</p>
+            <ul>
+              {notices.vaultSkipped.map((file) => (
+                <li key={file.path} className="settings-hint">
+                  {t("arca.skipItem", { path: file.path, reason: file.reason })}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         {notices.skipped.length > 0 && (
           <>
             <p className="settings-hint">{t("arca.skippedTitle")}</p>

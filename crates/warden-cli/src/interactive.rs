@@ -3992,6 +3992,10 @@ fn arca_report_lines(report: &ArcaSyncReport) -> Vec<String> {
         let files = report.secret_skipped.iter().map(|skipped| format!("{} ({})", skipped.path, skipped.reason)).collect::<Vec<_>>().join(", ");
         lines.push(tr!("arca.sync_skipped", files = files));
     }
+    if !report.vault_skipped.is_empty() {
+        let files = report.vault_skipped.iter().map(|skipped| format!("{} ({})", skipped.path, skipped.reason)).collect::<Vec<_>>().join(", ");
+        lines.push(tr!("arca.sync_vault_skipped", count = report.vault_skipped.len(), files = files));
+    }
     if report.recovered_kept > 0 {
         lines.push(tr!("arca.sync_kept", count = report.recovered_kept));
     }

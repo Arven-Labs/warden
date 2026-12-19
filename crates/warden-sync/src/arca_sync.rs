@@ -1149,8 +1149,12 @@ fn skipped_logins(skipped: Vec<Skipped>) -> Vec<SkippedLogin> {
 
 /// The files of the `vault` class the snapshot left out, for the report. The arca's work files are dropped, as for the logins.
 fn skipped_vault_files(skipped: &[Skipped]) -> Vec<SkippedVaultFile> {
-    let _ = skipped;
-    Vec::new()
+    skipped
+        .iter()
+        .filter(|s| s.class == Class::Vault)
+        .filter(|s| !arca_core::is_reserved_name(s.path.rsplit('/').next().unwrap_or(&s.path)))
+        .map(|s| SkippedVaultFile { path: display_name(&s.path), reason: s.reason })
+        .collect()
 }
 
 /// Removes `path` (a folder when `dir`) if it is there. A link is removed as a link, never followed.

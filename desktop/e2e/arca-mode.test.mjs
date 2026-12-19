@@ -8,7 +8,7 @@ import { deferred, launchBrowser, openApp, serveDist, snap } from "./harness.mjs
 
 const TIMEOUT = 120_000;
 // What `arca_sync_run` answers when nothing moved and nothing needs a warning (the shape of `SyncPayload`).
-const CLEAN_CYCLE = { snapshotCreated: false, pulled: 0, merges: 0, conflicts: 0, filesChanged: 0, pushed: 0, secretLosersSaved: 0, secretIgnored: 0, secretSkipped: [], recoveredKept: 0, entriesSkipped: 0, forged: 0, secretFolderMissing: false, vaultEmptied: false, secretEmptied: false };
+const CLEAN_CYCLE = { snapshotCreated: false, pulled: 0, merges: 0, conflicts: 0, filesChanged: 0, pushed: 0, secretLosersSaved: 0, secretIgnored: 0, secretSkipped: [], vaultSkipped: [], recoveredKept: 0, entriesSkipped: 0, forged: 0, secretFolderMissing: false, vaultEmptied: false, secretEmptied: false };
 const HUB = { id: "hub-1", name: "Home hub", url: "https://hub.example.test", open: false };
 const WORK = { id: "hub-2", name: "Work hub", url: "https://work.example.test", open: false };
 
@@ -213,6 +213,7 @@ describe("the arca mode of the vault on the desktop", () => {
         secretLosersSaved: 1,
         secretIgnored: 2,
         recoveredKept: 3,
+        vaultSkipped: [{ path: "notas/link.md", reason: "symlink" }],
         secretSkipped: [
           { path: "notes.txt", reason: "not accepted by this device" },
           { path: "GitHub.json", reason: "differs only by case from another file" },
@@ -229,6 +230,8 @@ describe("the arca mode of the vault on the desktop", () => {
       await page.getByText("notes.txt: this file is not a login this device syncs").waitFor();
       await page.getByText("GitHub.json: another file differs from it only by letter case").waitFor();
       await page.getByText("x.json: something new").waitFor();
+      await page.getByText("1 vault file(s) left out of the backup:").waitFor();
+      await page.getByText("notas/link.md: symlink").waitFor();
       assert.deepEqual(errors, [], "the page raised no error");
     } finally {
       await context.close();
