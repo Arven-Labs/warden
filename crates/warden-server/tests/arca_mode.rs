@@ -1053,6 +1053,36 @@ async fn a_folder_inside_the_logins_folder_is_ignored_and_the_mode_turns_on() {
     assert_eq!(logins(&a), map(&[("github.json", "token"), ("nested/other.json", "inner")]), "nothing was touched");
 }
 
+/// P184: a vault file the arca's scan refuses (a symlink) stays on disk, never travels, and the cycle says so. The arca's own work
+/// files in the vault are not the person's, and a clean vault reports nothing.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_vault_file_the_scan_leaves_out_is_reported_and_never_sent() {
+    let hub = hub().await;
+    let (a, key) = first_device("a-vault-skipped");
+    write(&a, "note.md", "hello");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let clean = a.engine.arca_sync(&hub.store("dev-a-vault-skipped"), 2).await.unwrap();
+    assert!(clean.vault_skipped.is_empty(), "a vault with nothing left out reports nothing: {:?}", clean.vault_skipped);
+
+    std::os::unix::fs::symlink(a.vault.join("note.md"), a.vault.join("link.md")).unwrap();
+    write(&a, "note.md", "hello again");
+    write(&a, ".arca-new-3", "left behind");
+    let report = a.engine.arca_sync(&hub.store("dev-a-vault-skipped"), 3).await.expect("a symlink does not stop the cycle");
+
+    assert!(report.snapshot_created, "premise: the vault changed, so the cycle took a snapshot");
+    let listed: Vec<(&str, &str)> = report.vault_skipped.iter().map(|s| (s.path.as_str(), s.reason)).collect();
+    assert_eq!(listed, [("link.md", "symlink")], "the symlink is listed, the arca's work file is not");
+    assert!(skipped_logins(&report).is_empty(), "a vault file is not listed as a login");
+    assert!(a.vault.join("link.md").exists(), "nothing was removed from the folder");
+
+    let b = paired_device("b-vault-skipped", key);
+    b.engine.arca_enable(false, 4).await.unwrap();
+    b.engine.arca_sync(&hub.store("dev-b-vault-skipped"), 5).await.unwrap();
+    assert_eq!(files(&b.vault).get("note.md").map(String::as_str), Some("hello again"), "premise: the vault synced");
+    assert!(!b.vault.join("link.md").exists(), "the symlink never reached the other device");
+}
+
 #[tokio::test]
 async fn a_login_named_like_a_windows_device_is_not_sent_and_is_reported() {
     let hub = hub().await;

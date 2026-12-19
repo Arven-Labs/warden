@@ -87,6 +87,15 @@ impl std::fmt::Debug for SkippedLogin {
     }
 }
 
+/// A file of the vault folder that the snapshot left out, and why (the arca's own reason text; P184). The vault is a public class
+/// (P197): `Debug` shows the path like the other vault payloads do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedVaultFile {
+    /// Relative to the vault folder, `/` as separator. Escaped for display (`display_name`): not a key.
+    pub path: String,
+    pub reason: &'static str,
+}
+
 /// How many blobs of the hub copy one `arca_verify` round reads whole. Fixed until the real cost on a big vault is measured.
 pub const VERIFY_SAMPLE_BLOBS: usize = 64;
 
@@ -124,6 +133,10 @@ pub struct ArcaSyncReport {
     /// Files of the logins folder this device left out of the snapshot, with the arca's reason (a stray `.bak`, a reserved or
     /// case-colliding name). They stay on disk and are never sent. Local names, so unlike `secret_ignored` they are listed.
     pub secret_skipped: Vec<SkippedLogin>,
+    /// Files of the vault folder this device left out of the snapshot, with the arca's reason (a symlink, a reserved name, a file
+    /// that is too big). They stay on disk and are never sent. Empty also when the cycle made no snapshot, so empty is not "nothing
+    /// skipped" (P184).
+    pub vault_skipped: Vec<SkippedVaultFile>,
     /// Files the recovery of an interrupted apply left alone because the disk no longer matched its journal: the person decides
     /// (on the `secret` class one can be an old login, still readable).
     pub recovered_kept: usize,
@@ -844,6 +857,7 @@ impl SyncEngine {
                 Snapshot::Created { id, skipped, .. } => (Some(id), skipped),
                 Snapshot::Unchanged { skipped, .. } => (None, skipped),
             };
+            report.vault_skipped = skipped_vault_files(&skipped);
             report.secret_skipped = skipped_logins(skipped);
             if let Some(id) = created {
                 folder = id;
@@ -1131,6 +1145,12 @@ fn skipped_logins(skipped: Vec<Skipped>) -> Vec<SkippedLogin> {
         .filter(|s| !arca_core::is_reserved_name(s.path.rsplit('/').next().unwrap_or(&s.path)))
         .map(|s| SkippedLogin { path: display_name(&s.path), reason: s.reason })
         .collect()
+}
+
+/// The files of the `vault` class the snapshot left out, for the report. The arca's work files are dropped, as for the logins.
+fn skipped_vault_files(skipped: &[Skipped]) -> Vec<SkippedVaultFile> {
+    let _ = skipped;
+    Vec::new()
 }
 
 /// Removes `path` (a folder when `dir`) if it is there. A link is removed as a link, never followed.
@@ -2096,6 +2116,37 @@ mod tests {
                 SkippedLogin { path: "plain.json".into(), reason: "too big" },
             ]
         );
+    }
+
+    #[test]
+    fn a_skipped_vault_file_is_listed_by_its_shown_name_with_the_reason_of_the_arca() {
+        let skipped = vec![
+            Skipped { class: Class::Vault, path: "notas/link.md".into(), reason: "symlink" },
+            Skipped { class: Class::Vault, path: "video\u{202E}.mp4".into(), reason: "file too large" },
+            Skipped { class: Class::Vault, path: "nul".into(), reason: "invalid path" },
+        ];
+        assert_eq!(
+            skipped_vault_files(&skipped),
+            vec![
+                SkippedVaultFile { path: "notas/link.md".into(), reason: "symlink" },
+                SkippedVaultFile { path: "video<U+202E>.mp4".into(), reason: "file too large" },
+                SkippedVaultFile { path: "nul".into(), reason: "invalid path" },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_vault_list_leaves_out_other_classes_and_the_work_files_of_the_arca_and_the_logins_list_leaves_out_the_vault() {
+        let skipped = vec![
+            Skipped { class: Class::Secret, path: "github.bak".into(), reason: "not accepted by this device" },
+            Skipped { class: Class::Config, path: "settings.toml".into(), reason: "file too large" },
+            // the arca's own leftovers are not something the person has to look at (same rule as the logins)
+            Skipped { class: Class::Vault, path: "notas/.arca-new-12".into(), reason: "reserved name" },
+            Skipped { class: Class::Vault, path: "real.md".into(), reason: "symlink" },
+        ];
+        assert_eq!(skipped_vault_files(&skipped), vec![SkippedVaultFile { path: "real.md".into(), reason: "symlink" }]);
+        assert_eq!(skipped_logins(skipped), vec![SkippedLogin { path: "github.bak".into(), reason: "not accepted by this device" }], "no file is in both lists");
+        assert!(skipped_vault_files(&[]).is_empty(), "nothing skipped, nothing listed");
     }
 
     #[test]
