@@ -284,7 +284,7 @@ impl CredentialStore for FileCredentialStore {
         tokio::task::spawn_blocking(move || write_login_atomically(&path, &bytes))
             .await
             .map_err(|err| AuthError::InternalError(format!("the write of {} did not finish: {err}", self.path.display())))?
-            .map_err(|err| AuthError::InternalError(format!("failed to write {}: {err}", self.path.display())))
+            .map_err(|err| AuthError::InternalError(login_write_failure(&self.path, &err)))
     }
 
     async fn clear(&self) -> Result<(), AuthError> {
@@ -294,6 +294,11 @@ impl CredentialStore for FileCredentialStore {
             Err(err) => Err(AuthError::InternalError(format!("failed to remove {}: {err}", self.path.display()))),
         }
     }
+}
+
+/// The text of a failed login write (P198 (4)).
+fn login_write_failure(path: &Path, err: &std::io::Error) -> String {
+    format!("failed to write {}: {err}", path.display())
 }
 
 /// Writes a login so that nobody sees it half written and nobody but its owner can read it (P-36, 9a and 9b): the bytes go to a
@@ -521,6 +526,53 @@ mod tests {
         assert_eq!(calls, 3, "three attempts and no more");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "old", "the old login is untouched");
         assert_eq!(names_in(&dir), ["github.json"], "no temporary file is left in the logins folder");
+    }
+
+    /// P198 (4): a `NotFound` that survived every attempt (the temporary swept each time, or the folder gone) says the new login was not
+    /// saved: the `rename` did not happen in either cause. The whole text is compared, so it is not a substring another text contains.
+    #[test]
+    fn a_not_found_after_every_attempt_says_the_new_login_was_not_saved() {
+        let path = Path::new("/logins/github.json");
+        let err = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert_eq!(
+            login_write_failure(path, &err),
+            format!("failed to write /logins/github.json: {err}; the new login was not saved (the file or its folder disappeared while it was being written)")
+        );
+    }
+
+    /// Any other failure keeps the text it had: the new sentence only holds for a `NotFound`, where the `rename` never happened.
+    #[test]
+    fn an_error_that_is_not_not_found_keeps_its_text() {
+        let path = Path::new("/logins/github.json");
+        let mut wrong = Vec::new();
+        for kind in [std::io::ErrorKind::PermissionDenied, std::io::ErrorKind::AlreadyExists, std::io::ErrorKind::Other] {
+            let err = std::io::Error::from(kind);
+            let text = login_write_failure(path, &err);
+            if text != format!("failed to write /logins/github.json: {err}") {
+                wrong.push(format!("{kind:?}: {text}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The `save` of the store uses the function: a directory where the login should be fails with something other than `NotFound`, and
+    /// the text it shows is the unchanged one (the wiring of the `NotFound` branch itself is not reachable from `save` in a test: the
+    /// folder is created before the attempts).
+    #[tokio::test]
+    async fn save_reports_a_failed_write_with_the_text_of_the_function() {
+        let dir = unique_dir("save-text");
+        let path = dir.join("github.json");
+        std::fs::create_dir_all(&path).unwrap();
+        let store = FileCredentialStore::new(path.clone());
+        let credentials = StoredCredentials::new("c".into(), None, vec![], None);
+        let err = store.save(credentials).await.expect_err("a directory cannot be replaced by a file");
+        let text = match err {
+            AuthError::InternalError(text) => text,
+            other => panic!("expected InternalError, got {other:?}"),
+        };
+        assert!(text.starts_with(&format!("failed to write {}: ", path.display())), "{text}");
+        assert!(!text.contains("was not saved"), "premise: this is not the NotFound text: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Only a swept temporary is worth another attempt: any other failure of the `rename` is reported at once.
