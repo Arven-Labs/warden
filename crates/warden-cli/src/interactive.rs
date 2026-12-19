@@ -4000,6 +4000,10 @@ fn arca_report_lines(report: &ArcaSyncReport) -> Vec<String> {
             lines.push(tr!("arca.sync_vault_skipped_more", count = more));
         }
     }
+    // Right after the vault list: this line says "see the list above".
+    if report.vault_emptied {
+        lines.push(tr!("arca.sync_vault_emptied"));
+    }
     if report.recovered_kept > 0 {
         lines.push(tr!("arca.sync_kept", count = report.recovered_kept));
     }
@@ -4008,9 +4012,6 @@ fn arca_report_lines(report: &ArcaSyncReport) -> Vec<String> {
     }
     if report.forged > 0 {
         lines.push(tr!("arca.sync_forged", count = report.forged));
-    }
-    if report.vault_emptied {
-        lines.push(tr!("arca.sync_vault_emptied"));
     }
     if report.secret_emptied {
         lines.push(tr!("arca.sync_secret_emptied"));

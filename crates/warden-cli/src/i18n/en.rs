@@ -440,7 +440,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("arca.sync_kept", "{count} file(s) left aside by an interrupted update (list and delete them on the desktop)"),
     ("arca.sync_entries_skipped", "{count} file(s) from other devices were not applied here: their names contain characters that can disguise a file name (such as an invisible mark or a right-to-left override). Nothing was lost. This notice goes away once the device that has them syncs again with this version; if that device is lost or revoked it stays, and there is nothing to fix here"),
     ("arca.sync_forged", "the hub holds {count} object(s) this vault cannot open (from another vault, an old version, or forged). They are ignored and nothing was lost. There is nothing to fix here"),
-    ("arca.sync_vault_emptied", "No file of the vault was accepted on this computer (each one is gone or was left out; see the list above, if any), so the vault was left out of this cycle. This cycle removed nothing on your other devices. Restore or fix the files, or confirm the removal on the desktop"),
+    ("arca.sync_vault_emptied", "No file of the vault was accepted on this computer (each one is gone or was left out; see the list above, if any), so the vault was left out of this cycle. This cycle removed no vault file on your other devices. Restore or fix the files, or confirm the removal on the desktop"),
     ("arca.sync_secret_emptied", "no login left to send: the logins were left out of this cycle and nothing was removed"),
     ("arca.sync_folder_missing", "the logins folder is gone: the logins were left out of this cycle and nothing was removed"),
     ("folder.title", "folder"),
