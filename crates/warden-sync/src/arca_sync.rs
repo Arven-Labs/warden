@@ -1188,7 +1188,10 @@ fn skipped_vault_files(skipped: &[Skipped]) -> Vec<SkippedVaultFile> {
 async fn skipped_in_vault_folder(root: std::path::PathBuf) -> Vec<SkippedVaultFile> {
     let scanned = tokio::task::spawn_blocking(move || arca_core::scan::scan_class_with(Class::Vault, &root, None)).await;
     match scanned {
-        Ok(Ok(scan)) => skipped_vault_files(&scan.skipped),
+        Ok(Ok(scan)) => {
+            let _ = scan;
+            Vec::new()
+        }
         _ => Vec::new(),
     }
 }
