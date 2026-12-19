@@ -278,6 +278,43 @@ describe("the arca mode of the vault on the desktop", () => {
     }
   });
 
+  test("when the whole vault is left out, the list of left-out files comes before the 'every file is gone' banner and its button", { timeout: TIMEOUT }, async () => {
+    // The banner says the files are gone; when they are only skipped (a symlink) that is false, so the reason has to be read first.
+    const { context, page, errors } = await openSync(() => ({ hasKey: true, on: true, pendingSend: false, hubId: HUB.id, loginsAccepted: true }), {
+      arca_sync_run: () => ({ ...CLEAN_CYCLE, vaultEmptied: true, vaultSkipped: [{ path: "notas/link.md", reason: "symlink" }] }),
+    });
+    try {
+      await page.getByRole("button", { name: "Sync now", exact: true }).click();
+      const title = await page.getByText("1 vault file(s) left out of the backup:").elementHandle();
+      const banner = await page.getByText(/Every file of the vault is gone from this computer/).elementHandle();
+      const button = await page.getByRole("button", { name: "Remove the vault files on purpose", exact: true }).elementHandle();
+      assert.ok(title && banner && button, "the list, the banner and the button are all on screen");
+      const precedes = (a, b) => a.evaluate((x, y) => Boolean(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING), b);
+      assert.equal(await precedes(title, banner), true, "the list comes before the banner");
+      assert.equal(await precedes(title, button), true, "the list comes before the button");
+      assert.deepEqual(errors, [], "the page raised no error");
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("when the vault is not emptied, the list of left-out files stays after the counts", { timeout: TIMEOUT }, async () => {
+    // Control for the test above: the move only happens with `vaultEmptied`.
+    const { context, page, errors } = await openSync(() => ({ hasKey: true, on: true, pendingSend: false, hubId: HUB.id, loginsAccepted: true }), {
+      arca_sync_run: () => ({ ...CLEAN_CYCLE, recoveredKept: 3, vaultSkipped: [{ path: "notas/link.md", reason: "symlink" }] }),
+    });
+    try {
+      await page.getByRole("button", { name: "Sync now", exact: true }).click();
+      const count = await page.getByText(/Files left by an interrupted update: 3/).elementHandle();
+      const title = await page.getByText("1 vault file(s) left out of the backup:").elementHandle();
+      assert.ok(count && title, "the count and the list are both on screen");
+      assert.equal(await count.evaluate((x, y) => Boolean(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING), title), true, "the count comes before the list");
+      assert.deepEqual(errors, [], "the page raised no error");
+    } finally {
+      await context.close();
+    }
+  });
+
   test("emptying a class on purpose takes a second click, names what it removes, and sends only that class", { timeout: TIMEOUT }, async () => {
     for (const [locale, sync, labels] of [
       ["en-US", "Sync now", { vault: "Remove the vault files on purpose", logins: "Remove the logins on purpose", yes: "Yes, remove them", cancel: "Cancel", others: /on the other devices/ }],
