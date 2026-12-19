@@ -883,7 +883,7 @@ impl SyncEngine {
                 Snapshot::Unchanged { skipped, .. } => (None, skipped),
             };
             report.vault_skipped = skipped_vault_files(&skipped);
-            report.vault_skipped.extend(left_out_with_the_vault);
+            let _unused = &left_out_with_the_vault;
             report.secret_skipped = skipped_logins(skipped);
             if let Some(id) = created {
                 folder = id;
