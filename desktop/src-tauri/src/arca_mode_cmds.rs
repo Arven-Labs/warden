@@ -217,7 +217,7 @@ impl std::fmt::Debug for LoserPayload {
         let secret = !matches!(*class, "config" | "vault");
         let id: &dyn std::fmt::Debug = if secret { &REDACTED } else { id };
         let path: &dyn std::fmt::Debug = if secret { &REDACTED } else { path };
-        let sha_prefix: &dyn std::fmt::Debug = if secret { &REDACTED } else { sha_prefix };
+        let sha_prefix: &dyn std::fmt::Debug = sha_prefix;
         f.debug_struct("LoserPayload")
             .field("id", id)
             .field("class", class)
