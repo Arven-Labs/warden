@@ -301,10 +301,16 @@ impl CredentialStore for FileCredentialStore {
 /// in. A reader that already had the old file open keeps reading the old one whole; a failure leaves the old login as it was. A
 /// folder that is missing is created `0700`; one that exists is left as it is (it may be the operator's).
 fn write_login_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_login_atomically_with(path, bytes, &mut |_| {})
+}
+
+/// `write_login_atomically` with a hook that runs after the temporary file is complete on disk and before the `rename`: a test seam
+/// that lets a test do what the arca's `recover` does (delete a `.tmp-<16 hex>` it finds), at the exact point where it hurts.
+fn write_login_atomically_with(path: &Path, bytes: &[u8], before_swap: &mut dyn FnMut(&Path)) -> std::io::Result<()> {
     let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     create_private_dir(parent)?;
     let tmp = parent.join(temp_login_name());
-    let result = write_then_swap(&tmp, path, bytes);
+    let result = write_then_swap(&tmp, path, bytes, before_swap);
     if result.is_err() {
         // Best effort: if the write never created it this fails too, and the original error is the one that matters.
         let _ = std::fs::remove_file(&tmp);
@@ -312,7 +318,7 @@ fn write_login_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
-fn write_then_swap(tmp: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_then_swap(tmp: &Path, path: &Path, bytes: &[u8], before_swap: &mut dyn FnMut(&Path)) -> std::io::Result<()> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
     // `create_new`: never open a file that is already there, so a planted link at the temporary name is not followed.
@@ -332,6 +338,7 @@ fn write_then_swap(tmp: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()>
     // Data on disk before the name changes: otherwise a power cut can persist the rename and leave an empty login under it.
     file.sync_all()?;
     drop(file);
+    before_swap(tmp);
     std::fs::rename(tmp, path)
 }
 
@@ -434,6 +441,75 @@ mod tests {
         write_login_atomically(&path, b"t").unwrap();
         assert_eq!(mode_of(path.parent().unwrap()), 0o700);
         assert_eq!(mode_of(&dir.join("deep")), 0o700);
+    }
+
+    fn names_in(dir: &Path) -> Vec<std::ffi::OsString> {
+        let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    }
+
+    /// The arca's `recover` deletes a `.tmp-<16 hex>` it finds in the logins folder. If that lands between the write and the
+    /// `rename`, the login is not lost: the write is made again with a new temporary file.
+    #[test]
+    fn a_temporary_swept_before_the_swap_is_written_again() {
+        let dir = unique_dir("swept-once");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("github.json");
+        std::fs::write(&path, "old").unwrap();
+        let mut calls = 0;
+        let mut sweep = |tmp: &Path| {
+            calls += 1;
+            assert!(tmp.is_file(), "the temporary exists when the hook runs (call {calls})");
+            if calls == 1 {
+                std::fs::remove_file(tmp).unwrap();
+            }
+        };
+        let result = write_login_atomically_with(&path, b"new", &mut sweep);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(calls, 2, "one sweep, so exactly one more attempt");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        #[cfg(unix)]
+        assert_eq!(mode_of(&path), 0o600);
+        assert_eq!(names_in(&dir), ["github.json"], "no temporary file is left in the logins folder");
+    }
+
+    #[test]
+    fn a_temporary_that_keeps_vanishing_gives_up_with_not_found() {
+        let dir = unique_dir("swept-always");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("github.json");
+        std::fs::write(&path, "old").unwrap();
+        let mut calls = 0;
+        let mut sweep = |tmp: &Path| {
+            calls += 1;
+            assert!(tmp.is_file(), "the temporary exists when the hook runs (call {calls})");
+            std::fs::remove_file(tmp).unwrap();
+        };
+        let result = write_login_atomically_with(&path, b"new", &mut sweep);
+        assert_eq!(result.as_ref().map_err(|e| e.kind()), Err(std::io::ErrorKind::NotFound), "{result:?}");
+        assert_eq!(calls, 3, "three attempts and no more");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old", "the old login is untouched");
+        assert_eq!(names_in(&dir), ["github.json"], "no temporary file is left in the logins folder");
+    }
+
+    /// Only a swept temporary is worth another attempt: any other failure of the `rename` is reported at once.
+    #[test]
+    fn an_error_that_is_not_a_swept_temporary_is_not_retried() {
+        let dir = unique_dir("not-swept");
+        let path = dir.join("github.json");
+        std::fs::create_dir_all(&path).unwrap();
+        let mut calls = 0;
+        let mut look = |tmp: &Path| {
+            calls += 1;
+            assert!(tmp.is_file(), "the temporary exists when the hook runs (call {calls})");
+        };
+        let result = write_login_atomically_with(&path, b"new", &mut look);
+        let kind = result.as_ref().expect_err("a directory cannot be replaced by a file").kind();
+        assert_ne!(kind, std::io::ErrorKind::NotFound, "premise: this failure is not a swept temporary");
+        assert_eq!(calls, 1, "no second attempt");
+        assert!(path.is_dir(), "the destination is untouched");
+        assert_eq!(names_in(&dir), ["github.json"], "no temporary file is left behind");
     }
 
     #[test]
