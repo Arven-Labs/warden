@@ -307,11 +307,15 @@ fn write_login_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// `write_login_atomically` with a hook that runs after the temporary file is complete on disk and before the `rename`: a test seam
 /// that lets a test do what the arca's `recover` does (delete a `.tmp-<16 hex>` it finds), at the exact point where it hurts.
 ///
-/// The arca's `recover` deletes a regular `.tmp-<16 hex>` under a linked root and does not take any lock this code holds, so it can
-/// remove the temporary between the `sync_all` and the `rename`; the `rename` then fails with `NotFound` and the login would be lost.
+/// From the arca that brings the sweep of orphans (P-44 (5), `remove_orphan_temporaries` in `journal.rs`; **absent from the pinned
+/// `rev` `2db0b11`**, so today this retry never fires in production), `recover` deletes a regular `.tmp-<16 hex>` under a linked root
+/// and does not take any lock this code holds, so it can remove the temporary between the `sync_all` and the `rename`; the `rename`
+/// then fails with `NotFound` and the login would be lost.
 /// That one error is answered by writing again with a new temporary name, up to `LOGIN_WRITE_ATTEMPTS` times in all. **This makes the
 /// loss unlikely, it does not close the race**: a sweep that hits every attempt still ends in `NotFound`. (`NotFound` also comes from
-/// a folder that vanished; that case fails the same way after the attempts.) Any other error is returned at once.
+/// a folder that vanished; that case fails the same way after the attempts.) Any other error is returned at once. **Limit:** the write
+/// runs in `spawn_blocking`, which is not cancelled when the caller's future is dropped, so a late attempt can still rename an older
+/// login over a newer one (or over a `clear`); the retry stretches that existing race by one more write and `sync_all`.
 fn write_login_atomically_with(path: &Path, bytes: &[u8], before_swap: &mut dyn FnMut(&Path)) -> std::io::Result<()> {
     let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     create_private_dir(parent)?;
@@ -330,7 +334,7 @@ fn write_login_atomically_with(path: &Path, bytes: &[u8], before_swap: &mut dyn 
     }
 }
 
-/// Most times one login write is tried when the temporary file is swept before the `rename` (see `write_login_atomically_with`).
+/// At most this many attempts at one login write are made when the temporary file is swept before the `rename` (see `write_login_atomically_with`).
 /// Three is my choice, not a measured value.
 const LOGIN_WRITE_ATTEMPTS: u32 = 3;
 
@@ -459,6 +463,9 @@ mod tests {
         assert_eq!(mode_of(&dir.join("deep")), 0o700);
     }
 
+    /// What is in the folder. In the tests that sweep the temporary themselves this only shows that nothing is left over; the
+    /// cleanup after a failed attempt is proven by `a_destination_that_cannot_be_replaced_fails_and_leaves_no_temporary_file`
+    /// and `an_error_that_is_not_a_swept_temporary_is_not_retried`.
     fn names_in(dir: &Path) -> Vec<std::ffi::OsString> {
         let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         names.sort();
@@ -474,9 +481,11 @@ mod tests {
         let path = dir.join("github.json");
         std::fs::write(&path, "old").unwrap();
         let mut calls = 0;
+        let mut seen: Vec<std::ffi::OsString> = Vec::new();
         let mut sweep = |tmp: &Path| {
             calls += 1;
             assert!(tmp.is_file(), "the temporary exists when the hook runs (call {calls})");
+            seen.push(tmp.file_name().unwrap().to_owned());
             if calls == 1 {
                 std::fs::remove_file(tmp).unwrap();
             }
@@ -484,6 +493,7 @@ mod tests {
         let result = write_login_atomically_with(&path, b"new", &mut sweep);
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(calls, 2, "one sweep, so exactly one more attempt");
+        assert_ne!(seen[0], seen[1], "each attempt writes to a new temporary name");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
         #[cfg(unix)]
         assert_eq!(mode_of(&path), 0o600);
@@ -500,7 +510,11 @@ mod tests {
         let mut sweep = |tmp: &Path| {
             calls += 1;
             assert!(tmp.is_file(), "the temporary exists when the hook runs (call {calls})");
-            std::fs::remove_file(tmp).unwrap();
+            // A ceiling of its own (not `LOGIN_WRITE_ATTEMPTS`): a loop without a limit then writes on the 11th attempt and the
+            // assertions below fail with a message, instead of the test never ending.
+            if calls <= 10 {
+                std::fs::remove_file(tmp).unwrap();
+            }
         };
         let result = write_login_atomically_with(&path, b"new", &mut sweep);
         assert_eq!(result.as_ref().map_err(|e| e.kind()), Err(std::io::ErrorKind::NotFound), "{result:?}");
