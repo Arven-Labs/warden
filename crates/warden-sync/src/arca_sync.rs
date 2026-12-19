@@ -214,7 +214,7 @@ impl std::fmt::Debug for LosersCleared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // without `..`: a new field in the struct is a compile error here, not a silent omission
         let LosersCleared { removed, not_removed, kept_tmp } = self;
-        let not_removed: Vec<(&str, &NotCleared)> = not_removed.iter().map(|(_, why)| (REDACTED, why)).collect();
+        let not_removed: Vec<(&str, &NotCleared)> = not_removed.iter().map(|(id, why)| (if id.starts_with("secret/") { REDACTED } else { id.as_str() }, why)).collect();
         f.debug_struct("LosersCleared")
             .field("removed", removed)
             .field("not_removed", &not_removed)
