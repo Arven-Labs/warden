@@ -87,7 +87,7 @@ export type LoopErrorView = { key: "arca.loopStopped" | "arca.loopFailed"; messa
 export function loopView(status: LoopStatus | null): { notices: ReturnType<typeof noticesOf> | null; error: LoopErrorView | null } {
   if (status === null) return { notices: null, error: null };
   const notices = status.report ? noticesOf(status.report) : null;
-  const hasNotice = notices !== null && (notices.counts.length > 0 || notices.skipped.length > 0 || notices.folderMissing || notices.vaultEmptied || notices.loginsEmptied);
+  const hasNotice = notices !== null && (notices.counts.length > 0 || notices.skipped.length > 0 || notices.vaultSkipped.length > 0 || notices.folderMissing || notices.vaultEmptied || notices.loginsEmptied);
   const error: LoopErrorView | null = status.error ? { key: status.error.kind === "authRejected" ? "arca.loopStopped" : "arca.loopFailed", message: status.error.message } : null;
   return { notices: hasNotice ? notices : null, error };
 }

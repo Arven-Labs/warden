@@ -801,6 +801,29 @@ describe("the arca mode of the vault on the desktop", () => {
       }
     });
 
+    test("a vault file the automatic cycle left out is listed by itself, and a clean cycle after it takes the list away", { timeout: TIMEOUT }, async () => {
+      // P200: the cycle has no other warning, so the list used to be dropped by `loopView` (`hasNotice` did not look at `vaultSkipped`).
+      let current = null;
+      const { context, page, calls, errors } = await openSync(ON, { arca_loop_last: () => current });
+      try {
+        await page.getByRole("button", { name: "Sync now", exact: true }).waitFor();
+        assert.equal(await page.getByText("1 vault file(s) left out of the backup:").count(), 0, "the premise: nothing is listed before the cycle");
+
+        current = loopOf({ report: { ...CLEAN_CYCLE, vaultSkipped: [{ path: "notas/link.md", reason: "symlink" }] } });
+        await loopEvent(page, calls);
+        await page.getByText("1 vault file(s) left out of the backup:").waitFor();
+        await page.getByText("notas/link.md: symlink").waitFor();
+
+        current = loopOf({}, Date.now() + 120_000);
+        await loopEvent(page, calls);
+        await page.getByText("1 vault file(s) left out of the backup:").waitFor({ state: "detached" });
+        await page.getByRole("button", { name: "Sync now", exact: true }).waitFor(); // the section is still alive, not unmounted
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
     test("a loop the hub stopped says so, with how to start it again, and a hub that was only down says it failed", { timeout: TIMEOUT }, async () => {
       let current = loopOf({ report: null, error: { kind: "authRejected", message: "401 from the hub" }, stopped: true });
       const { context, page, calls, errors } = await openSync(ON, { arca_loop_last: () => current });

@@ -340,9 +340,16 @@ describe("what the section says about the last automatic cycle", () => {
   });
 
   test("every kind of notice counts as something to say: a folder gone, logins emptied, a counter, a file left out", () => {
-    for (const over of [{ secretFolderMissing: true }, { secretEmptied: true }, { secretLosersSaved: 1 }, { secretSkipped: [{ path: "a.bak", reason: "not accepted by this device" }] }]) {
+    for (const over of [{ secretFolderMissing: true }, { secretEmptied: true }, { secretLosersSaved: 1 }, { secretSkipped: [{ path: "a.bak", reason: "not accepted by this device" }] }, { vaultSkipped: [{ path: "a.md", reason: "symlink" }] }]) {
       assert.notEqual(loopView(loop({ report: report(over) })).notices, null, JSON.stringify(over));
     }
+  });
+
+  test("a cycle whose only news is a vault file left out still has something to say, and the next clean cycle clears it", () => {
+    const left = loopView(loop({ report: report({ vaultSkipped: [{ path: "notas/link.md", reason: "symlink" }] }) }));
+    assert.equal(left.notices?.vaultSkipped.length, 1, "the file left out reaches the screen");
+    assert.deepEqual(left.notices?.vaultSkipped, [{ path: "notas/link.md", reason: "symlink" }]);
+    assert.deepEqual(loopView(loop({ atMs: 2000 })), { notices: null, error: null }, "a clean cycle after it says nothing");
   });
 
   test("a rejected token says the automatic sync stopped, with the detail", () => {
