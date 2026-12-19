@@ -121,7 +121,8 @@ pub struct ArcaVerifyReport {
 impl ArcaSyncReport {
     /// The first `VAULT_SKIPPED_SHOWN` skipped vault files and how many more there are. The total is the sum of the two.
     pub fn vault_skipped_shown(&self) -> (&[SkippedVaultFile], usize) {
-        (&self.vault_skipped, 0)
+        let shown = self.vault_skipped.len().min(VAULT_SKIPPED_SHOWN);
+        (&self.vault_skipped[..shown], self.vault_skipped.len() - shown)
     }
 }
 
@@ -147,8 +148,9 @@ pub struct ArcaSyncReport {
     /// Files of the vault folder the snapshot of this cycle left out, with the arca's reason (a symlink, a reserved name, a file that
     /// is too big). The new manifest does not carry them, so they are not sent now; one that was synced before and was skipped
     /// only now can be removed from the other devices at their next cycle if their copy is unchanged (read in the arca's
-    /// `engine.rs` plan, not measured). It is empty when the cycle did not scan the vault (the tip differs from the folder) and
-    /// when the whole vault was left out because it looked emptied (`vault_emptied`): empty is not "nothing skipped" (P184).
+    /// `engine.rs` plan, not measured). When every file was skipped the arca's floor takes the vault for emptied (`vault_emptied`)
+    /// and the list comes from a separate scan. It is empty when the cycle took no snapshot (the tip differs from the folder), so
+    /// empty is not "nothing skipped" (P184). Full list: the screens show the first `VAULT_SKIPPED_SHOWN` (`vault_skipped_shown`).
     pub vault_skipped: Vec<SkippedVaultFile>,
     /// Files the recovery of an interrupted apply left alone because the disk no longer matched its journal: the person decides
     /// (on the `secret` class one can be an old login, still readable).
@@ -852,11 +854,17 @@ impl SyncEngine {
             // The arca refuses a snapshot that would leave a whole class with no entry (arca#80): a folder emptied by hand would
             // otherwise tell every device "everything was removed". The class is left out of the rest of the cycle, as a missing
             // folder is (nothing sent, applied or removed), and the report says so. Each retry drops one root, so this ends.
+            let mut left_out_with_the_vault = Vec::new();
             let snapshot = loop {
                 match engine.snapshot_allowing_empty(&roots, now_ms, allow_empty).await {
                     Ok(snapshot) => break snapshot,
                     Err(EngineError::ClassEmptied { class: Class::Vault, .. }) if roots.vault.is_some() => {
                         report.vault_emptied = true;
+                        // The vault leaves the cycle, so the snapshot will not scan it: if every file was skipped (the only note
+                        // became a symlink) the person would read "emptied" with no reason. Scan it here, only to list them.
+                        if let Some(root) = roots.vault.clone() {
+                            left_out_with_the_vault = skipped_in_vault_folder(root).await;
+                        }
                         roots.vault = None;
                     }
                     Err(EngineError::ClassEmptied { class: Class::Secret, .. }) if roots.secret.is_some() => {
@@ -871,6 +879,7 @@ impl SyncEngine {
                 Snapshot::Unchanged { skipped, .. } => (None, skipped),
             };
             report.vault_skipped = skipped_vault_files(&skipped);
+            report.vault_skipped.extend(left_out_with_the_vault);
             report.secret_skipped = skipped_logins(skipped);
             if let Some(id) = created {
                 folder = id;
@@ -1168,6 +1177,16 @@ fn skipped_vault_files(skipped: &[Skipped]) -> Vec<SkippedVaultFile> {
         .filter(|s| !arca_core::is_reserved_name(s.path.rsplit('/').next().unwrap_or(&s.path)))
         .map(|s| SkippedVaultFile { path: display_name(&s.path), reason: s.reason })
         .collect()
+}
+
+/// What the arca's scan leaves out of the vault folder, for the report when the vault left the cycle as "emptied". Best effort: a
+/// folder that cannot be read lists nothing (the cycle already says the vault is out). Blocking walk, so off the async thread.
+async fn skipped_in_vault_folder(root: std::path::PathBuf) -> Vec<SkippedVaultFile> {
+    let scanned = tokio::task::spawn_blocking(move || arca_core::scan::scan_class_with(Class::Vault, &root, None)).await;
+    match scanned {
+        Ok(Ok(scan)) => skipped_vault_files(&scan.skipped),
+        _ => Vec::new(),
+    }
 }
 
 /// Removes `path` (a folder when `dir`) if it is there. A link is removed as a link, never followed.
