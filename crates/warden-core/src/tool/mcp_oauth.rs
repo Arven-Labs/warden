@@ -325,7 +325,7 @@ fn write_login_atomically_with(path: &Path, bytes: &[u8], before_swap: &mut dyn 
         let result = write_then_swap(&tmp, path, bytes, before_swap);
         if result.is_err() {
             // Best effort: if the write never created it this fails too, and the original error is the one that matters.
-            let _ = std::fs::remove_file(&tmp);
+            let _ = &tmp;
         }
         match result {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound && attempt < LOGIN_WRITE_ATTEMPTS => attempt += 1,
