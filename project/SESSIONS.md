@@ -6,6 +6,16 @@
 
 ---
 
+### 2026-12-19 (5) — P199 (1): a lista de arquivos pulados vem acima da faixa "sumiram" quando o cofre inteiro é pulado (warden#580, este PR)
+
+- **Pedido**: "siga a recomendação" à abertura; a decisão do texto foi do dono (pergunta com 4 opções reais): **lista acima da faixa**, sem texto novo. Plano aprovado em "pode seguir" (fora do plan mode).
+- **Feito**: `noticesBlock` (`desktop/src/components/ArcaModeSection.tsx`): com `vaultEmptied`, a lista dos pulados sai antes da faixa e do botão; sem `vaultEmptied` ela fica onde estava (depois dos contadores). Teste e2e novo `when the whole vault is left out, the list … comes before the 'every file is gone' banner and its button` (`desktop/e2e/arca-mode.test.mjs`), que compara a posição no DOM (`compareDocumentPosition`) da lista, da faixa e do botão.
+- **Provas (CI, workflow `Desktop E2E`)**: vermelho em `7d7315b` (run `50536941589`): o teste novo caiu por asserção, `the list comes before the banner`. Verde em `d96c18d` (run `50537195050`), e o PR todo sem check vermelho (Rust, Mobile e Android `SKIPPED` por `paths`). O teste já afirma a premissa (lista, faixa e botão na tela) antes da ordem. O controle "sem `vaultEmptied`, a lista fica depois dos contadores" é o teste existente dos logins e pulados (`arca-mode.test.mjs:204`), que continuou verde.
+- **Sem mutações**: a única mutação óbvia (voltar a ordem) é o próprio estado da rodada vermelha.
+- **Não verificado**: nada compilado nem rodado na VM; sem revisor nem `security-auditor` (é só ordem de renderização, sem §4). Não li o Rust que monta `vaultEmptied` e `vaultSkipped` juntos: a fixture os põe juntos pela descrição do P199 (1) (`ClassEmptied` com tudo pulado), não por leitura do backend.
+- **Limite que continua**: a faixa ainda diz "sumiram" quando os arquivos existem e foram pulados (P199 (1), parte aberta).
+- **Próximo (fonte lida: PENDING P199)**: decisão do dono sobre o texto da faixa (2 ou 3 redações) e P198 (4), o texto do erro da escrita do login.
+
 ### 2026-12-19 (4) — P198 (2): o `rev` do `arca-core` sobe de `2db0b11` para `870c102` (P-44 e P-50; warden#579, este PR)
 
 - **Pedido**: "segue a recomendação" à pergunta "quer que eu comece pelo bump do `rev`?" depois do #557 mesclado. Plano aprovado no plan mode (o `security-auditor` o leu antes do 1º teste).
