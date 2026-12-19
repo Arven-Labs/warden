@@ -349,9 +349,25 @@ function ArcaModeSection() {
 
   /** The warnings of a cycle, from the manual sync or from the automatic one: the same lines and the same buttons. */
   function noticesBlock(notices: ReturnType<typeof noticesOf>) {
+    // When every vault file is left out (a symlink), the banner below says they are "gone", which is false: the list with the reason
+    // is read first. Otherwise the list keeps its place after the counts.
+    const vaultSkippedList = notices.vaultSkipped.length > 0 && (
+      <>
+        <p className="settings-hint">{t("arca.vaultSkippedTitle", { count: notices.vaultSkipped.length + notices.vaultSkippedMore })}</p>
+        <ul>
+          {notices.vaultSkipped.map((file, i) => (
+            <li key={`${i}:${file.path}`} className="settings-hint">
+              {t("arca.skipItem", { path: file.path, reason: file.reason })}
+            </li>
+          ))}
+          {notices.vaultSkippedMore > 0 && <li className="settings-hint">{t("arca.vaultSkippedMore", { count: notices.vaultSkippedMore })}</li>}
+        </ul>
+      </>
+    );
     return (
       <>
         {notices.folderMissing && <p className="settings-error-banner">{t("arca.noticeFolderMissing")}</p>}
+        {notices.vaultEmptied && vaultSkippedList}
         {notices.vaultEmptied && emptyOnPurpose("vault", "arca.noticeVaultEmptied", "arca.emptyVault", "arca.emptyVaultConfirm")}
         {notices.loginsEmptied && emptyOnPurpose("secret", "arca.noticeLoginsEmptied", "arca.emptyLogins", "arca.emptyLoginsConfirm")}
         {notices.counts.map((notice) => (
@@ -359,19 +375,7 @@ function ArcaModeSection() {
             {t(notice.key, { count: notice.count })}
           </p>
         ))}
-        {notices.vaultSkipped.length > 0 && (
-          <>
-            <p className="settings-hint">{t("arca.vaultSkippedTitle", { count: notices.vaultSkipped.length + notices.vaultSkippedMore })}</p>
-            <ul>
-              {notices.vaultSkipped.map((file, i) => (
-                <li key={`${i}:${file.path}`} className="settings-hint">
-                  {t("arca.skipItem", { path: file.path, reason: file.reason })}
-                </li>
-              ))}
-              {notices.vaultSkippedMore > 0 && <li className="settings-hint">{t("arca.vaultSkippedMore", { count: notices.vaultSkippedMore })}</li>}
-            </ul>
-          </>
-        )}
+        {!notices.vaultEmptied && vaultSkippedList}
         {notices.skipped.length > 0 && (
           <>
             <p className="settings-hint">{t("arca.skippedTitle")}</p>
