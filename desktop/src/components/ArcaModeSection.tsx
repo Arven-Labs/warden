@@ -349,8 +349,8 @@ function ArcaModeSection() {
 
   /** The warnings of a cycle, from the manual sync or from the automatic one: the same lines and the same buttons. */
   function noticesBlock(notices: ReturnType<typeof noticesOf>) {
-    // When every vault file is left out (a symlink), the banner below says they are "gone", which is false: the list with the reason
-    // is read first. Otherwise the list keeps its place after the counts.
+    // When no vault file was accepted (a symlink, say), the banner below points to "the list above": the list with the reason is read
+    // first. Otherwise the list keeps its place after the counts.
     const vaultSkippedList = notices.vaultSkipped.length > 0 && (
       <>
         <p className="settings-hint">{t("arca.vaultSkippedTitle", { count: notices.vaultSkipped.length + notices.vaultSkippedMore })}</p>
