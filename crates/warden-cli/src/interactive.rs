@@ -3996,7 +3996,7 @@ fn arca_report_lines(report: &ArcaSyncReport) -> Vec<String> {
         let (shown, more) = report.vault_skipped_shown();
         let files = shown.iter().map(|skipped| format!("{} ({})", skipped.path, skipped.reason)).collect::<Vec<_>>().join(", ");
         lines.push(tr!("arca.sync_vault_skipped", count = report.vault_skipped.len(), files = files));
-        if more > 0 {
+        if more > 0 || shown.len() == 20 {
             lines.push(tr!("arca.sync_vault_skipped_more", count = more));
         }
     }
