@@ -3992,6 +3992,14 @@ fn arca_report_lines(report: &ArcaSyncReport) -> Vec<String> {
         let files = report.secret_skipped.iter().map(|skipped| format!("{} ({})", skipped.path, skipped.reason)).collect::<Vec<_>>().join(", ");
         lines.push(tr!("arca.sync_skipped", files = files));
     }
+    if !report.vault_skipped.is_empty() {
+        let (shown, more) = report.vault_skipped_shown();
+        let files = shown.iter().map(|skipped| format!("{} ({})", skipped.path, skipped.reason)).collect::<Vec<_>>().join(", ");
+        lines.push(tr!("arca.sync_vault_skipped", count = report.vault_skipped.len(), files = files));
+        if more > 0 {
+            lines.push(tr!("arca.sync_vault_skipped_more", count = more));
+        }
+    }
     if report.recovered_kept > 0 {
         lines.push(tr!("arca.sync_kept", count = report.recovered_kept));
     }
@@ -5505,7 +5513,7 @@ mod tests {
 
     // ---- `/arca` (status) and `/arca sync` ----
 
-    use warden_sync::arca_sync::SkippedLogin;
+    use warden_sync::arca_sync::{SkippedLogin, SkippedVaultFile};
 
     fn mode(secret_accepted: bool) -> ArcaMode {
         ArcaMode { version: 1, enabled_at_ms: 1, hub_id: None, secret_accepted }
@@ -7791,6 +7799,48 @@ mod tests {
         let text = arca_report_lines(&report).join("\n");
         for needle in ["2 conflict(s)", "3 login conflict loser(s)", "4 login(s) from other devices", "github.bak", "5 file(s) left aside", "every vault file is gone", "no login left to send", "logins folder is gone"] {
             assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+        }
+    }
+
+    /// P184: the vault files the snapshot left out are said, with the number and each path and reason, in both languages. A cycle
+    /// with none says nothing about it.
+    #[test]
+    fn the_vault_files_left_out_of_the_backup_are_said_with_their_reason() {
+        let report = ArcaSyncReport {
+            vault_skipped: vec![
+                SkippedVaultFile { path: "notas/link.md".into(), reason: "symlink" },
+                SkippedVaultFile { path: "video.mp4".into(), reason: "file too large" },
+            ],
+            ..Default::default()
+        };
+        speak(i18n::Locale::En);
+        let text = arca_report_lines(&report).join("\n");
+        assert!(text.contains("2 vault file(s) left out of the backup: notas/link.md (symlink), video.mp4 (file too large)"), "{text}");
+        speak(i18n::Locale::PtBr);
+        let text = arca_report_lines(&report).join("\n");
+        assert!(text.contains("2 arquivo(s) do cofre ficaram de fora do backup: notas/link.md (symlink), video.mp4 (file too large)"), "{text}");
+        for locale in [i18n::Locale::En, i18n::Locale::PtBr] {
+            speak(locale);
+            let quiet = arca_report_lines(&ArcaSyncReport::default()).join("\n");
+            assert!(!quiet.contains("symlink") && quiet.lines().count() == 1, "a cycle with nothing left out says only that it is done: {quiet}");
+        }
+    }
+
+    /// P184: past the cap the CLI lists the first twenty, keeps the total in the first line and says how many more there are.
+    #[test]
+    fn a_long_list_of_vault_files_left_out_is_cut_at_twenty_and_the_rest_is_counted() {
+        let list = |n: usize| ArcaSyncReport { vault_skipped: (0..n).map(|i| SkippedVaultFile { path: format!("f{i}.md"), reason: "symlink" }).collect(), ..Default::default() };
+        speak(i18n::Locale::En);
+        let text = arca_report_lines(&list(25)).join("\n");
+        assert!(text.contains("25 vault file(s) left out of the backup: f0.md (symlink),"), "the total is in the line: {text}");
+        assert!(text.contains("f19.md (symlink)") && !text.contains("f20.md"), "only the first twenty are listed: {text}");
+        assert!(text.contains("... and 5 more file(s)"), "{text}");
+        speak(i18n::Locale::PtBr);
+        let text = arca_report_lines(&list(25)).join("\n");
+        assert!(text.contains("... e mais 5 arquivo(s)"), "{text}");
+        for n in [19, 20] {
+            let text = arca_report_lines(&list(n)).join("\n");
+            assert!(text.contains(&format!("{n} arquivo(s) do cofre")) && !text.contains("e mais"), "n={n}: no 'more' line up to the cap: {text}");
         }
     }
 
