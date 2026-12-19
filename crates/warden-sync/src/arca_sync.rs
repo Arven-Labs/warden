@@ -1178,7 +1178,6 @@ fn skipped_vault_files(skipped: &[Skipped]) -> Vec<SkippedVaultFile> {
     skipped
         .iter()
         .filter(|s| s.class == Class::Vault)
-        .filter(|s| !arca_core::is_reserved_name(s.path.rsplit('/').next().unwrap_or(&s.path)))
         .map(|s| SkippedVaultFile { path: display_name(&s.path), reason: s.reason })
         .collect()
 }
