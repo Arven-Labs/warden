@@ -296,12 +296,17 @@ impl CredentialStore for FileCredentialStore {
     }
 }
 
-/// The text of a failed login write (P198 (4)). A `NotFound` only reaches here after `write_login_atomically_with` tried every time
-/// (a swept temporary three times, or a folder that vanished): in both causes the `rename` did not happen, so the new login is not on
-/// disk, and the text says that. It does not say whether signing in again works (not read in `rmcp`). Any other error keeps its text.
+/// The text of a failed credentials write (P198 (4)). `save` is not only the sign-in: `rmcp` also calls it when a token is refreshed
+/// and when it discards credentials after the issuer changed, so the text says "credentials", not "login". A `NotFound` reaches here
+/// after `write_login_atomically_with` tried every time (a swept temporary three times, or a folder that vanished), or at once from
+/// `create_private_dir` (an ancestor removed during the `mkdir`, no retry): in every cause the `rename` did not happen, so the new
+/// credentials are not on disk. What disappeared is the temporary file next to the login, or its folder; the login that was already
+/// there stays unless the whole folder went. The text does not say whether signing in again works (not read in `rmcp`). It is true
+/// only if the `rename` was not applied: a `rename` repeated over NFS can answer `ENOENT` after it took effect (not measured, and
+/// unlikely after three attempts). Any other error keeps its text.
 fn login_write_failure(path: &Path, err: &std::io::Error) -> String {
     if err.kind() == std::io::ErrorKind::NotFound {
-        format!("failed to write {}: {err}; the new login was not saved (the file or its folder disappeared while it was being written)", path.display())
+        format!("failed to write {}: {err}; the new credentials were not saved (a temporary file next to it, or its folder, disappeared while it was being written)", path.display())
     } else {
         format!("failed to write {}: {err}", path.display())
     }
@@ -534,15 +539,16 @@ mod tests {
         assert_eq!(names_in(&dir), ["github.json"], "no temporary file is left in the logins folder");
     }
 
-    /// P198 (4): a `NotFound` that survived every attempt (the temporary swept each time, or the folder gone) says the new login was not
-    /// saved: the `rename` did not happen in either cause. The whole text is compared, so it is not a substring another text contains.
+    /// P198 (4): a `NotFound` that survived every attempt (the temporary swept each time, or the folder gone) says the new credentials
+    /// were not saved and that what disappeared is a temporary file next to the login or its folder: the `rename` did not happen in
+    /// either cause. The whole text is compared, so it is not a substring another text contains.
     #[test]
-    fn a_not_found_after_every_attempt_says_the_new_login_was_not_saved() {
+    fn a_not_found_after_every_attempt_says_the_new_credentials_were_not_saved() {
         let path = Path::new("/logins/github.json");
         let err = std::io::Error::from(std::io::ErrorKind::NotFound);
         assert_eq!(
             login_write_failure(path, &err),
-            format!("failed to write /logins/github.json: {err}; the new login was not saved (the file or its folder disappeared while it was being written)")
+            format!("failed to write /logins/github.json: {err}; the new credentials were not saved (a temporary file next to it, or its folder, disappeared while it was being written)")
         );
     }
 
@@ -561,11 +567,11 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
-    /// The `save` of the store uses the function: a directory where the login should be fails with something other than `NotFound`, and
-    /// the text it shows is the unchanged one (the wiring of the `NotFound` branch itself is not reachable from `save` in a test: the
-    /// folder is created before the attempts).
+    /// The `save` of the store keeps the old text for an error that is not `NotFound`: a directory where the login should be makes the
+    /// `rename` fail with `IsADirectory`. This test alone does not prove that `save` calls `login_write_failure` (the old `format!`
+    /// passes it too); the Linux test below proves the `NotFound` branch through `save`.
     #[tokio::test]
-    async fn save_reports_a_failed_write_with_the_text_of_the_function() {
+    async fn save_reports_a_failed_write_that_is_not_not_found_with_the_old_text() {
         let dir = unique_dir("save-text");
         let path = dir.join("github.json");
         std::fs::create_dir_all(&path).unwrap();
@@ -579,6 +585,37 @@ mod tests {
         assert!(text.starts_with(&format!("failed to write {}: ", path.display())), "{text}");
         assert!(!text.contains("was not saved"), "premise: this is not the NotFound text: {text}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same `save`, with a folder that is gone: `/proc/self/fd/<fd>` of a directory that was opened and then removed still exists
+    /// as a path (the `mkdir` of `create_private_dir` answers `EEXIST` and the path is a directory, so it passes), but creating a file
+    /// in it fails with `ENOENT` on each of the three attempts. So the real `save` ends in the `NotFound` text, without a race.
+    /// Linux only; the premise (`NotFound` out of the attempts) is checked on the same path before `save`.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn save_in_a_folder_that_is_gone_says_the_new_credentials_were_not_saved() {
+        use std::os::fd::AsRawFd;
+        let dir = unique_dir("save-gone");
+        std::fs::create_dir_all(&dir).unwrap();
+        let held = std::fs::File::open(&dir).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        let path = PathBuf::from(format!("/proc/self/fd/{}/github.json", held.as_raw_fd()));
+        let premise = write_login_atomically(&path, b"x").expect_err("a file cannot be created in a removed folder");
+        assert_eq!(premise.kind(), std::io::ErrorKind::NotFound, "premise: {premise:?}");
+
+        let store = FileCredentialStore::new(path.clone());
+        let credentials = StoredCredentials::new("c".into(), None, vec![], None);
+        let err = store.save(credentials).await.expect_err("the folder is gone");
+        let text = match err {
+            AuthError::InternalError(text) => text,
+            other => panic!("expected InternalError, got {other:?}"),
+        };
+        assert!(text.starts_with(&format!("failed to write {}: ", path.display())), "{text}");
+        assert!(
+            text.ends_with("; the new credentials were not saved (a temporary file next to it, or its folder, disappeared while it was being written)"),
+            "{text}"
+        );
+        drop(held);
     }
 
     /// Only a swept temporary is worth another attempt: any other failure of the `rename` is reported at once.
