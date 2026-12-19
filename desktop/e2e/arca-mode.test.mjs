@@ -260,9 +260,9 @@ describe("the arca mode of the vault on the desktop", () => {
 
   test("an emptied vault or logins folder is warned about, in both languages", { timeout: TIMEOUT }, async () => {
     for (const [locale, button, over, warning] of [
-      ["en-US", "Sync now", { vaultEmptied: true }, /No file of the vault was accepted on this computer \(they are all gone or left out/],
+      ["en-US", "Sync now", { vaultEmptied: true }, /No file of the vault was accepted on this computer \(each one is gone or was left out.*This cycle removed nothing on your other devices/],
       ["en-US", "Sync now", { secretEmptied: true }, /The MCP logins folder has no login left/],
-      ["pt-BR", "Sincronizar agora", { vaultEmptied: true }, /Nenhum arquivo do cofre foi aceito neste computador \(todos sumiram ou ficaram de fora/],
+      ["pt-BR", "Sincronizar agora", { vaultEmptied: true }, /Nenhum arquivo do cofre foi aceito neste computador \(cada um sumiu ou ficou de fora.*Este ciclo não removeu nada nos seus outros dispositivos/],
       ["pt-BR", "Sincronizar agora", { secretEmptied: true }, /A pasta dos logins MCP não tem mais nenhum login/],
     ]) {
       const { context, page, errors } = await openSync(() => ({ hasKey: true, on: true, pendingSend: false, hubId: HUB.id, loginsAccepted: true }), {
@@ -278,8 +278,8 @@ describe("the arca mode of the vault on the desktop", () => {
     }
   });
 
-  test("when the whole vault is left out, the list of left-out files comes before the 'every file is gone' banner and its button", { timeout: TIMEOUT }, async () => {
-    // The banner says the files are gone; when they are only skipped (a symlink) that is false, so the reason has to be read first.
+  test("when the whole vault is left out, the list of left-out files comes before the 'no file was accepted' banner and its button", { timeout: TIMEOUT }, async () => {
+    // The banner points to "the list above": the reason (a symlink, say) has to be read first, before the banner and the button.
     const { context, page, errors } = await openSync(() => ({ hasKey: true, on: true, pendingSend: false, hubId: HUB.id, loginsAccepted: true }), {
       arca_sync_run: () => ({ ...CLEAN_CYCLE, vaultEmptied: true, vaultSkipped: [{ path: "notas/link.md", reason: "symlink" }] }),
     });
@@ -794,7 +794,7 @@ describe("the arca mode of the vault on the desktop", () => {
 
         current = loopOf({}, Date.now() + 120_000);
         await loopEvent(page, calls);
-        await page.getByText(/Every file of the vault is gone/).waitFor({ state: "detached" });
+        await page.getByText(/No file of the vault was accepted/).waitFor({ state: "detached" });
         assert.deepEqual(errors, [], "the page raised no error");
       } finally {
         await context.close();
@@ -851,7 +851,7 @@ describe("the arca mode of the vault on the desktop", () => {
       const { context, page } = await openSync(() => ({ hasKey: true, on: false, pendingSend: false }), { arca_loop_last: () => loopOf({ report: { ...CLEAN_CYCLE, vaultEmptied: true } }) });
       try {
         await page.getByRole("button", { name: "Turn on arca mode", exact: true }).waitFor();
-        assert.equal(await page.getByText(/Every file of the vault is gone/).count(), 0, "nothing automatic runs before the mode is on");
+        assert.equal(await page.getByText(/No file of the vault was accepted/).count(), 0, "nothing automatic runs before the mode is on");
       } finally {
         await context.close();
       }
