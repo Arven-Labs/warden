@@ -1668,6 +1668,30 @@ mod tests {
         Engine::new(DiskStore::open(base.join(format!("{name}-store"))).unwrap(), keys, name).unwrap()
     }
 
+    /// P198 (2): the `recover` of the pinned arca sweeps a `.tmp-<16 hex>` it finds in a linked root (P-44 (5), arca#685, not in
+    /// `rev` `2db0b11`). The `FileCredentialStore` writes a login to exactly such a name before the `rename`
+    /// (`write_login_atomically_with`), so this is the arca behaviour its retry is written for: the test shows the real sweep, the
+    /// retry's own test only simulates it with a hook. A login next to it, with another name, stays.
+    #[tokio::test]
+    async fn recover_removes_a_login_temporary_left_in_a_linked_root() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("warden-sync-recover-login-tmp-{nanos}"));
+        let logins = base.join("logins");
+        std::fs::create_dir_all(&logins).unwrap();
+        std::fs::write(logins.join("github.json"), b"login").unwrap();
+        let temporary = logins.join(".tmp-0123456789abcdef");
+        std::fs::write(&temporary, b"half written").unwrap();
+        assert!(temporary.is_file(), "premise: the temporary exists before the recover");
+
+        let roots = Roots { vault: None, config: None, secret: Some(logins.clone()) };
+        let result = engine_in(&base, "a").recover(&roots).await;
+
+        assert!(result.is_ok(), "{result:?}");
+        assert!(!temporary.exists(), "the arca's recover removes a .tmp-<16 hex> in a linked root");
+        assert_eq!(std::fs::read_to_string(logins.join("github.json")).unwrap(), "login", "a login with another name stays");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// A hub holding the manifest of one device whose vault has a file of each size in `sizes` (one blob each).
     async fn hub_with_files(name: &str, sizes: &[usize]) -> TestHub {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
