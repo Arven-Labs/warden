@@ -306,17 +306,33 @@ fn write_login_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// `write_login_atomically` with a hook that runs after the temporary file is complete on disk and before the `rename`: a test seam
 /// that lets a test do what the arca's `recover` does (delete a `.tmp-<16 hex>` it finds), at the exact point where it hurts.
+///
+/// The arca's `recover` deletes a regular `.tmp-<16 hex>` under a linked root and does not take any lock this code holds, so it can
+/// remove the temporary between the `sync_all` and the `rename`; the `rename` then fails with `NotFound` and the login would be lost.
+/// That one error is answered by writing again with a new temporary name, up to `LOGIN_WRITE_ATTEMPTS` times in all. **This makes the
+/// loss unlikely, it does not close the race**: a sweep that hits every attempt still ends in `NotFound`. (`NotFound` also comes from
+/// a folder that vanished; that case fails the same way after the attempts.) Any other error is returned at once.
 fn write_login_atomically_with(path: &Path, bytes: &[u8], before_swap: &mut dyn FnMut(&Path)) -> std::io::Result<()> {
     let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     create_private_dir(parent)?;
-    let tmp = parent.join(temp_login_name());
-    let result = write_then_swap(&tmp, path, bytes, before_swap);
-    if result.is_err() {
-        // Best effort: if the write never created it this fails too, and the original error is the one that matters.
-        let _ = std::fs::remove_file(&tmp);
+    let mut attempt = 1;
+    loop {
+        let tmp = parent.join(temp_login_name());
+        let result = write_then_swap(&tmp, path, bytes, before_swap);
+        if result.is_err() {
+            // Best effort: if the write never created it this fails too, and the original error is the one that matters.
+            let _ = std::fs::remove_file(&tmp);
+        }
+        match result {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && attempt < LOGIN_WRITE_ATTEMPTS => attempt += 1,
+            other => return other,
+        }
     }
-    result
 }
+
+/// Most times one login write is tried when the temporary file is swept before the `rename` (see `write_login_atomically_with`).
+/// Three is my choice, not a measured value.
+const LOGIN_WRITE_ATTEMPTS: u32 = 3;
 
 fn write_then_swap(tmp: &Path, path: &Path, bytes: &[u8], before_swap: &mut dyn FnMut(&Path)) -> std::io::Result<()> {
     use std::io::Write;
