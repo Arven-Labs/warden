@@ -18,6 +18,7 @@ const report = (over) => ({
   secretIgnored: 0,
   secretSkipped: [],
   vaultSkipped: [],
+  vaultSkippedMore: 0,
   recoveredKept: 0,
   entriesSkipped: 0,
   forged: 0,
@@ -160,7 +161,7 @@ describe("what a finished cycle says", () => {
 
 describe("what a cycle says about the logins (the secret class)", () => {
   test("a clean cycle has nothing to warn about", () => {
-    assert.deepEqual(noticesOf(report({})), { counts: [], skipped: [], vaultSkipped: [], folderMissing: false, vaultEmptied: false, loginsEmptied: false });
+    assert.deepEqual(noticesOf(report({})), { counts: [], skipped: [], vaultSkipped: [], vaultSkippedMore: 0, folderMissing: false, vaultEmptied: false, loginsEmptied: false });
   });
 
   test("an emptied class is told apart, per class: it is not a counter and does not change the sentence", () => {
@@ -252,6 +253,14 @@ describe("what a cycle says about the logins (the secret class)", () => {
       "a vault file is not listed as a login",
     );
     assert.equal(summaryOf(r).key, "arca.syncNothing", "it is a notice: it does not change the sentence");
+  });
+
+  test("the count of vault files past the listed ones reaches the screen, and the 'more' line exists in both languages", () => {
+    const r = report({ vaultSkipped: [{ path: "a.md", reason: "symlink" }], vaultSkippedMore: 5 });
+    assert.equal(noticesOf(r).vaultSkippedMore, 5);
+    assert.equal(noticesOf(report({})).vaultSkippedMore, 0);
+    assert.match(en["arca.vaultSkippedMore"] ?? "", /^\.\.\. and \{count\} more file\(s\)$/);
+    assert.match(ptBR["arca.vaultSkippedMore"] ?? "", /^\.\.\. e mais \{count\} arquivo\(s\)$/);
   });
 
   test("the vault notice exists in both languages, with the number and the word vault", () => {

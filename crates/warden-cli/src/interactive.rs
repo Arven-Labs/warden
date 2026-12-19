@@ -7822,6 +7822,24 @@ mod tests {
         }
     }
 
+    /// P184: past the cap the CLI lists the first twenty, keeps the total in the first line and says how many more there are.
+    #[test]
+    fn a_long_list_of_vault_files_left_out_is_cut_at_twenty_and_the_rest_is_counted() {
+        let list = |n: usize| ArcaSyncReport { vault_skipped: (0..n).map(|i| SkippedVaultFile { path: format!("f{i}.md"), reason: "symlink" }).collect(), ..Default::default() };
+        speak(i18n::Locale::En);
+        let text = arca_report_lines(&list(25)).join("\n");
+        assert!(text.contains("25 vault file(s) left out of the backup: f0.md (symlink),"), "the total is in the line: {text}");
+        assert!(text.contains("f19.md (symlink)") && !text.contains("f20.md"), "only the first twenty are listed: {text}");
+        assert!(text.contains("... and 5 more file(s)"), "{text}");
+        speak(i18n::Locale::PtBr);
+        let text = arca_report_lines(&list(25)).join("\n");
+        assert!(text.contains("... e mais 5 arquivo(s)"), "{text}");
+        for n in [19, 20] {
+            let text = arca_report_lines(&list(n)).join("\n");
+            assert!(text.contains(&format!("{n} arquivo(s) do cofre")) && !text.contains("e mais"), "n={n}: no 'more' line up to the cap: {text}");
+        }
+    }
+
     /// P-42b: entries other devices sent whose name can disguise a file name (the arca does not write them here) and hub objects this
     /// vault cannot open are said, with the number and never a name, in both languages. A cycle with none of them says nothing about it.
     #[test]

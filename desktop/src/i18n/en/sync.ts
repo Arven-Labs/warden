@@ -214,6 +214,7 @@ export const sync = {
   "arca.noticeForged": "Objects in the hub that this vault cannot open: {count} (from another vault, an old version, or forged). They are ignored and nothing was lost. There is nothing to fix here.",
   "arca.skippedTitle": "Left out of the sync (still on this computer):",
   "arca.vaultSkippedTitle": "{count} vault file(s) left out of the backup:",
+  "arca.vaultSkippedMore": "... and {count} more file(s)",
   "arca.skipItem": "{path}: {reason}",
   "arca.skipNotAccepted": "this file is not a login this device syncs",
   "arca.skipReserved": "its name is reserved by the system",

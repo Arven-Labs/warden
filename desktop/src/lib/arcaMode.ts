@@ -49,6 +49,8 @@ export interface SyncReport {
   secretSkipped: { path: string; reason: string }[];
   /** Vault files the snapshot left out (P184). Empty also when the cycle made no snapshot: empty is not "nothing was skipped". */
   vaultSkipped: { path: string; reason: string }[];
+  /** How many vault files past the listed ones were left out (the backend cuts the list at 20). */
+  vaultSkippedMore: number;
   recoveredKept: number;
   /** Entries other devices sent that were not applied here (written or removed): their name can disguise a file name. */
   entriesSkipped: number;
@@ -274,6 +276,7 @@ export function noticesOf(report: SyncReport): {
   skipped: { path: string; reasonKey: SkipKey | null; reason: string }[];
   /** The vault files left out, with the arca's reason as it came (not translated). */
   vaultSkipped: { path: string; reason: string }[];
+  vaultSkippedMore: number;
   folderMissing: boolean;
   vaultEmptied: boolean;
   loginsEmptied: boolean;
@@ -289,6 +292,7 @@ export function noticesOf(report: SyncReport): {
     counts: counts.filter((c) => c.count > 0),
     skipped: report.secretSkipped.map((s) => ({ path: s.path, reasonKey: SKIP_REASONS.get(s.reason) ?? null, reason: s.reason })),
     vaultSkipped: report.vaultSkipped,
+    vaultSkippedMore: 0,
     folderMissing: report.secretFolderMissing,
     vaultEmptied: report.vaultEmptied,
     loginsEmptied: report.secretEmptied,

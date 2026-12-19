@@ -96,6 +96,10 @@ pub struct SkippedVaultFile {
     pub reason: &'static str,
 }
 
+/// How many skipped vault files a screen lists; the rest is only counted (P184, owner's choice 2026-12-19). One constant for the CLI and
+/// the desktop payload, so they cannot differ.
+pub const VAULT_SKIPPED_SHOWN: usize = 20;
+
 /// How many blobs of the hub copy one `arca_verify` round reads whole. Fixed until the real cost on a big vault is measured.
 pub const VERIFY_SAMPLE_BLOBS: usize = 64;
 
@@ -112,6 +116,13 @@ pub struct ArcaVerifyReport {
     pub sampled: usize,
     pub next_offset: usize,
     pub clean: bool,
+}
+
+impl ArcaSyncReport {
+    /// The first `VAULT_SKIPPED_SHOWN` skipped vault files and how many more there are. The total is the sum of the two.
+    pub fn vault_skipped_shown(&self) -> (&[SkippedVaultFile], usize) {
+        (&self.vault_skipped, 0)
+    }
 }
 
 /// What one cycle did, for the caller to show. A cycle that returns `Ok` has replicated everything: an incomplete round is an error.
@@ -133,9 +144,11 @@ pub struct ArcaSyncReport {
     /// Files of the logins folder this device left out of the snapshot, with the arca's reason (a stray `.bak`, a reserved or
     /// case-colliding name). They stay on disk and are never sent. Local names, so unlike `secret_ignored` they are listed.
     pub secret_skipped: Vec<SkippedLogin>,
-    /// Files of the vault folder this device left out of the snapshot, with the arca's reason (a symlink, a reserved name, a file
-    /// that is too big). They stay on disk and are never sent. Empty also when the cycle made no snapshot, so empty is not "nothing
-    /// skipped" (P184).
+    /// Files of the vault folder the snapshot of this cycle left out, with the arca's reason (a symlink, a reserved name, a file that
+    /// is too big). The new manifest does not carry them, so they are not sent now; one that was synced before and was skipped
+    /// only now can be removed from the other devices at their next cycle if their copy is unchanged (read in the arca's
+    /// `engine.rs` plan, not measured). It is empty when the cycle did not scan the vault (the tip differs from the folder) and
+    /// when the whole vault was left out because it looked emptied (`vault_emptied`): empty is not "nothing skipped" (P184).
     pub vault_skipped: Vec<SkippedVaultFile>,
     /// Files the recovery of an interrupted apply left alone because the disk no longer matched its journal: the person decides
     /// (on the `secret` class one can be an old login, still readable).
@@ -2127,14 +2140,18 @@ mod tests {
         let skipped = vec![
             Skipped { class: Class::Vault, path: "notas/link.md".into(), reason: "symlink" },
             Skipped { class: Class::Vault, path: "video\u{202E}.mp4".into(), reason: "file too large" },
-            Skipped { class: Class::Vault, path: "nul".into(), reason: "invalid path" },
+            // the arca gives "reserved name" to a Windows device name too (manifest.rs, `validate_component`): the filter must go by
+            // the name of the arca's work files, not by this reason, or the person's `nul` and a folder named like a work file vanish
+            Skipped { class: Class::Vault, path: "nul".into(), reason: "reserved name" },
+            Skipped { class: Class::Vault, path: ".arca-new-1/x.md".into(), reason: "reserved name" },
         ];
         assert_eq!(
             skipped_vault_files(&skipped),
             vec![
                 SkippedVaultFile { path: "notas/link.md".into(), reason: "symlink" },
                 SkippedVaultFile { path: "video<U+202E>.mp4".into(), reason: "file too large" },
-                SkippedVaultFile { path: "nul".into(), reason: "invalid path" },
+                SkippedVaultFile { path: "nul".into(), reason: "reserved name" },
+                SkippedVaultFile { path: ".arca-new-1/x.md".into(), reason: "reserved name" },
             ]
         );
     }
@@ -2151,6 +2168,22 @@ mod tests {
         assert_eq!(skipped_vault_files(&skipped), vec![SkippedVaultFile { path: "real.md".into(), reason: "symlink" }]);
         assert_eq!(skipped_logins(skipped), vec![SkippedLogin { path: "github.bak".into(), reason: "not accepted by this device" }], "no file is in both lists");
         assert!(skipped_vault_files(&[]).is_empty(), "nothing skipped, nothing listed");
+    }
+
+    #[test]
+    fn the_vault_list_shown_is_cut_at_the_cap_and_says_how_many_more_there_are() {
+        assert_eq!(VAULT_SKIPPED_SHOWN, 20, "the cap the owner chose");
+        let wrong: Vec<String> = [0usize, 1, 19, 20, 21, 25]
+            .into_iter()
+            .filter_map(|n| {
+                let report = ArcaSyncReport { vault_skipped: (0..n).map(|i| SkippedVaultFile { path: format!("f{i}"), reason: "symlink" }).collect(), ..Default::default() };
+                let (shown, more) = report.vault_skipped_shown();
+                let expected = (n.min(20), n.saturating_sub(20));
+                let first_ok = shown.first().is_none_or(|f| f.path == "f0") && shown.last().is_none_or(|f| f.path == format!("f{}", shown.len() - 1));
+                (((shown.len(), more) != expected) || !first_ok).then(|| format!("n={n}: got ({}, {more}), expected {expected:?}", shown.len()))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

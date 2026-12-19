@@ -215,6 +215,7 @@ export const syncPt: Record<keyof typeof sync, string> = {
   "arca.noticeForged": "Objetos no hub que este cofre não abre: {count} (de outro cofre, de uma versão antiga ou forjados). Eles são ignorados e nada se perdeu. Não há o que consertar aqui.",
   "arca.skippedTitle": "Fora da sincronização (continuam neste computador):",
   "arca.vaultSkippedTitle": "{count} arquivo(s) do cofre ficaram de fora do backup:",
+  "arca.vaultSkippedMore": "... e mais {count} arquivo(s)",
   "arca.skipItem": "{path}: {reason}",
   "arca.skipNotAccepted": "este arquivo não é um login que este dispositivo sincroniza",
   "arca.skipReserved": "o nome é reservado pelo sistema",

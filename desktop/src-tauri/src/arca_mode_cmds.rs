@@ -115,6 +115,8 @@ pub struct SyncPayload {
     /// Vault files left out of the snapshot (P184); same rule: empty is not "nothing skipped". The vault is a public class, so the
     /// path is shown (and in `Debug`, like the other vault payloads).
     pub vault_skipped: Vec<VaultSkippedPayload>,
+    /// How many vault files beyond the listed ones were left out (the list is cut at `VAULT_SKIPPED_SHOWN`).
+    pub vault_skipped_more: usize,
     /// Files an interrupted update left in the logins folder, kept for the person to decide.
     pub recovered_kept: usize,
     /// Entries other devices sent that were not written here because their name can disguise a file name (only the count).
@@ -156,6 +158,8 @@ pub struct VaultSkippedPayload {
 
 impl From<ArcaSyncReport> for SyncPayload {
     fn from(report: ArcaSyncReport) -> Self {
+        let (shown, vault_skipped_more) = report.vault_skipped_shown();
+        let vault_skipped: Vec<VaultSkippedPayload> = shown.iter().map(|s| VaultSkippedPayload { path: s.path.clone(), reason: s.reason.to_string() }).collect();
         Self {
             snapshot_created: report.snapshot_created,
             pulled: report.pulled,
@@ -166,7 +170,8 @@ impl From<ArcaSyncReport> for SyncPayload {
             secret_losers_saved: report.secret_losers_saved,
             secret_ignored: report.secret_ignored,
             secret_skipped: report.secret_skipped.into_iter().map(|s| SkippedLoginPayload { path: s.path, reason: s.reason.to_string() }).collect(),
-            vault_skipped: report.vault_skipped.into_iter().map(|s| VaultSkippedPayload { path: s.path, reason: s.reason.to_string() }).collect(),
+            vault_skipped,
+            vault_skipped_more,
             recovered_kept: report.recovered_kept,
             entries_skipped: report.entries_skipped,
             forged: report.forged,
@@ -2767,7 +2772,7 @@ mod tests {
         let sync = SyncPayload::from(ArcaSyncReport { snapshot_created: true, pulled: 3, merges: 1, conflicts: 2, files_changed: 4, pushed: 5, ..Default::default() });
         assert_eq!(
             serde_json::to_string(&sync).unwrap(),
-            r#"{"snapshotCreated":true,"pulled":3,"merges":1,"conflicts":2,"filesChanged":4,"pushed":5,"secretLosersSaved":0,"secretIgnored":0,"secretSkipped":[],"vaultSkipped":[],"recoveredKept":0,"entriesSkipped":0,"forged":0,"secretFolderMissing":false,"vaultEmptied":false,"secretEmptied":false}"#
+            r#"{"snapshotCreated":true,"pulled":3,"merges":1,"conflicts":2,"filesChanged":4,"pushed":5,"secretLosersSaved":0,"secretIgnored":0,"secretSkipped":[],"vaultSkipped":[],"vaultSkippedMore":0,"recoveredKept":0,"entriesSkipped":0,"forged":0,"secretFolderMissing":false,"vaultEmptied":false,"secretEmptied":false}"#
         );
         let notices = SyncPayload::from(ArcaSyncReport {
             secret_losers_saved: 1,
@@ -2784,9 +2789,19 @@ mod tests {
         });
         assert_eq!(
             serde_json::to_string(&notices).unwrap(),
-            r#"{"snapshotCreated":false,"pulled":0,"merges":0,"conflicts":0,"filesChanged":0,"pushed":0,"secretLosersSaved":1,"secretIgnored":2,"secretSkipped":[{"path":"notes.txt","reason":"not accepted by this device"}],"vaultSkipped":[{"path":"notas/link.md","reason":"symlink"}],"recoveredKept":3,"entriesSkipped":4,"forged":5,"secretFolderMissing":true,"vaultEmptied":true,"secretEmptied":true}"#
+            r#"{"snapshotCreated":false,"pulled":0,"merges":0,"conflicts":0,"filesChanged":0,"pushed":0,"secretLosersSaved":1,"secretIgnored":2,"secretSkipped":[{"path":"notes.txt","reason":"not accepted by this device"}],"vaultSkipped":[{"path":"notas/link.md","reason":"symlink"}],"vaultSkippedMore":0,"recoveredKept":3,"entriesSkipped":4,"forged":5,"secretFolderMissing":true,"vaultEmptied":true,"secretEmptied":true}"#
         );
         assert_eq!(serde_json::to_string(&Enabled { needs_reload: false }).unwrap(), r#"{"needsReload":false}"#);
+    }
+
+    #[test]
+    fn the_vault_files_left_out_reach_the_screen_cut_at_the_cap_with_the_rest_counted() {
+        let many = ArcaSyncReport { vault_skipped: (0..25).map(|i| SkippedVaultFile { path: format!("f{i}.md"), reason: "symlink" }).collect(), ..Default::default() };
+        let payload = SyncPayload::from(many);
+        assert_eq!((payload.vault_skipped.len(), payload.vault_skipped_more), (20, 5));
+        assert_eq!(payload.vault_skipped.last().map(|f| f.path.as_str()), Some("f19.md"), "the first twenty, in order");
+        let exact = SyncPayload::from(ArcaSyncReport { vault_skipped: (0..20).map(|i| SkippedVaultFile { path: format!("f{i}.md"), reason: "symlink" }).collect(), ..Default::default() });
+        assert_eq!((exact.vault_skipped.len(), exact.vault_skipped_more), (20, 0), "twenty is not 'more'");
     }
 
     // ---------- the newer key epochs that stop the vault ----------
