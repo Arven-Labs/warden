@@ -146,11 +146,15 @@ pub struct ArcaSyncReport {
     /// case-colliding name). They stay on disk and are never sent. Local names, so unlike `secret_ignored` they are listed.
     pub secret_skipped: Vec<SkippedLogin>,
     /// Files of the vault folder the snapshot of this cycle left out, with the arca's reason (a symlink, a reserved name, a file that
-    /// is too big). The new manifest does not carry them, so they are not sent now; one that was synced before and was skipped
+    /// is too big). The new manifest does not carry them, so they are not sent now; one that was synced before and is skipped
     /// only now can be removed from the other devices at their next cycle if their copy is unchanged (read in the arca's
-    /// `engine.rs` plan, not measured). When every file was skipped the arca's floor takes the vault for emptied (`vault_emptied`)
-    /// and the list comes from a separate scan. It is empty when the cycle took no snapshot (the tip differs from the folder), so
-    /// empty is not "nothing skipped" (P184). Full list: the screens show the first `VAULT_SKIPPED_SHOWN` (`vault_skipped_shown`).
+    /// `engine.rs` plan, not measured). When every file was skipped the arca's floor takes the vault for emptied (`vault_emptied`):
+    /// the whole vault leaves the cycle, the list comes from a separate scan, and the tip keeps the previous version of those files
+    /// (the arca carries the classes that are off), so nothing is removed from the other devices in that case (read in `engine.rs`
+    /// `build_snapshot`, `carried`; not measured). It is empty when the cycle took no snapshot (the tip differs from the folder), so
+    /// empty is not "nothing skipped" (P184). The list is complete: the screens show the first `VAULT_SKIPPED_SHOWN`
+    /// (`vault_skipped_shown`). The separate scan only repeats the arca's `scan` phase, not the skips of the later read (a file that
+    /// disappears or changes between the scan and the read).
     pub vault_skipped: Vec<SkippedVaultFile>,
     /// Files the recovery of an interrupted apply left alone because the disk no longer matched its journal: the person decides
     /// (on the `secret` class one can be an old login, still readable).

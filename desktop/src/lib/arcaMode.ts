@@ -49,7 +49,7 @@ export interface SyncReport {
   secretSkipped: { path: string; reason: string }[];
   /** Vault files the snapshot left out (P184). Empty also when the cycle made no snapshot: empty is not "nothing was skipped". */
   vaultSkipped: { path: string; reason: string }[];
-  /** How many vault files past the listed ones were left out (the backend cuts the list at 20). */
+  /** How many vault files past the listed ones were left out (the backend cuts the list at `VAULT_SKIPPED_SHOWN`, in `arca_sync.rs`). */
   vaultSkippedMore: number;
   recoveredKept: number;
   /** Entries other devices sent that were not applied here (written or removed): their name can disguise a file name. */
