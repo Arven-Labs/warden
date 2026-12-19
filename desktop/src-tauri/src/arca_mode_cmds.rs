@@ -112,6 +112,9 @@ pub struct SyncPayload {
     pub secret_ignored: usize,
     /// Local files left out of the snapshot. Empty also when the cycle made no snapshot, so empty is not "nothing skipped".
     pub secret_skipped: Vec<SkippedLoginPayload>,
+    /// Vault files left out of the snapshot (P184); same rule: empty is not "nothing skipped". The vault is a public class, so the
+    /// path is shown (and in `Debug`, like the other vault payloads).
+    pub vault_skipped: Vec<VaultSkippedPayload>,
     /// Files an interrupted update left in the logins folder, kept for the person to decide.
     pub recovered_kept: usize,
     /// Entries other devices sent that were not written here because their name can disguise a file name (only the count).
@@ -143,6 +146,14 @@ impl std::fmt::Debug for SkippedLoginPayload {
     }
 }
 
+/// A vault file the snapshot left out, for the screen (P184).
+#[derive(Serialize, Debug, PartialEq, Eq, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultSkippedPayload {
+    pub path: String,
+    pub reason: String,
+}
+
 impl From<ArcaSyncReport> for SyncPayload {
     fn from(report: ArcaSyncReport) -> Self {
         Self {
@@ -155,6 +166,7 @@ impl From<ArcaSyncReport> for SyncPayload {
             secret_losers_saved: report.secret_losers_saved,
             secret_ignored: report.secret_ignored,
             secret_skipped: report.secret_skipped.into_iter().map(|s| SkippedLoginPayload { path: s.path, reason: s.reason.to_string() }).collect(),
+            vault_skipped: report.vault_skipped.into_iter().map(|s| VaultSkippedPayload { path: s.path, reason: s.reason.to_string() }).collect(),
             recovered_kept: report.recovered_kept,
             entries_skipped: report.entries_skipped,
             forged: report.forged,
@@ -1027,7 +1039,7 @@ mod tests {
     use arca_core::crypto::VaultKey;
     use arca_core::object::{ObjectId, ObjectKind};
     use std::path::PathBuf;
-    use warden_sync::arca_sync::SkippedLogin;
+    use warden_sync::arca_sync::{SkippedLogin, SkippedVaultFile};
     use warden_sync::manifest::{save_manifest, SyncManifest};
     use warden_sync::ArweaveClient;
 
@@ -2755,12 +2767,13 @@ mod tests {
         let sync = SyncPayload::from(ArcaSyncReport { snapshot_created: true, pulled: 3, merges: 1, conflicts: 2, files_changed: 4, pushed: 5, ..Default::default() });
         assert_eq!(
             serde_json::to_string(&sync).unwrap(),
-            r#"{"snapshotCreated":true,"pulled":3,"merges":1,"conflicts":2,"filesChanged":4,"pushed":5,"secretLosersSaved":0,"secretIgnored":0,"secretSkipped":[],"recoveredKept":0,"entriesSkipped":0,"forged":0,"secretFolderMissing":false,"vaultEmptied":false,"secretEmptied":false}"#
+            r#"{"snapshotCreated":true,"pulled":3,"merges":1,"conflicts":2,"filesChanged":4,"pushed":5,"secretLosersSaved":0,"secretIgnored":0,"secretSkipped":[],"vaultSkipped":[],"recoveredKept":0,"entriesSkipped":0,"forged":0,"secretFolderMissing":false,"vaultEmptied":false,"secretEmptied":false}"#
         );
         let notices = SyncPayload::from(ArcaSyncReport {
             secret_losers_saved: 1,
             secret_ignored: 2,
             secret_skipped: vec![SkippedLogin { path: "notes.txt".into(), reason: "not accepted by this device" }],
+            vault_skipped: vec![SkippedVaultFile { path: "notas/link.md".into(), reason: "symlink" }],
             recovered_kept: 3,
             entries_skipped: 4,
             forged: 5,
@@ -2771,7 +2784,7 @@ mod tests {
         });
         assert_eq!(
             serde_json::to_string(&notices).unwrap(),
-            r#"{"snapshotCreated":false,"pulled":0,"merges":0,"conflicts":0,"filesChanged":0,"pushed":0,"secretLosersSaved":1,"secretIgnored":2,"secretSkipped":[{"path":"notes.txt","reason":"not accepted by this device"}],"recoveredKept":3,"entriesSkipped":4,"forged":5,"secretFolderMissing":true,"vaultEmptied":true,"secretEmptied":true}"#
+            r#"{"snapshotCreated":false,"pulled":0,"merges":0,"conflicts":0,"filesChanged":0,"pushed":0,"secretLosersSaved":1,"secretIgnored":2,"secretSkipped":[{"path":"notes.txt","reason":"not accepted by this device"}],"vaultSkipped":[{"path":"notas/link.md","reason":"symlink"}],"recoveredKept":3,"entriesSkipped":4,"forged":5,"secretFolderMissing":true,"vaultEmptied":true,"secretEmptied":true}"#
         );
         assert_eq!(serde_json::to_string(&Enabled { needs_reload: false }).unwrap(), r#"{"needsReload":false}"#);
     }

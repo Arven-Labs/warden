@@ -5505,7 +5505,7 @@ mod tests {
 
     // ---- `/arca` (status) and `/arca sync` ----
 
-    use warden_sync::arca_sync::SkippedLogin;
+    use warden_sync::arca_sync::{SkippedLogin, SkippedVaultFile};
 
     fn mode(secret_accepted: bool) -> ArcaMode {
         ArcaMode { version: 1, enabled_at_ms: 1, hub_id: None, secret_accepted }
@@ -7791,6 +7791,30 @@ mod tests {
         let text = arca_report_lines(&report).join("\n");
         for needle in ["2 conflict(s)", "3 login conflict loser(s)", "4 login(s) from other devices", "github.bak", "5 file(s) left aside", "every vault file is gone", "no login left to send", "logins folder is gone"] {
             assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+        }
+    }
+
+    /// P184: the vault files the snapshot left out are said, with the number and each path and reason, in both languages. A cycle
+    /// with none says nothing about it.
+    #[test]
+    fn the_vault_files_left_out_of_the_backup_are_said_with_their_reason() {
+        let report = ArcaSyncReport {
+            vault_skipped: vec![
+                SkippedVaultFile { path: "notas/link.md".into(), reason: "symlink" },
+                SkippedVaultFile { path: "video.mp4".into(), reason: "file too large" },
+            ],
+            ..Default::default()
+        };
+        speak(i18n::Locale::En);
+        let text = arca_report_lines(&report).join("\n");
+        assert!(text.contains("2 vault file(s) left out of the backup: notas/link.md (symlink), video.mp4 (file too large)"), "{text}");
+        speak(i18n::Locale::PtBr);
+        let text = arca_report_lines(&report).join("\n");
+        assert!(text.contains("2 arquivo(s) do cofre ficaram de fora do backup: notas/link.md (symlink), video.mp4 (file too large)"), "{text}");
+        for locale in [i18n::Locale::En, i18n::Locale::PtBr] {
+            speak(locale);
+            let quiet = arca_report_lines(&ArcaSyncReport::default()).join("\n");
+            assert!(!quiet.contains("symlink") && quiet.lines().count() == 1, "a cycle with nothing left out says only that it is done: {quiet}");
         }
     }
 

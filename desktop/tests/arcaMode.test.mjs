@@ -17,6 +17,7 @@ const report = (over) => ({
   secretLosersSaved: 0,
   secretIgnored: 0,
   secretSkipped: [],
+  vaultSkipped: [],
   recoveredKept: 0,
   entriesSkipped: 0,
   forged: 0,
@@ -159,7 +160,7 @@ describe("what a finished cycle says", () => {
 
 describe("what a cycle says about the logins (the secret class)", () => {
   test("a clean cycle has nothing to warn about", () => {
-    assert.deepEqual(noticesOf(report({})), { counts: [], skipped: [], folderMissing: false, vaultEmptied: false, loginsEmptied: false });
+    assert.deepEqual(noticesOf(report({})), { counts: [], skipped: [], vaultSkipped: [], folderMissing: false, vaultEmptied: false, loginsEmptied: false });
   });
 
   test("an emptied class is told apart, per class: it is not a counter and does not change the sentence", () => {
@@ -231,6 +232,31 @@ describe("what a cycle says about the logins (the secret class)", () => {
       { path: "con.json", reasonKey: "arca.skipReserved", reason: "reserved name" },
       { path: "GitHub.json", reasonKey: "arca.skipCase", reason: "differs only by case from another file" },
     ]);
+  });
+
+  test("the vault files left out of the backup are listed with the arca's reason, apart from the logins", () => {
+    const r = report({
+      secretSkipped: [{ path: "notes.txt", reason: "not accepted by this device" }],
+      vaultSkipped: [
+        { path: "notas/link.md", reason: "symlink" },
+        { path: "video.mp4", reason: "file too large" },
+      ],
+    });
+    assert.deepEqual(noticesOf(r).vaultSkipped, [
+      { path: "notas/link.md", reason: "symlink" },
+      { path: "video.mp4", reason: "file too large" },
+    ]);
+    assert.deepEqual(
+      noticesOf(r).skipped.map((s) => s.path),
+      ["notes.txt"],
+      "a vault file is not listed as a login",
+    );
+    assert.equal(summaryOf(r).key, "arca.syncNothing", "it is a notice: it does not change the sentence");
+  });
+
+  test("the vault notice exists in both languages, with the number and the word vault", () => {
+    assert.match(en["arca.vaultSkippedTitle"] ?? "", /\{count\}.*vault.*left out of the backup/);
+    assert.match(ptBR["arca.vaultSkippedTitle"] ?? "", /\{count\} arquivo\(s\) do cofre ficaram de fora do backup/);
   });
 
   test("a reason the arca may add later is shown as it came, never hidden", () => {
