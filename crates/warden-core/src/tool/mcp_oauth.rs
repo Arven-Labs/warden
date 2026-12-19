@@ -296,9 +296,15 @@ impl CredentialStore for FileCredentialStore {
     }
 }
 
-/// The text of a failed login write (P198 (4)).
+/// The text of a failed login write (P198 (4)). A `NotFound` only reaches here after `write_login_atomically_with` tried every time
+/// (a swept temporary three times, or a folder that vanished): in both causes the `rename` did not happen, so the new login is not on
+/// disk, and the text says that. It does not say whether signing in again works (not read in `rmcp`). Any other error keeps its text.
 fn login_write_failure(path: &Path, err: &std::io::Error) -> String {
-    format!("failed to write {}: {err}", path.display())
+    if err.kind() == std::io::ErrorKind::NotFound {
+        format!("failed to write {}: {err}; the new login was not saved (the file or its folder disappeared while it was being written)", path.display())
+    } else {
+        format!("failed to write {}: {err}", path.display())
+    }
 }
 
 /// Writes a login so that nobody sees it half written and nobody but its owner can read it (P-36, 9a and 9b): the bytes go to a
