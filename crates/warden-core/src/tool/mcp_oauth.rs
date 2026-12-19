@@ -328,7 +328,7 @@ fn write_login_atomically_with(path: &Path, bytes: &[u8], before_swap: &mut dyn 
             let _ = std::fs::remove_file(&tmp);
         }
         match result {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound && attempt < LOGIN_WRITE_ATTEMPTS => attempt += 1,
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound && attempt < LOGIN_WRITE_ATTEMPTS => attempt += 1,
             other => return other,
         }
     }
