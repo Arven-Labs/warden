@@ -260,9 +260,9 @@ describe("the arca mode of the vault on the desktop", () => {
 
   test("an emptied vault or logins folder is warned about, in both languages", { timeout: TIMEOUT }, async () => {
     for (const [locale, button, over, warning] of [
-      ["en-US", "Sync now", { vaultEmptied: true }, /Every file of the vault is gone from this computer/],
+      ["en-US", "Sync now", { vaultEmptied: true }, /No file of the vault was accepted on this computer \(they are all gone or left out/],
       ["en-US", "Sync now", { secretEmptied: true }, /The MCP logins folder has no login left/],
-      ["pt-BR", "Sincronizar agora", { vaultEmptied: true }, /Todos os arquivos do cofre sumiram deste computador/],
+      ["pt-BR", "Sincronizar agora", { vaultEmptied: true }, /Nenhum arquivo do cofre foi aceito neste computador \(todos sumiram ou ficaram de fora/],
       ["pt-BR", "Sincronizar agora", { secretEmptied: true }, /A pasta dos logins MCP não tem mais nenhum login/],
     ]) {
       const { context, page, errors } = await openSync(() => ({ hasKey: true, on: true, pendingSend: false, hubId: HUB.id, loginsAccepted: true }), {
@@ -286,7 +286,7 @@ describe("the arca mode of the vault on the desktop", () => {
     try {
       await page.getByRole("button", { name: "Sync now", exact: true }).click();
       const title = await page.getByText("1 vault file(s) left out of the backup:").elementHandle();
-      const banner = await page.getByText(/Every file of the vault is gone from this computer/).elementHandle();
+      const banner = await page.getByText(/No file of the vault was accepted on this computer/).elementHandle();
       const button = await page.getByRole("button", { name: "Remove the vault files on purpose", exact: true }).elementHandle();
       assert.ok(title && banner && button, "the list, the banner and the button are all on screen");
       const precedes = (a, b) => a.evaluate((x, y) => Boolean(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING), b);
@@ -784,11 +784,11 @@ describe("the arca mode of the vault on the desktop", () => {
       const { context, page, calls, errors } = await openSync(ON, { arca_loop_last: () => current });
       try {
         await page.getByRole("button", { name: "Sync now", exact: true }).waitFor();
-        assert.equal(await page.getByText(/Every file of the vault is gone/).count(), 0);
+        assert.equal(await page.getByText(/No file of the vault was accepted/).count(), 0);
 
         current = loopOf({ report: { ...CLEAN_CYCLE, vaultEmptied: true } });
         await loopEvent(page, calls);
-        await page.getByText(/Every file of the vault is gone from this computer/).waitFor();
+        await page.getByText(/No file of the vault was accepted on this computer/).waitFor();
         // The same button as after "Sync now": it asks first and sends nothing.
         await page.getByRole("button", { name: "Remove the vault files on purpose", exact: true }).waitFor();
 
