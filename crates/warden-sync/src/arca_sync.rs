@@ -168,7 +168,7 @@ pub struct ArcaSyncReport {
     /// The person accepted the logins but their folder is gone: the class was left out of this cycle (nothing sent, applied or
     /// removed) and the folder was not recreated empty, which would have removed every login for the group (P-36, 9f).
     pub secret_folder_missing: bool,
-    /// Every file of the vault is gone from this computer: the arca refuses a snapshot that empties a whole class (arca#80), so the
+    /// No file of the vault was accepted on this computer (each is gone or was skipped): the arca refuses a snapshot that empties a whole class (arca#80), so the
     /// vault was left out of this cycle (nothing sent, applied or removed) until the files are back or the person confirms the
     /// removal (`arca_sync_allowing_empty`), which sends it to the group.
     pub vault_emptied: bool,
