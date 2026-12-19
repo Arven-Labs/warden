@@ -435,6 +435,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("arca.sync_losers", "{count} perdedor(es) de conflito de login guardado(s) em texto claro em arca-conflicts/ (liste e apague no desktop)"),
     ("arca.sync_ignored", "{count} login(s) de outros dispositivos não foram aplicados aqui"),
     ("arca.sync_skipped", "fora do ciclo, ainda no disco e nunca enviados: {files}"),
+    ("arca.sync_vault_skipped", "{count} arquivo(s) do cofre ficaram de fora do backup: {files}"),
+    ("arca.sync_vault_skipped_more", "... e mais {count} arquivo(s)"),
     ("arca.sync_kept", "{count} arquivo(s) deixados de lado por uma atualização interrompida (liste e apague no desktop)"),
     ("arca.sync_entries_skipped", "{count} arquivo(s) de outros dispositivos não foram aplicados aqui: o nome tem caracteres que podem disfarçar um nome de arquivo (como uma marca invisível ou uma inversão de direção). Nada se perdeu. Este aviso some quando o dispositivo que os tem sincronizar de novo com esta versão; se esse dispositivo foi perdido ou revogado, o aviso fica, e não há o que consertar aqui"),
     ("arca.sync_forged", "o hub guarda {count} objeto(s) que este cofre não abre (de outro cofre, de uma versão antiga ou forjados). Eles são ignorados e nada se perdeu. Não há o que consertar aqui"),
