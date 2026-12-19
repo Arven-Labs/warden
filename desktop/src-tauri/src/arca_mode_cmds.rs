@@ -253,8 +253,9 @@ pub struct NotClearedPayload {
 impl std::fmt::Debug for NotClearedPayload {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // without `..`: a new field in the struct is a compile error here, not a silent omission
-        let NotClearedPayload { id: _, reason } = self;
-        f.debug_struct("NotClearedPayload").field("id", &REDACTED).field("reason", reason).finish()
+        let NotClearedPayload { id, reason } = self;
+        let hidden: &dyn std::fmt::Debug = if id.starts_with("secret/") { &REDACTED } else { id };
+        f.debug_struct("NotClearedPayload").field("id", hidden).field("reason", reason).finish()
     }
 }
 
