@@ -817,6 +817,7 @@ describe("the arca mode of the vault on the desktop", () => {
         current = loopOf({}, Date.now() + 120_000);
         await loopEvent(page, calls);
         await page.getByText("1 vault file(s) left out of the backup:").waitFor({ state: "detached" });
+        await page.getByRole("button", { name: "Sync now", exact: true }).waitFor(); // the section is still alive, not unmounted
         assert.deepEqual(errors, [], "the page raised no error");
       } finally {
         await context.close();

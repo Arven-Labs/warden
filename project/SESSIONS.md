@@ -6,6 +6,17 @@
 
 ---
 
+### 2026-12-19 (7) — P200: o ciclo automático lista o arquivo do cofre pulado quando é a única novidade (warden#583, este PR)
+
+- **Pedido**: "pega o P200" (o item mais barato, sem texto novo). O item vinha de leitura do revisor do #580 ("provável"), então a etapa 0 foi um teste que o reproduzisse.
+- **Feito**: `hasNotice` em `desktop/src/lib/arcaMode.ts:90` inclui `notices.vaultSkipped.length > 0` (uma condição). Testes: unitário `a cycle whose only news is a vault file left out still has something to say…` (`desktop/tests/arcaMode.test.mjs`), e2e `a vault file the automatic cycle left out is listed by itself…` (`desktop/e2e/arca-mode.test.mjs`, com a premissa de que a lista não existe antes do ciclo e a seção ainda viva depois do `detached`), e o caso `vaultSkipped` no laço "every kind of notice counts".
+- **Provas (CI)**: reproduzido em `3e10e3a`: unitário (`Frontend (desktop)`, run `50543334262`) caiu por asserção, `the file left out reaches the screen`, `expected: 1`; e2e (`Desktop E2E`, run `50543334255`) passou a premissa e deu timeout esperando `1 vault file(s) left out of the backup:`. Verde em `1f243ac` (correção; `CI`, `Desktop E2E` e `CI Private Files`). Os reforços do revisor (laço e `Sync now` depois do `detached`) são caracterização, verdes de primeira, e entraram depois: o CI do head final está lido no corpo do PR. Não conto o teste do laço entre os que caíram.
+- **Causa**: confirmada a descrita no item (era "lido, não reproduzido"): o ciclo automático só chega à tela por `loopView`, e ele descartava `notices` quando só havia `vaultSkipped`. O erro previsto bate com o medido (asserção no unitário, timeout no e2e).
+- **Revisão**: `adversarial-reviewer` em `1f243ac`: sem crítico. Confirmou por leitura que o backend manda `vaultSkippedMore > 0` só com 20 listados (`vault_skipped_shown`, `arca_sync.rs:123-126`), que `loopView` só tem o consumidor `ArcaModeSection.tsx:577` e que não há toast, badge nem notificação. Sugestões 5 e 6 aplicadas; limites 3 e 4 no PENDING (P200 a e c). O delta depois da revisão (testes de reforço e registro) NÃO foi relido por um revisor.
+- **Sem mutações rodadas**: previstas por leitura do revisor e não rodadas: `hasNotice = notices !== null` cai no `deepEqual` do ciclo limpo e em `a clean cycle says nothing`; `> 1` cai no teste novo.
+- **Não verificado**: nada compilado na VM; o efeito visual não foi visto; um ciclo automático sem varredura (limite a) não foi observado, só lido.
+- **Próximo (fonte lida: PENDING P201)**: P201 (CLI e celular dizem "sumiram"; pede redação do dono, e o celular pede lista na ponte).
+
 ### 2026-12-19 (6) — P199 (1): a faixa do cofre esvaziado deixa de dizer que os arquivos "sumiram" (desktop; warden#582, este PR)
 
 - **Pedido**: "P199 (1): a redação da faixa". O dono escolheu, por pergunta com opções reais: **faixa única neutra**; sem a repetição de "sincronizando"; **só o desktop** (CLI e celular viram o P201). Depois da revisão: **"Este ciclo não removeu nada…"** no lugar de "Nada foi removido…" e **"cada um sumiu ou ficou de fora"** no lugar de "todos sumiram ou ficaram de fora".
