@@ -67,15 +67,24 @@ const VAULT_EMPTIED_REFUSAL: &str = concat!(
 /// of the operating system follows it. Nothing was written. It has no path: the error is the OS message only.
 const VAULT_UNREADABLE_REFUSAL: &str = "the vault folder cannot be read, and the newest manifest in this device's store lists vault files, so no new key epoch was published. Check that the disk or mount point the folder lives on is mounted and that this program may read it, then try again: ";
 
-/// What `Debug` shows instead of a sensitive field of a `secret` item (P192 g, arca#515).
+/// What `Debug` shows instead of a sensitive field of a `secret` item (P192 g, arca#515; P197).
 const REDACTED: &str = "<redacted>";
 
-/// A file of the logins folder that the snapshot left out, and why (the arca's own reason text).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A file of the logins folder that the snapshot left out, and why (the arca's own reason text). The `Debug` hides `path`
+/// (a login's file name or folder; P197) and keeps the reason.
+#[derive(Clone, PartialEq, Eq)]
 pub struct SkippedLogin {
     /// Relative to the logins folder, `/` as separator. Escaped for display (`display_name`): not a key.
     pub path: String,
     pub reason: &'static str,
+}
+
+impl std::fmt::Debug for SkippedLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // without `..`: a new field in the struct is a compile error here, not a silent omission
+        let SkippedLogin { path: _, reason } = self;
+        f.debug_struct("SkippedLogin").field("path", &REDACTED).field("reason", reason).finish()
+    }
 }
 
 /// How many blobs of the hub copy one `arca_verify` round reads whole. Fixed until the real cost on a big vault is measured.
@@ -189,13 +198,29 @@ pub enum NotCleared {
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// What deleting conflict copies or kept files did. It carries no class field and serves both `config`/`secret` conflict copies
+/// and kept files of any class; in the `Gone` branch the id is whatever the caller asked for. So the `Debug` hides every id in
+/// `not_removed` (it may be a login's path; P197) and keeps the counts and the reasons.
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct LosersCleared {
     pub removed: usize,
     /// Each id asked for that was not deleted, with why. An id that is not in the list is `Gone`.
     pub not_removed: Vec<(String, NotCleared)>,
     /// Work files (`.tmp-*`) the arca could neither give back nor delete: they may hold a login and the list does not show them.
     pub kept_tmp: usize,
+}
+
+impl std::fmt::Debug for LosersCleared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // without `..`: a new field in the struct is a compile error here, not a silent omission
+        let LosersCleared { removed, not_removed, kept_tmp } = self;
+        let not_removed: Vec<(&str, &NotCleared)> = not_removed.iter().map(|(_, why)| (REDACTED, why)).collect();
+        f.debug_struct("LosersCleared")
+            .field("removed", removed)
+            .field("not_removed", &not_removed)
+            .field("kept_tmp", kept_tmp)
+            .finish()
+    }
 }
 
 /// A file the arca set aside when it could not give an original back (`.arca-kept-<hex>`), as the screen sees it. It is a file of
@@ -2164,6 +2189,65 @@ mod tests {
             }
             if !text.contains(&format!("class: {class:?}")) || !text.contains("edited: false") {
                 wrong.push(format!("{class:?}: falta class/edited: {text}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// P197: the path of a skipped login is a login's file name (the screen shows it on purpose); a stray `{:?}` must not
+    /// print it, in `SkippedLogin` nor through `ArcaSyncReport`, while the reason and the report's counts stay.
+    #[test]
+    fn debug_of_a_skipped_login_hides_the_path_always_and_the_report_hides_its_paths() {
+        let mut wrong: Vec<String> = Vec::new();
+        for (path, needle) in [("oauth/token-github.json", "token-github"), ("plain.json", "plain.json")] {
+            let login = SkippedLogin { path: path.into(), reason: "not a login" };
+            let text = format!("{login:?}");
+            if text.contains(needle) {
+                wrong.push(format!("SkippedLogin: path {path:?} printed: {text}"));
+            }
+            for must in ["path: \"<redacted>\"", "reason: \"not a login\""] {
+                if !text.contains(must) {
+                    wrong.push(format!("SkippedLogin: missing {must:?}: {text}"));
+                }
+            }
+            let report = ArcaSyncReport { secret_skipped: vec![login], pulled: 2, ..Default::default() };
+            let text = format!("{report:?}");
+            if text.contains(needle) {
+                wrong.push(format!("ArcaSyncReport: path {path:?} printed: {text}"));
+            }
+            for must in ["pulled: 2", "reason: \"not a login\""] {
+                if !text.contains(must) {
+                    wrong.push(format!("ArcaSyncReport: missing {must:?}: {text}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// P197: `LosersCleared` has no class field and comes from clearing conflict copies (`config`/`secret`) and kept files
+    /// (any class); in the `Gone` branch the id is whatever the caller asked for. So `Debug` hides every id and keeps the
+    /// counts and the reasons.
+    #[test]
+    fn debug_of_losers_cleared_hides_every_id_and_keeps_the_counts_and_reasons() {
+        let cleared = LosersCleared {
+            removed: 2,
+            not_removed: vec![
+                ("secret/github.json.conflito-dev-a-0011223344556677".into(), NotCleared::Edited),
+                ("config/settings.toml.conflito-dev-b-0011223344556677".into(), NotCleared::Gone),
+                ("token-slack.json".into(), NotCleared::Failed),
+            ],
+            kept_tmp: 3,
+        };
+        let text = format!("{cleared:?}");
+        let mut wrong: Vec<String> = Vec::new();
+        for leaked in ["github.json", "settings.toml", "secret/", "config/", "token-slack.json"] {
+            if text.contains(leaked) {
+                wrong.push(format!("LosersCleared: {leaked:?} printed: {text}"));
+            }
+        }
+        for must in ["removed: 2", "kept_tmp: 3", "(\"<redacted>\", Edited)", "(\"<redacted>\", Gone)", "(\"<redacted>\", Failed)"] {
+            if !text.contains(must) {
+                wrong.push(format!("LosersCleared: missing {must:?}: {text}"));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");

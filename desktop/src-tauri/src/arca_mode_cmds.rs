@@ -19,6 +19,9 @@ use warden_sync::SyncEngine;
 use crate::remote_cmds::DEVICE_NAME;
 use crate::AppState;
 
+/// What `Debug` shows instead of a sensitive field of a `secret` payload (P197).
+const REDACTED: &str = "<redacted>";
+
 /// What the screen needs to decide which buttons to show.
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -123,12 +126,21 @@ pub struct SyncPayload {
     pub secret_emptied: bool,
 }
 
-/// A local login file the cycle did not send, and why (the arca's own words; the screen translates the ones it knows).
-#[derive(Serialize, Debug, PartialEq, Eq, Clone)]
+/// A local login file the cycle did not send, and why (the arca's own words; the screen translates the ones it knows). The
+/// `Debug` hides `path` (a login's file name; P197) and keeps the reason.
+#[derive(Serialize, PartialEq, Eq, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SkippedLoginPayload {
     pub path: String,
     pub reason: String,
+}
+
+impl std::fmt::Debug for SkippedLoginPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // without `..`: a new field in the struct is a compile error here, not a silent omission
+        let SkippedLoginPayload { path: _, reason } = self;
+        f.debug_struct("SkippedLoginPayload").field("path", &REDACTED).field("reason", reason).finish()
+    }
 }
 
 impl From<ArcaSyncReport> for SyncPayload {
@@ -182,8 +194,9 @@ pub async fn run_sync_allowing_empty_and_adopt(engine: &SyncEngine, runner: &Syn
 }
 
 /// A copy of a conflict's loser as the screen gets it: the file name, the device, the size and the date, never the text (a login in
-/// clear text) nor the absolute path. `id` is only meant to be handed back to `arca_losers_clear`.
-#[derive(Serialize, Debug, PartialEq, Eq, Clone)]
+/// clear text) nor the absolute path. `id` is only meant to be handed back to `arca_losers_clear`. The `Debug` hides `id`, `path`
+/// and `sha_prefix` unless `class` is `config` or `vault` (so a `secret` copy, or any unknown class, fail-closed; P197).
+#[derive(Serialize, PartialEq, Eq, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct LoserPayload {
     pub id: String,
@@ -194,6 +207,28 @@ pub struct LoserPayload {
     pub edited: bool,
     pub size_bytes: Option<u64>,
     pub modified_at_ms: Option<u64>,
+}
+
+impl std::fmt::Debug for LoserPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // without `..`: a new field in the struct is a compile error here, not a silent omission
+        let LoserPayload { id, class, path, device, sha_prefix, edited, size_bytes, modified_at_ms } = self;
+        // hide unless the class is one of the known public ones (fail-closed for anything else; P197)
+        let secret = !matches!(*class, "config" | "vault");
+        let id: &dyn std::fmt::Debug = if secret { &REDACTED } else { id };
+        let path: &dyn std::fmt::Debug = if secret { &REDACTED } else { path };
+        let sha_prefix: &dyn std::fmt::Debug = if secret { &REDACTED } else { sha_prefix };
+        f.debug_struct("LoserPayload")
+            .field("id", id)
+            .field("class", class)
+            .field("path", path)
+            .field("device", device)
+            .field("sha_prefix", sha_prefix)
+            .field("edited", edited)
+            .field("size_bytes", size_bytes)
+            .field("modified_at_ms", modified_at_ms)
+            .finish()
+    }
 }
 
 impl From<LoserItem> for LoserPayload {
@@ -207,10 +242,20 @@ impl From<LoserItem> for LoserPayload {
     }
 }
 
-#[derive(Serialize, Debug, PartialEq, Eq, Clone)]
+/// Why a conflict copy or kept file was not deleted. Like `LosersCleared`, it carries no class and the `Gone` branch copies a
+/// caller id, so the `Debug` hides `id` always (it may be a login's path; P197) and keeps the reason.
+#[derive(Serialize, PartialEq, Eq, Clone)]
 pub struct NotClearedPayload {
     pub id: String,
     pub reason: &'static str,
+}
+
+impl std::fmt::Debug for NotClearedPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // without `..`: a new field in the struct is a compile error here, not a silent omission
+        let NotClearedPayload { id: _, reason } = self;
+        f.debug_struct("NotClearedPayload").field("id", &REDACTED).field("reason", reason).finish()
+    }
 }
 
 /// What deleting copies did, for the screen.
@@ -249,8 +294,9 @@ pub async fn losers_clear(engine: &SyncEngine, ids: &[String]) -> Result<ClearPa
 
 /// A file the arca set aside when it could not give an original back (`.arca-kept-*`), as the screen gets it: the class, the folder
 /// (relative to the class's folder), the size and the date, never the content (it may be a login in clear text) nor the absolute
-/// path. `id` is only meant to be handed back to `arca_kept_clear`.
-#[derive(Serialize, Debug, PartialEq, Eq, Clone)]
+/// path. `id` is only meant to be handed back to `arca_kept_clear`. The `Debug` hides `id`, `folder` and `sha_prefix` unless
+/// `class` is `config` or `vault` (so a `secret` file, or any unknown class, fail-closed; P197).
+#[derive(Serialize, PartialEq, Eq, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct KeptPayload {
     pub id: String,
@@ -260,6 +306,27 @@ pub struct KeptPayload {
     pub edited: bool,
     pub size_bytes: Option<u64>,
     pub modified_at_ms: Option<u64>,
+}
+
+impl std::fmt::Debug for KeptPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // without `..`: a new field in the struct is a compile error here, not a silent omission
+        let KeptPayload { id, class, folder, sha_prefix, edited, size_bytes, modified_at_ms } = self;
+        // hide unless the class is one of the known public ones (fail-closed for anything else; P197)
+        let secret = !matches!(*class, "config" | "vault");
+        let id: &dyn std::fmt::Debug = if secret { &REDACTED } else { id };
+        let folder: &dyn std::fmt::Debug = if secret { &REDACTED } else { folder };
+        let sha_prefix: &dyn std::fmt::Debug = if secret { &REDACTED } else { sha_prefix };
+        f.debug_struct("KeptPayload")
+            .field("id", id)
+            .field("class", class)
+            .field("folder", folder)
+            .field("sha_prefix", sha_prefix)
+            .field("edited", edited)
+            .field("size_bytes", size_bytes)
+            .field("modified_at_ms", modified_at_ms)
+            .finish()
+    }
 }
 
 impl From<KeptItem> for KeptPayload {
@@ -2416,6 +2483,120 @@ mod tests {
         }
     }
 
+    /// P197: the `Debug` of a conflict copy's payload hides `id`, `path` and `sha_prefix` unless `class` is a known public
+    /// one (`config` or `vault`): a `secret` copy, or any unknown class, stays hidden (fail-closed). The first two fields carry
+    /// the login's file name, the last is 8 bytes of the clear text's sha256.
+    #[test]
+    fn debug_of_a_loser_payload_hides_the_path_and_hash_unless_the_class_is_public() {
+        let mut wrong: Vec<String> = Vec::new();
+        for (label, name, hidden) in [("secret", "secret", true), ("config", "config", false), ("vault", "vault", false), ("unknown class", "other", true)] {
+            let payload = LoserPayload {
+                id: format!("{name}/github.json.conflito-dev-a-0011223344556677"),
+                class: name,
+                path: "github.json".to_string(),
+                device: "dev-a".to_string(),
+                sha_prefix: "0011223344556677".to_string(),
+                edited: false,
+                size_bytes: Some(10),
+                modified_at_ms: Some(5),
+            };
+            let text = format!("{payload:?}");
+            for (what, shown) in [
+                ("id", format!("id: {:?}", payload.id)),
+                ("path", format!("path: {:?}", payload.path)),
+                ("sha_prefix", "sha_prefix: \"0011223344556677\"".to_string()),
+            ] {
+                if hidden && text.contains(&shown) {
+                    wrong.push(format!("{label}: {what} printed while hidden: {text}"));
+                } else if !hidden && !text.contains(&shown) {
+                    wrong.push(format!("{label}: {what} missing: {text}"));
+                }
+            }
+            if hidden {
+                for must in ["id: \"<redacted>\"", "path: \"<redacted>\"", "sha_prefix: \"<redacted>\""] {
+                    if !text.contains(must) {
+                        wrong.push(format!("{label}: missing {must:?}: {text}"));
+                    }
+                }
+            }
+            for must in [
+                format!("class: \"{name}\""),
+                "device: \"dev-a\"".to_string(),
+                "edited: false".to_string(),
+                "size_bytes: Some(10)".to_string(),
+                "modified_at_ms: Some(5)".to_string(),
+            ] {
+                if !text.contains(&must) {
+                    wrong.push(format!("{label}: missing {must:?}: {text}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// P197: `NotClearedPayload`/`ClearPayload` hide every id (no class field; a `Gone` id is whatever the caller asked for),
+    /// and `SkippedLoginPayload`/`SyncPayload` hide every login path; reasons and counts stay.
+    #[test]
+    fn debug_of_cleared_and_skipped_payloads_hides_the_ids_and_paths() {
+        let mut wrong: Vec<String> = Vec::new();
+        let ids = [
+            "secret/github.json.conflito-dev-a-0011223344556677",
+            "config/settings.toml.conflito-dev-b-0011223344556677",
+            "token-slack.json",
+        ];
+        let not_cleared: Vec<NotClearedPayload> = ids.iter().map(|id| NotClearedPayload { id: (*id).into(), reason: "edited" }).collect();
+        for (id, item) in ids.iter().copied().zip(&not_cleared) {
+            let text = format!("{item:?}");
+            if text.contains(id) {
+                wrong.push(format!("NotClearedPayload: id {id:?} printed: {text}"));
+            }
+            for must in ["id: \"<redacted>\"", "reason: \"edited\""] {
+                if !text.contains(must) {
+                    wrong.push(format!("NotClearedPayload: missing {must:?}: {text}"));
+                }
+            }
+        }
+        let clear = ClearPayload { removed: 1, skipped: not_cleared, kept_tmp: 2 };
+        let text = format!("{clear:?}");
+        for id in ids {
+            if text.contains(id) {
+                wrong.push(format!("ClearPayload: id {id:?} printed: {text}"));
+            }
+        }
+        for must in ["removed: 1", "kept_tmp: 2", "id: \"<redacted>\""] {
+            if !text.contains(must) {
+                wrong.push(format!("ClearPayload: missing {must:?}: {text}"));
+            }
+        }
+        for path in ["oauth/token-github.json", "plain.json"] {
+            let skipped = SkippedLoginPayload { path: path.into(), reason: "not a login".to_string() };
+            let text = format!("{skipped:?}");
+            if text.contains(path) {
+                wrong.push(format!("SkippedLoginPayload: path {path:?} printed: {text}"));
+            }
+            for must in ["path: \"<redacted>\"", "reason: \"not a login\""] {
+                if !text.contains(must) {
+                    wrong.push(format!("SkippedLoginPayload: missing {must:?}: {text}"));
+                }
+            }
+            let sync = SyncPayload::from(ArcaSyncReport {
+                pulled: 3,
+                secret_skipped: vec![SkippedLogin { path: path.into(), reason: "not a login" }],
+                ..Default::default()
+            });
+            let text = format!("{sync:?}");
+            if text.contains(path) {
+                wrong.push(format!("SyncPayload: path {path:?} printed: {text}"));
+            }
+            for must in ["pulled: 3", "path: \"<redacted>\"", "reason: \"not a login\""] {
+                if !text.contains(must) {
+                    wrong.push(format!("SyncPayload: missing {must:?}: {text}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     #[test]
     fn what_deleting_did_reaches_the_screen_with_a_reason_for_each_copy_that_stayed() {
         let cleared = LosersCleared {
@@ -2478,6 +2659,55 @@ mod tests {
         for (class, name) in [(Class::Config, "config"), (Class::Secret, "secret"), (Class::Vault, "vault")] {
             assert_eq!(KeptPayload::from(kept(|i| i.class = class)).class, name);
         }
+    }
+
+    /// P197: the `Debug` of a kept file's payload hides `id`, `folder` and `sha_prefix` unless `class` is a known public one
+    /// (`config` or `vault`): a `secret` file, or any unknown class, stays hidden (fail-closed). `id` and `folder` carry the
+    /// login's folder path, and `id` also the hash prefix.
+    #[test]
+    fn debug_of_a_kept_payload_hides_the_folder_and_hash_unless_the_class_is_public() {
+        let mut wrong: Vec<String> = Vec::new();
+        for (label, name, hidden) in [("secret", "secret", true), ("config", "config", false), ("vault", "vault", false), ("unknown class", "other", true)] {
+            let payload = KeptPayload {
+                id: format!("{name}/notes/.arca-kept-0011223344556677"),
+                class: name,
+                folder: "token-github".to_string(),
+                sha_prefix: "0011223344556677".to_string(),
+                edited: false,
+                size_bytes: Some(10),
+                modified_at_ms: Some(5),
+            };
+            let text = format!("{payload:?}");
+            for (what, shown) in [
+                ("id", format!("id: {:?}", payload.id)),
+                ("folder", format!("folder: {:?}", payload.folder)),
+                ("sha_prefix", "sha_prefix: \"0011223344556677\"".to_string()),
+            ] {
+                if hidden && text.contains(&shown) {
+                    wrong.push(format!("{label}: {what} printed while hidden: {text}"));
+                } else if !hidden && !text.contains(&shown) {
+                    wrong.push(format!("{label}: {what} missing: {text}"));
+                }
+            }
+            if hidden {
+                for must in ["id: \"<redacted>\"", "folder: \"<redacted>\"", "sha_prefix: \"<redacted>\""] {
+                    if !text.contains(must) {
+                        wrong.push(format!("{label}: missing {must:?}: {text}"));
+                    }
+                }
+            }
+            for must in [
+                format!("class: \"{name}\""),
+                "edited: false".to_string(),
+                "size_bytes: Some(10)".to_string(),
+                "modified_at_ms: Some(5)".to_string(),
+            ] {
+                if !text.contains(&must) {
+                    wrong.push(format!("{label}: missing {must:?}: {text}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[tokio::test]
