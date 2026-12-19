@@ -7802,6 +7802,31 @@ mod tests {
         }
     }
 
+    /// P201: the "no file of the vault was accepted" line says "see the list above", so it comes right after the vault list (and its
+    /// "more" line), never after the logins or the other lines, and it says only what holds: no VAULT file was removed on the other devices.
+    #[test]
+    fn the_no_vault_file_accepted_line_follows_the_vault_list_and_says_only_what_holds() {
+        const EN: &str = "No file of the vault was accepted on this computer (each one is gone or was left out; see the list above, if any), so the vault was left out of this cycle. This cycle removed no vault file on your other devices. Restore or fix the files, or confirm the removal on the desktop";
+        const PT: &str = "Nenhum arquivo do cofre foi aceito neste computador (cada um sumiu ou ficou de fora; veja a lista acima, se houver), então o cofre ficou fora deste ciclo. Este ciclo não removeu nenhum arquivo do cofre nos seus outros dispositivos. Restaure ou corrija os arquivos, ou confirme a remoção no desktop";
+        let report = |n: usize| ArcaSyncReport {
+            secret_skipped: vec![SkippedLogin { path: "github.bak".into(), reason: "not accepted by this device" }],
+            vault_skipped: (0..n).map(|i| SkippedVaultFile { path: format!("f{i}.md"), reason: "symlink" }).collect(),
+            recovered_kept: 5,
+            forged: 2,
+            vault_emptied: true,
+            ..Default::default()
+        };
+        for (locale, line) in [(i18n::Locale::En, EN), (i18n::Locale::PtBr, PT)] {
+            speak(locale);
+            for (n, lines_after_list) in [(1, 1), (25, 2)] {
+                let lines = arca_report_lines(&report(n));
+                assert!(lines.iter().any(|l| l.contains("github.bak")), "premise: the login list is on the screen too: {lines:#?}");
+                let list = lines.iter().position(|l| l.contains("f0.md (symlink)")).expect("premise: the vault list is on the screen");
+                assert_eq!(lines.get(list + lines_after_list).map(String::as_str), Some(line), "n={n}: {lines:#?}");
+            }
+        }
+    }
+
     /// P184: the vault files the snapshot left out are said, with the number and each path and reason, in both languages. A cycle
     /// with none says nothing about it.
     #[test]
