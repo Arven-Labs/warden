@@ -1995,11 +1995,21 @@ async fn the_arcas_own_work_files_in_the_logins_folder_neither_stop_the_cycle_no
     b.engine.arca_enable(false, 3).await.unwrap();
     b.engine.arca_sync(&hub.store("dev-b"), 4).await.unwrap();
     assert_eq!(logins(&b), map(&[("github.json", "token")]), "only the login travelled");
-    // P198 (2): since arca `870c102` (P-44 (5), arca#685) the `recover` of each cycle sweeps a `.tmp-<16 hex>` left in the folder, so
-    // that one is gone after the cycle; the arca's other work files (`.arca-kept-*`, `.arca-new-*`, `.arca-old-*`) stay where they were.
-    let left = logins(&a);
-    assert!(!left.contains_key(".tmp-0123456789abcdef"), "the swept temporary is gone: {:?}", left.keys().collect::<Vec<_>>());
-    assert_eq!(left.len(), 1 + work_files.len() - 1, "the other work files stay where they were: {:?}", left.keys().collect::<Vec<_>>());
+    // P198 (2): in the pinned `870c102` (the sweep is from arca#685) the `recover` of each cycle runs BEFORE the snapshot and sweeps a
+    // `.tmp-<16 hex>` left in the folder, so for that one name "does not travel" now holds because it is gone, not because the scan
+    // skips it; that the snapshot skips it is proved by `turning_the_mode_on_with_a_work_file_of_the_arca_in_the_logins_folder_does_not_send_it`
+    // (`arca_enable` does not run `recover`). A `.tmp` written between the `recover` and the snapshot has no cycle-level test (limit, P198).
+    // The arca's other work files stay where they were, with their contents.
+    assert_eq!(
+        logins(&a),
+        map(&[
+            ("github.json", "token"),
+            (".arca-kept-0123456789abcdef", "left behind"),
+            (".arca-new-3", "left behind"),
+            (".arca-old-7", "left behind"),
+        ]),
+        "the swept temporary is gone and the other work files stay where they were"
+    );
 }
 
 #[cfg(unix)]

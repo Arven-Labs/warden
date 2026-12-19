@@ -307,8 +307,8 @@ fn write_login_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// `write_login_atomically` with a hook that runs after the temporary file is complete on disk and before the `rename`: a test seam
 /// that lets a test do what the arca's `recover` does (delete a `.tmp-<16 hex>` it finds), at the exact point where it hurts.
 ///
-/// From the arca that brings the sweep of orphans (P-44 (5), `remove_orphan_temporaries` in `journal.rs`; **absent from the pinned
-/// `rev` `2db0b11`**, so today this retry never fires in production), `recover` deletes a regular `.tmp-<16 hex>` under a linked root
+/// From the arca that brings the sweep of orphans (P-44 (5), `remove_orphan_temporaries` in `journal.rs`; **in the pinned `rev`
+/// `870c102` since P198 (2), warden#579** (it was absent from `2db0b11`), so this retry can fire in production), `recover` deletes a regular `.tmp-<16 hex>` under a linked root
 /// and does not take any lock this code holds, so it can remove the temporary between the `sync_all` and the `rename`; the `rename`
 /// then fails with `NotFound` and the login would be lost.
 /// That one error is answered by writing again with a new temporary name, up to `LOGIN_WRITE_ATTEMPTS` times in all. **This makes the
