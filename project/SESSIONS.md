@@ -6,7 +6,7 @@
 
 ---
 
-### 2026-12-19 (7) — P200: o ciclo automático lista o arquivo do cofre pulado quando é a única novidade (warden#583, este PR)
+### 2026-12-19 (8) — P200: o ciclo automático lista o arquivo do cofre pulado quando é a única novidade (warden#583, este PR)
 
 - **Pedido**: "pega o P200" (o item mais barato, sem texto novo). O item vinha de leitura do revisor do #580 ("provável"), então a etapa 0 foi um teste que o reproduzisse.
 - **Feito**: `hasNotice` em `desktop/src/lib/arcaMode.ts:90` inclui `notices.vaultSkipped.length > 0` (uma condição). Testes: unitário `a cycle whose only news is a vault file left out still has something to say…` (`desktop/tests/arcaMode.test.mjs`), e2e `a vault file the automatic cycle left out is listed by itself…` (`desktop/e2e/arca-mode.test.mjs`, com a premissa de que a lista não existe antes do ciclo e a seção ainda viva depois do `detached`), e o caso `vaultSkipped` no laço "every kind of notice counts".
@@ -16,6 +16,15 @@
 - **Sem mutações rodadas**: previstas por leitura do revisor e não rodadas: `hasNotice = notices !== null` cai no `deepEqual` do ciclo limpo e em `a clean cycle says nothing`; `> 1` cai no teste novo.
 - **Não verificado**: nada compilado na VM; o efeito visual não foi visto; um ciclo automático sem varredura (limite a) não foi observado, só lido.
 - **Próximo (fonte lida: PENDING P201)**: P201 (CLI e celular dizem "sumiram"; pede redação do dono, e o celular pede lista na ponte).
+
+### 2026-12-19 (7) — P198 (4): o erro final da escrita de credenciais diz que as credenciais novas não foram salvas (`NotFound` depois das tentativas; warden#581, este PR)
+
+- **Pedido**: o dono escolheu o item "O texto final do erro da escrita do login (P198 (4))" entre os abertos; as redações foram perguntas com opções reais (§3 Etapa A), duas vezes.
+- **Feito**: `crates/warden-core/src/tool/mcp_oauth.rs`: `login_write_failure(path, err)` (usada em `FileCredentialStore::save`) acrescenta, só para `NotFound`, "; the new credentials were not saved (a temporary file next to it, or its folder, disappeared while it was being written)"; os outros erros mantêm o texto. Docstring diz as causas (temporário varrido, pasta sumida, `create_private_dir` sem retentativa) e o limite do NFS.
+- **Provas**: vermelho em `ad391b0` (run `50537547103`): só `a_not_found_after_every_attempt_says_the_new_login_was_not_saved` caiu, por asserção do texto inteiro (esqueleto devolvia o texto de hoje); os outros 2 testes passaram de primeira (caracterização, não contam entre os que caíram). Verde em `3ca53a0` (run `50539595527`, 7 checks, `Frontend` pulado por `on.paths`), com os 4 testes do arquivo vistos `ok` no log: o texto do `NotFound`, "outros erros mantêm o texto", `save` com um diretório no lugar do login (texto antigo) e **`save_in_a_folder_that_is_gone_says_the_new_credentials_were_not_saved`** (Linux, `/proc/self/fd/<fd>` de uma pasta aberta e removida: `create_private_dir` passa e o `open` dá `ENOENT` nas 3 tentativas), que prova a fiação do `NotFound` por `save`. O `38b0971` (1ª redação) teve o CI cancelado pelo push seguinte e não foi lido.
+- **Revisão**: `adversarial-reviewer` (diff em `38b0971`, leu o `rmcp` 3.16.0): sem crítico; I1 ("the file" aponta para o login), I2 (`save` não é só login) e I3 (teste de fiação fraco, docstring falso) aplicados depois de nova pergunta ao dono (escolheu "credentials + temporary file"). O delta depois dele (`3ca53a0`) NÃO foi relido por um revisor.
+- **Não feito/limites**: sem mutações (mudança só de texto): a mutação "`save` volta ao `format!` antigo" cai no teste Linux, por leitura, não rodada; nada compilado na VM; limites de texto em PENDING P198 (4).
+- **Próximo (fonte lida: PENDING P198)**: o texto do `Io` da varredura em `engine_failure` (P198 (2)), decisão do dono sobre as redações.
 
 ### 2026-12-19 (6) — P199 (1): a faixa do cofre esvaziado deixa de dizer que os arquivos "sumiram" (desktop; warden#582, este PR)
 
