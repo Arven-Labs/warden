@@ -315,7 +315,7 @@ impl std::fmt::Debug for KeptPayload {
         // hide unless the class is one of the known public ones (fail-closed for anything else; P197)
         let secret = !matches!(*class, "config" | "vault");
         let id: &dyn std::fmt::Debug = if secret { &REDACTED } else { id };
-        let folder: &dyn std::fmt::Debug = if secret { &REDACTED } else { folder };
+        let folder: &dyn std::fmt::Debug = folder;
         let sha_prefix: &dyn std::fmt::Debug = if secret { &REDACTED } else { sha_prefix };
         f.debug_struct("KeptPayload")
             .field("id", id)
