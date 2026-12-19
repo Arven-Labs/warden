@@ -336,7 +336,7 @@ fn write_login_atomically_with(path: &Path, bytes: &[u8], before_swap: &mut dyn 
 
 /// At most this many attempts at one login write are made when the temporary file is swept before the `rename` (see `write_login_atomically_with`).
 /// Three is my choice, not a measured value.
-const LOGIN_WRITE_ATTEMPTS: u32 = 3;
+const LOGIN_WRITE_ATTEMPTS: u32 = 4;
 
 fn write_then_swap(tmp: &Path, path: &Path, bytes: &[u8], before_swap: &mut dyn FnMut(&Path)) -> std::io::Result<()> {
     use std::io::Write;
