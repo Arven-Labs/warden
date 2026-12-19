@@ -320,8 +320,8 @@ fn write_login_atomically_with(path: &Path, bytes: &[u8], before_swap: &mut dyn 
     let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     create_private_dir(parent)?;
     let mut attempt = 1;
+    let tmp = parent.join(temp_login_name());
     loop {
-        let tmp = parent.join(temp_login_name());
         let result = write_then_swap(&tmp, path, bytes, before_swap);
         if result.is_err() {
             // Best effort: if the write never created it this fails too, and the original error is the one that matters.
