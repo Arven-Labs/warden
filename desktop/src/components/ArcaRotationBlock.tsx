@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { t } from "../i18n";
-import type { RotationStart } from "../lib/arcaMode";
+import type { RotationStart, SyncReport } from "../lib/arcaMode";
 import { failureOf, failureView, type RotationPhase } from "../lib/arcaRotation";
 
 type Step = { kind: "idle" } | { kind: "shown"; start: RotationStart } | { kind: "resume" };
@@ -123,8 +123,9 @@ function ArcaRotationBlock({ hubId, halfDone, onChanged }: { hubId: string; half
       setOutcome({ ok: true, text: t("arca.rotationDoneNoHub") });
     } else {
       try {
-        await invoke("arca_sync_run", { hubId });
-        setOutcome({ ok: true, text: t("arca.rotationDone") });
+        const report = await invoke<SyncReport>("arca_sync_run", { hubId });
+        // A cycle that ended before the hub (an emptied class) sent nothing: the new epoch has not left this computer.
+        setOutcome(report.cycleSkipped ? { ok: false, text: t("arca.rotationDoneSkipped") } : { ok: true, text: t("arca.rotationDone") });
       } catch (e) {
         setOutcome({ ok: false, text: t("arca.rotationDoneNotSent", { message: String(e) }) });
       }

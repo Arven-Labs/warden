@@ -301,18 +301,22 @@ function ArcaModeSection() {
     setBusy(true);
     setResult(null);
     setConfirmingEmpty(null);
+    let skippedBeforeHub = false;
     try {
       const report = emptyClass
         ? await invoke<SyncReport>("arca_sync_allow_empty", { hubId: selected, class: emptyClass })
         : await invoke<SyncReport>("arca_sync_run", { hubId: selected });
       const summary = summaryOf(report);
       const sentence = t(summary.key, summary.values);
-      setResult({ ok: true, text: summary.conflicts > 0 ? `${sentence} ${t("arca.syncConflicts", { count: summary.conflicts })}` : sentence, notices: noticesOf(report) });
+      // A cycle that never reached the hub (an emptied class) is not a success, and it proved nothing about the hub.
+      setResult({ ok: !report.cycleSkipped, text: summary.conflicts > 0 ? `${sentence} ${t("arca.syncConflicts", { count: summary.conflicts })}` : sentence, notices: noticesOf(report) });
+      skippedBeforeHub = report.cycleSkipped;
     } catch (e) {
       setResult({ ok: false, text: t("arca.syncFailed", { message: String(e) }) });
     } finally {
       // From here on this result is the newest word; a sync that worked also lifts a stop of the loop, so ask again what it says.
-      setManualAt(Date.now());
+      // Not when the cycle never reached the hub: the backend did not lift the stop, so the "Automatic sync stopped" warning stays.
+      if (!skippedBeforeHub) setManualAt(Date.now());
       refreshLoop();
       busyRef.current = false;
       setBusy(false);

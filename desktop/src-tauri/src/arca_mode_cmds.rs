@@ -125,13 +125,12 @@ pub struct SyncPayload {
     pub forged: usize,
     /// The logins were accepted but their folder is gone: the class was left out of the cycle and no login was removed elsewhere.
     pub secret_folder_missing: bool,
-    /// No file of the vault was accepted on this computer (each is gone or was skipped): the arca refuses to publish that, so the vault was left out of the cycle.
+    /// No file of the vault was accepted on this computer (each is gone or was skipped): the arca refuses to publish that, so the whole cycle ended after the snapshot (P206).
     pub vault_emptied: bool,
-    /// The logins folder has no login left to send: the class was left out of the cycle and no login was removed elsewhere.
+    /// The logins folder has no login left to send: the whole cycle ended after the snapshot (P206).
     pub secret_emptied: bool,
-    /// The cycle ended before talking to the hub (a class was emptied): a manual sync like this does not choose the hub. Not sent to
-    /// the screen, which already shows the emptied warnings.
-    #[serde(skip)]
+    /// The cycle ended before talking to the hub (a class was emptied): a manual sync like this does not choose the hub, and the
+    /// screen tells it from a success (P210).
     pub cycle_skipped: bool,
 }
 
