@@ -251,7 +251,7 @@ describe("the arca mode of the vault on the desktop", () => {
       try {
         await page.getByRole("button", { name: button, exact: true }).click();
         await page.getByText(warning).waitFor();
-        assert.equal(await page.getByText(/nothing was removed|nada foi removido|will be removed on all devices|serão removidos em todos os dispositivos/).count(), 0, "the old promises are gone from the warning");
+        assert.equal(await page.getByText(/nothing was removed|nada foi removido|will be removed on all devices|serão removidos em todos os dispositivos/i).count(), 0, "the old promises are gone from the warning");
         assert.deepEqual(errors, [], "the page raised no error");
       } finally {
         await context.close();
@@ -272,7 +272,7 @@ describe("the arca mode of the vault on the desktop", () => {
       try {
         await page.getByRole("button", { name: button, exact: true }).click();
         await page.getByText(warning).waitFor();
-        assert.equal(await page.getByText(/nothing was removed|nada foi removido/).count(), 0, "the old promise is gone from the warning");
+        assert.equal(await page.getByText(/nothing was removed|nada foi removido/i).count(), 0, "the old promise is gone from the warning");
         assert.deepEqual(errors, [], "the page raised no error");
       } finally {
         await context.close();
