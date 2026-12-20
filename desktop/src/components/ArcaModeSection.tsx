@@ -301,7 +301,6 @@ function ArcaModeSection() {
     setBusy(true);
     setResult(null);
     setConfirmingEmpty(null);
-    let skippedBeforeHub = false;
     try {
       const report = emptyClass
         ? await invoke<SyncReport>("arca_sync_allow_empty", { hubId: selected, class: emptyClass })
@@ -310,13 +309,12 @@ function ArcaModeSection() {
       const sentence = t(summary.key, summary.values);
       // A cycle that never reached the hub (an emptied class) is not a success, and it proved nothing about the hub.
       setResult({ ok: !report.cycleSkipped, text: summary.conflicts > 0 ? `${sentence} ${t("arca.syncConflicts", { count: summary.conflicts })}` : sentence, notices: noticesOf(report) });
-      skippedBeforeHub = report.cycleSkipped;
     } catch (e) {
       setResult({ ok: false, text: t("arca.syncFailed", { message: String(e) }) });
     } finally {
       // From here on this result is the newest word; a sync that worked also lifts a stop of the loop, so ask again what it says.
-      // Not when the cycle never reached the hub: the backend did not lift the stop, so the "Automatic sync stopped" warning stays.
-      if (!skippedBeforeHub) setManualAt(Date.now());
+      // (A cycle that never reached the hub did not lift the stop either; the stop is shown by the loop's own state, below.)
+      setManualAt(Date.now());
       refreshLoop();
       busyRef.current = false;
       setBusy(false);
@@ -580,6 +578,9 @@ function ArcaModeSection() {
   const autoNewer = view === "on" && loop !== null && loop.atMs > manualAt;
   const auto = autoNewer ? loopView(loop) : null;
   const autoHidesManual = autoNewer && loop?.report != null;
+  // The loop stays stopped until a sync that reached the hub lifts it, whatever the age of its last cycle: a manual sync that never
+  // reached the hub (P210) does not lift it, so the stop is shown from the loop's state and not from which result is newer.
+  const stillStopped = view === "on" && !autoNewer && loop !== null && loop.stopped && loop.error?.kind === "authRejected" ? loopView(loop).error : null;
   const integrity = view === "on" ? verifyView(verify, (ms) => new Date(ms).toLocaleString(intlTag())) : null;
   const integrityError = view === "on" ? verifyErrorMessage(verify) : null;
   const noHubs = hubs !== null && hubs.length === 0;
@@ -704,6 +705,7 @@ function ArcaModeSection() {
 
         {result && <p className={result.ok ? "settings-success-banner" : "settings-error-banner"}>{result.text}</p>}
         {!autoHidesManual && result?.notices && noticesBlock(result.notices)}
+        {stillStopped && <p className="settings-error-banner">{t(stillStopped.key, { message: stillStopped.message })}</p>}
         {auto?.error && <p className="settings-error-banner">{t(auto.error.key, { message: auto.error.message })}</p>}
         {auto?.notices && noticesBlock(auto.notices)}
         {integrity && (

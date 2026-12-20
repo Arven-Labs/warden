@@ -267,7 +267,8 @@ describe("the arca mode of the vault on the desktop", () => {
       ["pt-BR", "Sincronizar agora", { secretEmptied: true }, /A pasta dos logins MCP não tem mais nenhum login, então nada está sincronizando\. Este ciclo não enviou, não recebeu e não removeu nada nos seus outros dispositivos/],
     ]) {
       const { context, page, errors } = await openSync(() => ({ hasKey: true, on: true, pendingSend: false, hubId: HUB.id, loginsAccepted: true }), {
-        arca_sync_run: () => ({ ...CLEAN_CYCLE, ...over }),
+        // The real payload of an emptied class: since the cycle ends after the snapshot, `cycleSkipped` is always on with it.
+        arca_sync_run: () => ({ ...CLEAN_CYCLE, ...over, cycleSkipped: true }),
       }, { locale });
       try {
         await page.getByRole("button", { name: button, exact: true }).click();
@@ -859,7 +860,8 @@ describe("the arca mode of the vault on the desktop", () => {
         ["en-US", "Sync now", "This cycle did not run: nothing is syncing (see the warning below).", /Automatic sync stopped/],
         ["pt-BR", "Sincronizar agora", "Este ciclo não rodou: nada está sincronizando (veja o aviso abaixo).", /Sync automático parado/],
       ]) {
-        const stoppedLoop = loopOf({ report: null, error: { kind: "authRejected", message: "401 from the hub" }, stopped: true });
+        // The loop's last word is OLDER than the click: the stop must show from the loop's state, not from which result is newer.
+        const stoppedLoop = loopOf({ report: null, error: { kind: "authRejected", message: "401 from the hub" }, stopped: true }, Date.now() - 60_000);
         const { context, page, errors } = await openSync(ON, {
           arca_loop_last: () => stoppedLoop,
           arca_sync_run: () => ({ ...CLEAN_CYCLE, cycleSkipped: true, vaultEmptied: true }),
@@ -872,6 +874,33 @@ describe("the arca mode of the vault on the desktop", () => {
           assert.match(await banner.getAttribute("class"), /settings-error-banner/, "not green: nothing was synced");
           assert.equal(await page.getByText(/Nothing new\.|Nada de novo\./).count(), 0, "it is not a 'nothing new' success");
           await page.getByText(stopped).waitFor(); // the stop is still on the screen
+          assert.deepEqual(errors, [], "the page raised no error");
+        } finally {
+          await context.close();
+        }
+      }
+    });
+
+    test("a manual sync that never reached the hub keeps its warning and its button under the red line, with a clean automatic cycle older than the click", { timeout: TIMEOUT }, async () => {
+      // P210 review C1: the red line says "see the warning below"; the click is the newest word, so the clean cycle before it must not hide the warning.
+      for (const [locale, button, sentence, warning, remove] of [
+        ["en-US", "Sync now", "This cycle did not run: nothing is syncing (see the warning below).", /No file of the vault was accepted on this computer/, "Remove the vault files on purpose"],
+        ["pt-BR", "Sincronizar agora", "Este ciclo não rodou: nada está sincronizando (veja o aviso abaixo).", /Nenhum arquivo do cofre foi aceito neste computador/, "Remover os arquivos do cofre de propósito"],
+      ]) {
+        const cleanLoop = loopOf({}, Date.now() - 60_000); // the loop's last cycle was clean and ran a minute BEFORE the click
+        const { context, page, errors } = await openSync(ON, {
+          arca_loop_last: () => cleanLoop,
+          arca_sync_run: () => ({ ...CLEAN_CYCLE, cycleSkipped: true, vaultEmptied: true }),
+        }, { locale });
+        try {
+          await page.getByRole("button", { name: button, exact: true }).click();
+          const banner = await page.getByText(sentence, { exact: true }).elementHandle();
+          const notice = await page.getByText(warning).elementHandle();
+          const removeButton = await page.getByRole("button", { name: remove, exact: true }).elementHandle();
+          assert.ok(banner && notice && removeButton, "the red line, the warning and the button are all on screen");
+          const precedes = (a, b) => a.evaluate((x, y) => Boolean(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING), b);
+          assert.equal(await precedes(banner, notice), true, "the warning comes below the red line");
+          assert.equal(await precedes(banner, removeButton), true, "the button comes below the red line");
           assert.deepEqual(errors, [], "the page raised no error");
         } finally {
           await context.close();
@@ -1135,6 +1164,7 @@ describe("the arca mode of the vault on the desktop", () => {
         await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
         const outcome = page.getByText("The key was changed on this computer, but it was not sent to the hub: a class of files is emptied, so nothing is syncing. Restore the files or remove them on purpose in the sync warning, then sync again to send it.", { exact: true });
         await outcome.waitFor();
+        assert.match(await outcome.getAttribute("class"), /settings-error-banner/, "not green: the key did not leave this computer");
         assert.equal(await page.getByText("The key was changed and sent to the hub.").count(), 0, "it does not claim it was sent");
         assert.deepEqual(errors, [], "the page raised no error");
       } finally {
