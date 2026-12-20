@@ -6,6 +6,16 @@
 
 ---
 
+### 2026-12-20 (3) — P203: os textos de logins dizem "nenhum login removido", no desktop e no CLI (warden#588, este PR)
+
+- **Pedido**: "pode seguir sim" (P203, depois do P202). Plano em plan mode; redação (opção A, "Este ciclo não removeu nenhum login nos seus outros dispositivos") e escopo (desktop e CLI no mesmo PR) escolhidos pelo dono.
+- **Feito**: os 4 textos de logins do desktop e os 2 do CLI trocam "nada foi removido" por "nenhum login removido" (detalhe e linhas no PENDING P203); comentários de `arcaMode.ts` e docstrings de `arca_mode_cmds.rs`. **Mudança não prevista no plano, decidida pelo dono na revisão**: a frase final de `noticeFolderMissing` era falsa e virou "esta tela vai perguntar se os logins devem ser removidos em todos os dispositivos".
+- **Provas (CI)**: vermelho 1 em `8a77fb4`: `CI` (run `50642040890`) `interactive::tests::the_logins_left_out_lines_say_only_that_no_login_was_removed` por asserção, na 1ª asserção en; `Desktop E2E` (run `50642040953`) `not ok 9` e `not ok 10`, timeouts do `getByText` en-US. Vermelho 2 em `6f026ac` (run `50643463736`, só o desktop): `not ok 9`, timeout esperando a frase nova de saída; `not ok 10` e as 2 asserções negativas novas passaram de primeira (caracterização, não contam como caídas). **Só o en-US caiu nas rodadas vermelhas**; o pt-BR foi conferido por sonda do revisor. Verde em `b9de3e8` (`CI` `50644010232`, `CI Private Files` `50644010224`, `Desktop E2E` `50644010198`).
+- **Mutações (3, base `b9de3e8`)**: M1 (#589, `b0f403c`, run `50645166892`): `noticeLoginsEmptied` en acumula a frase antiga ao lado da nova → caiu `not ok 10` pela asserção negativa ("the old promise is gone from the warning"), a prova que as negativas valem; M2 (#590, `c537170`, run `50645178227`): `noticeFolderMissing` en volta à frase falsa → `not ok 9`, timeout da regex; M3 (#591, `f448f59`, run `50645189063`): `sync_secret_emptied` en volta a "nothing was removed" → caiu só o teste novo do CLI. As 3 como previsto; PRs fechados e branches apagadas. Só o inglês foi mutado.
+- **Revisão**: `adversarial-reviewer` 3 vezes (`0a96ebb`, `9947b88`, e o registro final NÃO relido): importante 1 (frase falsa depois da nova: aplicado por decisão do dono), importante 2 (redação do CLI: a redação "no login was removed" está no plano aprovado, `ExitPlanMode`), importante 3 (asserção negativa; reforçada com `i` e provada pela M1), registro (este commit); limites (c) e (d) no PENDING.
+- **Não verificado**: nada compilado na VM; telas não vistas; "nenhum login removido" e "esta tela vai perguntar" por leitura; o pt-BR sem mutação própria.
+- **Próximo (fonte lida: PENDING P201)**: P201 (2) celular (pede lista na ponte; `arcaModeVaultEmptied` em `app_en.arb:771` diz "Nothing was sent or removed").
+
 ### 2026-12-20 (2) — P202: a faixa do cofre esvaziado, no desktop, diz "nenhum arquivo do cofre removido" (warden#586, este PR)
 
 - **Pedido**: "vamos de P202". Plano aprovado em plan mode; escopo "só o cofre" escolhido pelo dono (o espelho dos logins virou P203); redação = a do CLI, aprovada por ele no warden#584.
