@@ -62,7 +62,7 @@ pub struct ArcaSyncDto {
     pub conflicts: u32,
     pub files_changed: u32,
     pub pushed: u32,
-    /// Every file of the vault is gone from this phone: the cycle left the vault out instead of sending the removal.
+    /// No file of the vault was accepted on this phone (each is gone or was skipped): the cycle left the vault out instead of sending the removal.
     pub vault_emptied: bool,
 }
 
