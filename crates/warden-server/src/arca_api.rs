@@ -459,7 +459,7 @@ pub const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// Whether `name` is a folder this hub gives an owner (`owner_folder`): `owner`, or `member-` and 64 lowercase hex digits. The
 /// pairing folder next to it (`owner.pairing`) and anything else under the arca directory is not an owner's store.
 fn is_owner_folder(name: &str) -> bool {
-    name == "owner" || name.strip_prefix("member-").is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    name == "owner" || name.strip_prefix("member-").is_some_and(|hash| hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
 /// One pass over the owners' folders under `dir`: removes the `.tmp-<16 hex>` of each `DiskStore` that is `min_age` old or older.
