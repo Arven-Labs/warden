@@ -583,7 +583,7 @@ function ArcaModeSection() {
   const autoHidesManual = autoNewer && loop?.report != null;
   // The loop stays stopped until a sync that reached the hub lifts it, whatever the age of its last cycle: a manual sync that never
   // reached the hub (P210) does not lift it, so the stop is shown from the loop's state and not from which result is newer.
-  const stillStopped = view === "on" && !autoNewer && loop !== null && loop.stopped && loop.error?.kind === "authRejected" ? loopView(loop).error : null;
+  const stillStopped = view === "on" && autoNewer && loop !== null && loop.stopped && loop.error?.kind === "authRejected" ? loopView(loop).error : null;
   const integrity = view === "on" ? verifyView(verify, (ms) => new Date(ms).toLocaleString(intlTag())) : null;
   const integrityError = view === "on" ? verifyErrorMessage(verify) : null;
   const noHubs = hubs !== null && hubs.length === 0;
