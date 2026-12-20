@@ -123,7 +123,7 @@ export const sync = {
   "arca.loginsStopFailed": "Could not stop syncing the logins: {message}",
   "arca.noticeFolderMissing": "The MCP logins folder is missing, so the logins are not syncing. This cycle removed no login on your other devices. Restore the folder with its files to resume. If you create an empty folder instead, this screen will ask whether to remove the logins on all devices.",
   "arca.noticeVaultEmptied": "No file of the vault was accepted on this computer (each one is gone or was left out; see the list above, if any), so the vault is not syncing. This cycle removed no vault file on your other devices. Restore or fix the files to resume, or remove them on purpose with the button below.",
-  "arca.noticeLoginsEmptied": "The MCP logins folder has no login left, so the logins are not syncing. This cycle removed no login on your other devices. Restore the login files to resume, or remove them on purpose with the button below.",
+  "arca.noticeLoginsEmptied": "The MCP logins folder has no login left, so the logins are not syncing. This cycle removed no login on your other devices (nothing was removed on your other devices). Restore the login files to resume, or remove them on purpose with the button below.",
   "arca.emptyVault": "Remove the vault files on purpose",
   "arca.emptyLogins": "Remove the logins on purpose",
   "arca.emptyVaultConfirm": "Every file of the vault will be removed on the other devices too, the next time each one syncs. The hub keeps the history, but this screen has no way to undo it. Go ahead?",
