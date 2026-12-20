@@ -20,7 +20,7 @@ pub(crate) async fn arca_sweep_loop(dir: PathBuf, every: Duration) {
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
-        let removed = sweep_owner_stores(&dir, ORPHAN_MIN_AGE).await;
+        let removed = sweep_owner_stores(&dir, std::time::Duration::ZERO).await;
         if removed > 0 {
             tracing::info!(count = removed, "removed old temporary files left by interrupted uploads in the arca stores");
         }
