@@ -174,6 +174,9 @@ pub struct ArcaSyncReport {
     pub vault_emptied: bool,
     /// Same for the logins: the folder exists but has no login left that this device would apply (the arca counts only those).
     pub secret_emptied: bool,
+    /// The cycle ended right after the snapshot because a class was emptied (P206): the hub was not contacted at all, so this `Ok`
+    /// proves nothing about the hub, the token or the address. A caller that adopts the hub after "a sync that worked" must not.
+    pub cycle_skipped: bool,
     /// Files the vault got from other devices: created, updated and removed.
     pub files_changed: usize,
     /// Objects copied from the local storage to the hub.

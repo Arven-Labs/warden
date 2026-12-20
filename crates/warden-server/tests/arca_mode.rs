@@ -1129,10 +1129,11 @@ async fn a_vault_left_out_of_a_cycle_does_not_let_old_files_overwrite_what_anoth
     assert!(left_out.vault_emptied, "premise: the floor of the arca took the vault of A for emptied");
     assert!(files(&a.vault).is_empty(), "premise: the cycle left the vault of A as it was (empty), without applying v2");
     assert_eq!((left_out.pulled, left_out.pushed), (0, 0), "the whole cycle was left out: nothing pulled (the tip must not run ahead of the folder) and nothing sent");
+    assert!(left_out.cycle_skipped, "the report says the cycle never reached the hub");
 
     write(&a, "note.md", "v1");
     let back = a.engine.arca_sync(&store_a, 7).await.unwrap();
-    assert!(!back.vault_emptied, "the files are back");
+    assert!(!back.vault_emptied && !back.cycle_skipped, "the files are back and the cycle ran in full");
     b.engine.arca_sync(&store_b, 8).await.unwrap();
 
     let (notes_a, notes_b, copies_a, copies_b) = (files(&a.vault), files(&b.vault), conflict_copies(&a), conflict_copies(&b));
