@@ -242,8 +242,8 @@ describe("the arca mode of the vault on the desktop", () => {
 
   test("a logins folder that is gone is warned about, in both languages, and nothing else changes", { timeout: TIMEOUT }, async () => {
     for (const [locale, button, warning] of [
-      ["en-US", "Sync now", /The MCP logins folder is missing.*This cycle removed no login on your other devices/],
-      ["pt-BR", "Sincronizar agora", /A pasta dos logins MCP não existe.*Este ciclo não removeu nenhum login nos seus outros dispositivos/],
+      ["en-US", "Sync now", /The MCP logins folder is missing.*This cycle removed no login on your other devices.*this screen will ask whether to remove the logins on all devices/],
+      ["pt-BR", "Sincronizar agora", /A pasta dos logins MCP não existe.*Este ciclo não removeu nenhum login nos seus outros dispositivos.*esta tela vai perguntar se os logins devem ser removidos em todos os dispositivos/],
     ]) {
       const { context, page, errors } = await openSync(() => ({ hasKey: true, on: true, pendingSend: false, hubId: HUB.id, loginsAccepted: true }), {
         arca_sync_run: () => ({ ...CLEAN_CYCLE, secretFolderMissing: true }),
@@ -251,6 +251,7 @@ describe("the arca mode of the vault on the desktop", () => {
       try {
         await page.getByRole("button", { name: button, exact: true }).click();
         await page.getByText(warning).waitFor();
+        assert.equal(await page.getByText(/nothing was removed|nada foi removido|will be removed on all devices|serão removidos em todos os dispositivos/).count(), 0, "the old promises are gone from the warning");
         assert.deepEqual(errors, [], "the page raised no error");
       } finally {
         await context.close();
@@ -271,6 +272,7 @@ describe("the arca mode of the vault on the desktop", () => {
       try {
         await page.getByRole("button", { name: button, exact: true }).click();
         await page.getByText(warning).waitFor();
+        assert.equal(await page.getByText(/nothing was removed|nada foi removido/).count(), 0, "the old promise is gone from the warning");
         assert.deepEqual(errors, [], "the page raised no error");
       } finally {
         await context.close();
