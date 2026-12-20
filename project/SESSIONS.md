@@ -6,6 +6,14 @@
 
 ---
 
+### 2026-12-20 (5) — P206: a hipótese de reversão pelo cofre fora do ciclo está REPRODUZIDA (warden#595, rascunho de medição, NÃO MESCLAR)
+
+- **Pedido**: "siga a recomendação" (P206, começar por um teste de backend). Plano em plan mode, aprovado.
+- **Feito**: um teste em `crates/warden-server/tests/arca_mode.rs`, `a_vault_left_out_of_a_cycle_does_not_let_old_files_overwrite_what_another_device_changed`. A e B com `note.md = v1`; B edita `v2`; A apaga o arquivo e cicla (premissas afirmadas: `vault_emptied`, `pulled > 0`, cofre de A vazio); A recria `v1` e cicla; B cicla. Nenhum código de produção mudou.
+- **Medido (CI, `79235fe`, run `50658198026`, passo Tests)**: só esse teste caiu, na asserção principal (`arca_mode.rs:1139`), com as premissas passadas: `v2 was lost without a trace: A {"note.md": "v1"} copies of A {}; B {"note.md": "v1"} copies of B {}`. O `v2` de B foi substituído por `v1` nos dois dispositivos, sem cópia de conflito.
+- **Não medido**: volume desmontado de verdade (só apagar e recriar o arquivo); a variante dos logins (classe `secret`, mesmo laço em `arca_sync.rs`); o `rev` novo do arca (#593 sobe para `f00dbee`). A causa por leitura (`folder = tip.id` com `roots.vault = None`) é consistente com o resultado, mas nenhum teste isolou o `folder`.
+- **Próximo (decisão do dono)**: conserto em PR próprio. Opções a escrever com custo: não avançar `folder` quando uma classe ficou fora do ciclo, ou aplicar o cofre antes de sair do ciclo. Muda comportamento de sync e toca perda de edição, então pede plano e `security-auditor`.
+
 ### 2026-12-20 (4) — P201 (2), celular: a faixa do cofre esvaziado diz "nenhum arquivo aceito" (warden#592, este PR)
 
 - **Pedido**: "vamos de P201 do celular". Plano em plan mode; redação (A, espelha o desktop sem "veja a lista") e escopo "só o texto, lista fora" escolhidos pelo dono.
