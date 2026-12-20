@@ -4209,6 +4209,8 @@ fn nothing_to_resume_lines(cause: &str, resuming: bool) -> Vec<String> {
 fn arca_rotated_lines(sent: Option<&Result<ArcaSyncReport, String>>) -> Vec<String> {
     match sent {
         None => vec![tr!("arca.rotate_done_no_hub")],
+        // A cycle that ended before the hub (an emptied class, P206) sent nothing: the new epoch has not left this computer.
+        Some(Ok(report)) if report.cycle_skipped => std::iter::once(tr!("arca.rotate_done_skipped")).chain(arca_report_lines(report)).collect(),
         Some(Ok(report)) => std::iter::once(tr!("arca.rotate_done_sent")).chain(arca_report_lines(report)).collect(),
         Some(Err(message)) => vec![tr!("arca.rotate_done_not_sent", message = message)],
     }

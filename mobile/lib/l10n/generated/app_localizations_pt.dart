@@ -2286,7 +2286,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaModeVaultEmptied =>
-      'Nenhum arquivo do cofre foi aceito neste dispositivo (cada um sumiu ou ficou de fora), então o cofre ficou de fora desta sincronização. Esta sincronização não removeu nenhum arquivo do cofre nos seus outros dispositivos.';
+      'Nenhum arquivo do cofre foi aceito neste dispositivo (cada um sumiu ou ficou de fora), então nada está sincronizando. Esta sincronização não enviou, não recebeu e não removeu nada nos seus outros dispositivos.';
 
   @override
   String get arcaModeInsecureTitle => 'Este hub não é cifrado no caminho';
