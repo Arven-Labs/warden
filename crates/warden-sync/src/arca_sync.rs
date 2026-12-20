@@ -900,7 +900,6 @@ impl SyncEngine {
         // the person and overwrite what another device changed. The arca's `apply` cannot do the class either: it refuses
         // (`LocalChanges`) a file that is gone from the folder. So nothing moves until the files are back or the removal is confirmed.
         if report.vault_emptied || report.secret_emptied {
-            report.cycle_skipped = true;
             return Ok(report);
         }
 
