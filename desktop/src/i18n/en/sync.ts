@@ -152,7 +152,7 @@ export const sync = {
   "arca.loserSkipNotACopy": "it is not a copy the arca saved",
   "arca.loserSkipGone": "it was already gone",
   "arca.loserSkipFailed": "the system refused",
-  "arca.losersKept": "A temporary file that may still hold a login was left in the conflicts folder. To keep its content, copy it from there within the next 24 hours; after that Warden may delete it.",
+  "arca.losersKept": "A temporary file that may still hold a login was left in the conflicts folder. To keep its content, copy it from there within the next 12 hours; after that Warden may delete it.",
   "arca.losersKeptUnprotected": "A temporary file that may still hold a login was left in the conflicts folder and could not be protected: Warden may delete it at any moment. To keep its content, copy it from there now.",
   "arca.losersFailed": "Could not delete the copies: {message}",
   "arca.epochsTitle": "Newer key found",
