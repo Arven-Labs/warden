@@ -3988,10 +3988,8 @@ fn arca_report_lines(report: &ArcaSyncReport) -> Vec<String> {
     if report.secret_ignored > 0 {
         lines.push(tr!("arca.sync_ignored", count = report.secret_ignored));
     }
-    if !report.secret_skipped.is_empty() {
-        let files = report.secret_skipped.iter().map(|skipped| format!("{} ({})", skipped.path, skipped.reason)).collect::<Vec<_>>().join(", ");
-        lines.push(tr!("arca.sync_skipped", files = files));
-    }
+    // The vault list and its line come before the login list: the line says "see the list above", and a login list right above it
+    // (the vault list is empty when every vault file is gone) would read as the vault's.
     if !report.vault_skipped.is_empty() {
         let (shown, more) = report.vault_skipped_shown();
         let files = shown.iter().map(|skipped| format!("{} ({})", skipped.path, skipped.reason)).collect::<Vec<_>>().join(", ");
@@ -4000,9 +3998,12 @@ fn arca_report_lines(report: &ArcaSyncReport) -> Vec<String> {
             lines.push(tr!("arca.sync_vault_skipped_more", count = more));
         }
     }
-    // Right after the vault list: this line says "see the list above".
     if report.vault_emptied {
         lines.push(tr!("arca.sync_vault_emptied"));
+    }
+    if !report.secret_skipped.is_empty() {
+        let files = report.secret_skipped.iter().map(|skipped| format!("{} ({})", skipped.path, skipped.reason)).collect::<Vec<_>>().join(", ");
+        lines.push(tr!("arca.sync_skipped", files = files));
     }
     if report.recovered_kept > 0 {
         lines.push(tr!("arca.sync_kept", count = report.recovered_kept));
