@@ -122,7 +122,7 @@ export const sync = {
   "arca.loginsStopYes": "Yes, stop syncing",
   "arca.loginsStopFailed": "Could not stop syncing the logins: {message}",
   "arca.noticeFolderMissing": "The MCP logins folder is missing, so the logins are not syncing (nothing was removed on your other devices). Restore the folder with its files to resume. If you create an empty folder instead, the logins will be removed on all devices.",
-  "arca.noticeVaultEmptied": "No file of the vault was accepted on this computer (each one is gone or was left out; see the list above, if any), so the vault is not syncing. This cycle removed nothing on your other devices. Restore or fix the files to resume, or remove them on purpose with the button below.",
+  "arca.noticeVaultEmptied": "No file of the vault was accepted on this computer (each one is gone or was left out; see the list above, if any), so the vault is not syncing. This cycle removed no vault file on your other devices. Restore or fix the files to resume, or remove them on purpose with the button below.",
   "arca.noticeLoginsEmptied": "The MCP logins folder has no login left, so the logins are not syncing (nothing was removed on your other devices). Restore the login files to resume, or remove them on purpose with the button below.",
   "arca.emptyVault": "Remove the vault files on purpose",
   "arca.emptyLogins": "Remove the logins on purpose",

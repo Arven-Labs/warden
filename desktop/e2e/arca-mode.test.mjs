@@ -260,9 +260,9 @@ describe("the arca mode of the vault on the desktop", () => {
 
   test("an emptied vault or logins folder is warned about, in both languages", { timeout: TIMEOUT }, async () => {
     for (const [locale, button, over, warning] of [
-      ["en-US", "Sync now", { vaultEmptied: true }, /No file of the vault was accepted on this computer \(each one is gone or was left out.*This cycle removed nothing on your other devices/],
+      ["en-US", "Sync now", { vaultEmptied: true }, /No file of the vault was accepted on this computer \(each one is gone or was left out.*This cycle removed no vault file on your other devices/],
       ["en-US", "Sync now", { secretEmptied: true }, /The MCP logins folder has no login left/],
-      ["pt-BR", "Sincronizar agora", { vaultEmptied: true }, /Nenhum arquivo do cofre foi aceito neste computador \(cada um sumiu ou ficou de fora.*Este ciclo não removeu nada nos seus outros dispositivos/],
+      ["pt-BR", "Sincronizar agora", { vaultEmptied: true }, /Nenhum arquivo do cofre foi aceito neste computador \(cada um sumiu ou ficou de fora.*Este ciclo não removeu nenhum arquivo do cofre nos seus outros dispositivos/],
       ["pt-BR", "Sincronizar agora", { secretEmptied: true }, /A pasta dos logins MCP não tem mais nenhum login/],
     ]) {
       const { context, page, errors } = await openSync(() => ({ hasKey: true, on: true, pendingSend: false, hubId: HUB.id, loginsAccepted: true }), {

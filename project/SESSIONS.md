@@ -6,6 +6,16 @@
 
 ---
 
+### 2026-12-20 (2) — P202: a faixa do cofre esvaziado, no desktop, diz "nenhum arquivo do cofre removido" (warden#586, este PR)
+
+- **Pedido**: "vamos de P202". Plano aprovado em plan mode; escopo "só o cofre" escolhido pelo dono (o espelho dos logins virou P203); redação = a do CLI, aprovada por ele no warden#584.
+- **Feito**: `arca.noticeVaultEmptied` (`desktop/src/i18n/en/sync.ts:125`, `pt-BR/sync.ts:126`) troca "removed nothing / não removeu nada" por "removed no vault file / não removeu nenhum arquivo do cofre"; regex do e2e (`desktop/e2e/arca-mode.test.mjs:263,265`) e comentário `desktop/src/lib/arcaMode.ts:61`.
+- **Provas (CI)**: vermelho em `f099226` (run `50640154668`, `Desktop E2E`): `an emptied vault or logins folder is warned about, in both languages` caiu por timeout do `getByText` do regex **en-US**, 1 de 107. **O caso pt-BR não rodou no vermelho** (o laço para na 1ª asserção que falha): o regex pt foi conferido só por sonda do revisor (não casa o texto antigo, casa o novo), não por rodada. Verde em `5d7d6f5` (`CI` `50640396212`, `CI Private Files` `50640396214`, `Desktop E2E` `50640396250`).
+- **Mutação (1, base `5d7d6f5`)**: M1 (#587, `c321436`, run `50640727048`, `Desktop E2E`): `en/sync.ts` volta a "removed nothing" → caiu só o mesmo teste (`not ok 10`), 1 de 107, como previsto. PR fechado e branch apagada. Só o inglês foi mutado; o pt-BR não tem mutação.
+- **Revisão**: `adversarial-reviewer` em `5d7d6f5`: sem crítico; 1 importante (a rodada vermelha só prova o en-US, dito acima) e 2 sugestões (regex sem âncora no fim; nuance da fusão), nenhuma aplicada no código; viraram limites (a), (b) e (c) do P202. O delta de registro NÃO foi relido.
+- **Não verificado**: nada compilado na VM; a tela não foi vista; "nenhum arquivo do cofre removido" é por leitura do arca no `rev` `870c1020`, não medida; o espelho dos logins (P203) não foi lido além de `arca_sync.rs:877-880`.
+- **Próximo (fonte lida: PENDING P203 e P201)**: P203 (logins, pede redação do dono) e P201 (2) celular (pede lista na ponte).
+
 ### 2026-12-20 (1) — P201 (CLI): a linha de cofre esvaziado deixa de dizer "sumiram" e vem logo depois da lista do cofre (warden#584, este PR)
 
 - **Pedido**: "segue a recomendação" (P201, só a parte do CLI; celular fica de fora). Redação escolhida pelo dono entre 3 opções (A, espelha o desktop).
