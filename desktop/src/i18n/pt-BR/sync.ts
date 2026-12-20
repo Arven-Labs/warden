@@ -153,7 +153,7 @@ export const syncPt: Record<keyof typeof sync, string> = {
   "arca.loserSkipNotACopy": "não é uma cópia que a arca gravou",
   "arca.loserSkipGone": "ela já não existia",
   "arca.loserSkipFailed": "o sistema recusou",
-  "arca.losersKept": "Um arquivo temporário que ainda pode guardar um login ficou na pasta de conflitos. Se quiser guardar o conteúdo, copie-o de lá nas próximas 24 horas; depois disso o Warden pode apagá-lo.",
+  "arca.losersKept": "Um arquivo temporário que ainda pode guardar um login ficou na pasta de conflitos. Se quiser guardar o conteúdo, copie-o de lá nas próximas 12 horas; depois disso o Warden pode apagá-lo.",
   "arca.losersKeptUnprotected": "Um arquivo temporário que pode ainda guardar um login ficou na pasta de conflitos e não foi possível protegê-lo: o Warden pode apagá-lo a qualquer momento. Se quiser guardar o conteúdo, copie-o de lá agora.",
   "arca.losersFailed": "Não foi possível apagar as cópias: {message}",
   "arca.epochsTitle": "Chave mais nova encontrada",
