@@ -6,6 +6,17 @@
 
 ---
 
+### 2026-12-20 (1) — P201 (CLI): a linha de cofre esvaziado deixa de dizer "sumiram" e vem logo depois da lista do cofre (warden#584, este PR)
+
+- **Pedido**: "segue a recomendação" (P201, só a parte do CLI; celular fica de fora). Redação escolhida pelo dono entre 3 opções (A, espelha o desktop).
+- **Feito**: `arca.sync_vault_emptied` (`crates/warden-cli/src/i18n/pt_br.rs:443`, `en.rs:443`) agora diz "Nenhum arquivo do cofre foi aceito neste computador (cada um sumiu ou ficou de fora; veja a lista acima, se houver), então o cofre ficou fora deste ciclo. Este ciclo não removeu nenhum arquivo do cofre nos seus outros dispositivos. …". Em `arca_report_lines` (`interactive.rs`) o bloco do cofre (lista, "more", essa linha) passou a sair ANTES da lista de logins pulados. Docstrings de `arca_sync.rs:171` e `arca_mode_cmds.rs:128` corrigidas.
+- **Decisões do dono (2026-12-20), vindas da 1ª revisão**: (a) "removeu nada" vira "nenhum arquivo do cofre" (o ciclo pode remover um login apagado, lido em `arca_sync.rs:872` e `engine.rs:1235-1254`, não medido); (b) a ordem do CLI muda, com o bloco do cofre antes dos logins; (c) o desktop fica para PR próprio: P202.
+- **Provas (CI)**: 3 rodadas vermelhas, todas por asserção, no passo Tests, 1 teste cada: `everything_the_cycle_left_out_or_set_aside_is_said` em `8afba6b` (run `50548763050`, needle do texto novo) e `the_no_vault_file_accepted_line_follows_the_vault_list_and_says_only_what_holds` em `68ca4cc` (run `50550980427`, ordem e texto) e em `4cdf8b9` (run `50630659836`, caso n=0 com `github.bak`). Verde em `9753de5` (runs `50631964585` CI e `50631964652` CI Private Files; os jobs do PR lidos no `headRefOid`). Teste de ordem com n = 0, 1 e 25 (linha "more" no meio), nos dois idiomas, com a linha inteira comparada.
+- **Mutação (1, base `9753de5`)**: M1 (#585, `31e3c1d`, run `50633259322`): `en.rs` volta a "removed nothing" → caiu só em `the_no_vault_file_accepted_line_follows_the_vault_list_and_says_only_what_holds`, como previsto. PR fechado e branch apagada. **Só o texto em inglês foi mutado**: o pt-BR está provado pela comparação da linha inteira no mesmo teste, mas a mutação nele não foi rodada. Mutações de ordem (mover o bloco de volta) previstas por leitura do revisor, não rodadas.
+- **Revisão**: `adversarial-reviewer` em `7fcbd0e` (2 importantes aplicados por decisão do dono) e releitura do delta até `6c92f3c` (importante: o caso n=0, aplicado). O último delta (`4cdf8b9..9753de5`, só a troca de ordem de dois blocos em `arca_report_lines`, coberto pelo teste vermelho 3) NÃO foi relido por um revisor.
+- **Não verificado**: nada compilado na VM; o efeito na tela não foi visto; a afirmação "nenhum arquivo do cofre removido" no ciclo é por leitura do arca no `rev` `870c1020`, não medida; o texto pt-BR não tem mutação própria.
+- **Próximo (fonte lida: PENDING P201 e P202)**: P202 (mesma frase no desktop, com e2e `desktop/e2e/arca-mode.test.mjs:263,265`) e P201 (2) celular (pede lista na ponte).
+
 ### 2026-12-19 (8) — P200: o ciclo automático lista o arquivo do cofre pulado quando é a única novidade (warden#583, este PR)
 
 - **Pedido**: "pega o P200" (o item mais barato, sem texto novo). O item vinha de leitura do revisor do #580 ("provável"), então a etapa 0 foi um teste que o reproduzisse.
