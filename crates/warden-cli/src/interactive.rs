@@ -6206,6 +6206,32 @@ mod tests {
         assert!(not_sent_pt.contains("hub down") && not_sent_pt.contains("/arca sync") && not_sent_pt.contains("não foi enviada"), "{not_sent_pt}");
     }
 
+    /// P210: a rotation whose sync ended before the hub (a class is emptied) did not send the new epoch, so the card must not say it did.
+    #[test]
+    fn a_rotation_whose_sync_never_reached_the_hub_does_not_say_the_key_was_sent() {
+        let skipped = ArcaSyncReport { vault_emptied: true, cycle_skipped: true, ..Default::default() };
+        for (locale, line, warning, sent) in [
+            (
+                i18n::Locale::En,
+                "the key was changed on this computer, but it was not sent to the hub: a class of files is emptied, so nothing is syncing. Restore the files or confirm the removal on the desktop, then run /arca sync to send it.",
+                "No file of the vault was accepted",
+                "changed and sent",
+            ),
+            (
+                i18n::Locale::PtBr,
+                "a chave foi trocada neste computador, mas não foi enviada ao hub: uma classe de arquivos está esvaziada, então nada está sincronizando. Restaure os arquivos ou confirme a remoção no desktop, depois rode /arca sync para enviar.",
+                "Nenhum arquivo do cofre foi aceito",
+                "trocada e enviada",
+            ),
+        ] {
+            speak(locale);
+            let lines = arca_rotated_lines(Some(&Ok(skipped.clone())));
+            assert_eq!(lines.first().map(String::as_str), Some(line), "{lines:#?}");
+            assert!(lines.iter().any(|l| l.starts_with(warning)), "the emptied warning is still listed: {lines:#?}");
+            assert!(!lines.join("\n").contains(sent), "a skipped sync must not read as a sent key: {lines:#?}");
+        }
+    }
+
     #[test]
     fn the_questions_say_what_is_at_stake_and_which_word_is_asked() {
         speak(i18n::Locale::En);
@@ -7826,8 +7852,8 @@ mod tests {
         let emptied = ArcaSyncReport { secret_emptied: true, ..Default::default() };
         let missing = ArcaSyncReport { secret_folder_missing: true, ..Default::default() };
         for (locale, emptied_line, missing_line) in [
-            (i18n::Locale::En, "no login left to send: the logins were left out of this cycle and no login was removed", "the logins folder is gone: the logins were left out of this cycle and no login was removed"),
-            (i18n::Locale::PtBr, "nenhum login sobrou para enviar: os logins ficaram fora deste ciclo e nenhum login foi removido", "a pasta dos logins sumiu: os logins ficaram fora deste ciclo e nenhum login foi removido"),
+            (i18n::Locale::En, "no login left to send, so nothing is syncing: this cycle sent, received and removed nothing", "the logins folder is gone: the logins were left out of this cycle and no login was removed"),
+            (i18n::Locale::PtBr, "nenhum login sobrou para enviar, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada", "a pasta dos logins sumiu: os logins ficaram fora deste ciclo e nenhum login foi removido"),
         ] {
             speak(locale);
             let lines = arca_report_lines(&emptied);
@@ -7853,8 +7879,8 @@ mod tests {
     /// "more" line), never after the logins or the other lines, and it says only what holds: no VAULT file was removed on the other devices.
     #[test]
     fn the_no_vault_file_accepted_line_follows_the_vault_list_and_says_only_what_holds() {
-        const EN: &str = "No file of the vault was accepted on this computer (each one is gone or was left out; see the list above, if any), so the vault was left out of this cycle. This cycle removed no vault file on your other devices. Restore or fix the files, or confirm the removal on the desktop";
-        const PT: &str = "Nenhum arquivo do cofre foi aceito neste computador (cada um sumiu ou ficou de fora; veja a lista acima, se houver), então o cofre ficou fora deste ciclo. Este ciclo não removeu nenhum arquivo do cofre nos seus outros dispositivos. Restaure ou corrija os arquivos, ou confirme a remoção no desktop";
+        const EN: &str = "No file of the vault was accepted on this computer (each one is gone or was left out; see the list above, if any), so nothing is syncing. This cycle sent, received and removed nothing on your other devices. Restore or fix the files, or confirm the removal on the desktop";
+        const PT: &str = "Nenhum arquivo do cofre foi aceito neste computador (cada um sumiu ou ficou de fora; veja a lista acima, se houver), então nada está sincronizando. Este ciclo não enviou, não recebeu e não removeu nada nos seus outros dispositivos. Restaure ou corrija os arquivos, ou confirme a remoção no desktop";
         let report = |n: usize| ArcaSyncReport {
             secret_skipped: vec![SkippedLogin { path: "github.bak".into(), reason: "not accepted by this device" }],
             vault_skipped: (0..n).map(|i| SkippedVaultFile { path: format!("f{i}.md"), reason: "symlink" }).collect(),

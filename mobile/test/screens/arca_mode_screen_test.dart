@@ -415,11 +415,11 @@ void main() {
     test('the words of the emptied vault warning say "no file accepted", not "every file is gone"', () {
       expect(
         en.arcaModeVaultEmptied,
-        'No file of the vault was accepted on this device (each one is gone or was left out), so the vault was left out of this sync. This sync removed no vault file on your other devices.',
+        'No file of the vault was accepted on this device (each one is gone or was left out), so nothing is syncing. This sync sent, received and removed nothing on your other devices.',
       );
       expect(
         pt.arcaModeVaultEmptied,
-        'Nenhum arquivo do cofre foi aceito neste dispositivo (cada um sumiu ou ficou de fora), então o cofre ficou de fora desta sincronização. Esta sincronização não removeu nenhum arquivo do cofre nos seus outros dispositivos.',
+        'Nenhum arquivo do cofre foi aceito neste dispositivo (cada um sumiu ou ficou de fora), então nada está sincronizando. Esta sincronização não enviou, não recebeu e não removeu nada nos seus outros dispositivos.',
       );
     });
 
