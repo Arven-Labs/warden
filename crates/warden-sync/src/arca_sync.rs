@@ -115,7 +115,7 @@ fn renew_modified(paths: &[std::path::PathBuf]) -> usize {
     let now = std::time::SystemTime::now();
     let mut renewed = 0;
     for path in paths {
-        match std::fs::symlink_metadata(path) {
+        match std::fs::metadata(path) {
             Ok(before) if before.is_file() => match renew_one(path, &before, now) {
                 Ok(()) => renewed += 1,
                 Err(error) => tracing::warn!("could not renew the time of a work file left by the clear of conflict copies: {:?}", error.kind()),
