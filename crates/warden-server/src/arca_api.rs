@@ -432,7 +432,7 @@ fn used_bytes_with(dir: &Path, metadata_of: impl Fn(&std::fs::DirEntry) -> std::
     let mut total = 0u64;
     for kind in ["blob", "manifest"] {
         for entry in std::fs::read_dir(dir.join(kind))? {
-            total = total.saturating_add(file_cost(metadata_of(&entry?))?);
+            total = total.saturating_add(metadata_of(&entry?).map(|meta| if meta.is_file() { disk_cost(meta.len()) } else { 0 })?);
         }
     }
     Ok(total)
