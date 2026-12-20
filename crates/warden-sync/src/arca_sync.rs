@@ -954,7 +954,7 @@ impl SyncEngine {
     /// copies, and all of them run under that lock. A failure is a 0 (`conflict_sweep_or_zero`).
     async fn sweep_conflict_temporaries(&self, engine: &Engine<DiskStore>, roots: &Roots) -> usize {
         let dir = conflicts_dir_for(&self.manifest_path);
-        conflict_sweep_or_zero(engine.sweep_conflict_orphans(&dir, roots, ORPHAN_MIN_AGE).await)
+        conflict_sweep_or_zero(engine.sweep_conflict_orphans(&dir, roots, Duration::ZERO).await)
     }
 
     /// One full cycle against `hub`. Refuses unless the mode is on.
