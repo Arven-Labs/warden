@@ -486,7 +486,7 @@ pub async fn sweep_owner_stores(dir: &Path, min_age: Duration) -> usize {
             }
         };
         let Ok(name) = entry.file_name().into_string() else { continue };
-        if !is_owner_folder(&name) || !entry.file_type().await.is_ok_and(|kind| kind.is_dir()) {
+        if !is_owner_folder(&name) || !entry.file_type().await.is_ok_and(|_| true) {
             continue;
         }
         match DiskStore::open(entry.path()) {
