@@ -123,7 +123,7 @@ export const syncPt: Record<keyof typeof sync, string> = {
   "arca.loginsStopYes": "Sim, parar",
   "arca.loginsStopFailed": "Não foi possível parar de sincronizar os logins: {message}",
   "arca.noticeFolderMissing": "A pasta dos logins MCP não existe, então os logins não estão sincronizando (nada foi removido nos seus outros dispositivos). Restaure a pasta com os arquivos para voltar. Se você criar uma pasta vazia, os logins serão removidos em todos os dispositivos.",
-  "arca.noticeVaultEmptied": "Nenhum arquivo do cofre foi aceito neste computador (cada um sumiu ou ficou de fora; veja a lista acima, se houver), então o cofre não está sincronizando. Este ciclo não removeu nada nos seus outros dispositivos. Restaure ou corrija os arquivos para voltar, ou remova de propósito pelo botão abaixo.",
+  "arca.noticeVaultEmptied": "Nenhum arquivo do cofre foi aceito neste computador (cada um sumiu ou ficou de fora; veja a lista acima, se houver), então o cofre não está sincronizando. Este ciclo não removeu nenhum arquivo do cofre nos seus outros dispositivos. Restaure ou corrija os arquivos para voltar, ou remova de propósito pelo botão abaixo.",
   "arca.noticeLoginsEmptied": "A pasta dos logins MCP não tem mais nenhum login, então os logins não estão sincronizando (nada foi removido nos seus outros dispositivos). Restaure os arquivos de login para voltar, ou remova de propósito pelo botão abaixo.",
   "arca.emptyVault": "Remover os arquivos do cofre de propósito",
   "arca.emptyLogins": "Remover os logins de propósito",
