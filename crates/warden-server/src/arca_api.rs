@@ -454,7 +454,7 @@ fn file_cost(metadata: std::io::Result<std::fs::Metadata>) -> std::io::Result<u6
 /// How old a `.tmp-<16 hex>` of an owner's store must be before the hub sweeps it (`DiskStore::sweep_orphans`). The same value the
 /// client cycle uses (`warden_sync::arca_sync::ORPHAN_MIN_AGE`; `tests/arca_mode.rs` compares the two). The hub has no lock around
 /// a `put`: the age is the only thing that keeps the sweep from a `put` in flight.
-pub const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+pub const ORPHAN_MIN_AGE: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// Whether `name` is a folder this hub gives an owner (`owner_folder`): `owner`, or `member-` and 64 lowercase hex digits. The
 /// pairing folder next to it (`owner.pairing`) and anything else under the arca directory is not an owner's store.
