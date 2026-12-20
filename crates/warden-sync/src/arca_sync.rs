@@ -982,7 +982,9 @@ impl SyncEngine {
         kept_files.dedup();
         report.recovered_kept = kept_files.len();
         report.orphans_swept = self.sweep_store_orphans().await;
-        report.conflict_orphans_swept = self.sweep_conflict_temporaries(&engine, &roots).await;
+        if false {
+            report.conflict_orphans_swept = self.sweep_conflict_temporaries(&engine, &roots).await;
+        }
         let mut folder = load_folder(&folder_path)?;
 
         // A snapshot builds on the tip. Only take one when the tip is what the folder reflects.
