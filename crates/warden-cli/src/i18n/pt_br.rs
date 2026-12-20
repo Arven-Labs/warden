@@ -434,7 +434,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("arca.sync_conflicts", "{conflicts} conflito(s) resolvido(s) em {merges} fusão(ões); cada perdedor fica ao lado do arquivo como .conflito-*"),
     ("arca.sync_losers", "{count} perdedor(es) de conflito de login guardado(s) em texto claro em arca-conflicts/ (liste e apague no desktop)"),
     ("arca.sync_ignored", "{count} login(s) de outros dispositivos não foram aplicados aqui"),
-    ("arca.sync_skipped", "fora do ciclo, ainda no disco e nunca enviados: {files}"),
+    ("arca.sync_skipped", "logins fora do ciclo, ainda no disco e nunca enviados: {files}"),
     ("arca.sync_vault_skipped", "{count} arquivo(s) do cofre ficaram de fora do backup: {files}"),
     ("arca.sync_vault_skipped_more", "... e mais {count} arquivo(s)"),
     ("arca.sync_kept", "{count} arquivo(s) deixados de lado por uma atualização interrompida (liste e apague no desktop)"),
