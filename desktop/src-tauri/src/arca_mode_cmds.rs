@@ -125,7 +125,7 @@ pub struct SyncPayload {
     pub forged: usize,
     /// The logins were accepted but their folder is gone: the class was left out of the cycle and nothing was removed.
     pub secret_folder_missing: bool,
-    /// Every file of the vault is gone from this computer: the arca refuses to publish that, so the vault was left out of the cycle.
+    /// No file of the vault was accepted on this computer (each is gone or was skipped): the arca refuses to publish that, so the vault was left out of the cycle.
     pub vault_emptied: bool,
     /// The logins folder has no login left to send: the class was left out of the cycle and nothing was removed.
     pub secret_emptied: bool,

@@ -3988,10 +3988,8 @@ fn arca_report_lines(report: &ArcaSyncReport) -> Vec<String> {
     if report.secret_ignored > 0 {
         lines.push(tr!("arca.sync_ignored", count = report.secret_ignored));
     }
-    if !report.secret_skipped.is_empty() {
-        let files = report.secret_skipped.iter().map(|skipped| format!("{} ({})", skipped.path, skipped.reason)).collect::<Vec<_>>().join(", ");
-        lines.push(tr!("arca.sync_skipped", files = files));
-    }
+    // The vault list and its line come before the login list: the line says "see the list above", and a login list right above it
+    // (the vault list is empty when every vault file is gone) would read as the vault's.
     if !report.vault_skipped.is_empty() {
         let (shown, more) = report.vault_skipped_shown();
         let files = shown.iter().map(|skipped| format!("{} ({})", skipped.path, skipped.reason)).collect::<Vec<_>>().join(", ");
@@ -3999,6 +3997,13 @@ fn arca_report_lines(report: &ArcaSyncReport) -> Vec<String> {
         if more > 0 {
             lines.push(tr!("arca.sync_vault_skipped_more", count = more));
         }
+    }
+    if report.vault_emptied {
+        lines.push(tr!("arca.sync_vault_emptied"));
+    }
+    if !report.secret_skipped.is_empty() {
+        let files = report.secret_skipped.iter().map(|skipped| format!("{} ({})", skipped.path, skipped.reason)).collect::<Vec<_>>().join(", ");
+        lines.push(tr!("arca.sync_skipped", files = files));
     }
     if report.recovered_kept > 0 {
         lines.push(tr!("arca.sync_kept", count = report.recovered_kept));
@@ -4008,9 +4013,6 @@ fn arca_report_lines(report: &ArcaSyncReport) -> Vec<String> {
     }
     if report.forged > 0 {
         lines.push(tr!("arca.sync_forged", count = report.forged));
-    }
-    if report.vault_emptied {
-        lines.push(tr!("arca.sync_vault_emptied"));
     }
     if report.secret_emptied {
         lines.push(tr!("arca.sync_secret_emptied"));
@@ -7797,8 +7799,50 @@ mod tests {
             ..Default::default()
         };
         let text = arca_report_lines(&report).join("\n");
-        for needle in ["2 conflict(s)", "3 login conflict loser(s)", "4 login(s) from other devices", "github.bak", "5 file(s) left aside", "every vault file is gone", "no login left to send", "logins folder is gone"] {
+        for needle in ["2 conflict(s)", "3 login conflict loser(s)", "4 login(s) from other devices", "github.bak", "5 file(s) left aside", "No file of the vault was accepted on this computer", "no login left to send", "logins folder is gone"] {
             assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+        }
+    }
+
+    /// P201: the login list sits under the vault line now, so it says it is about logins and cannot be read as one more vault file.
+    #[test]
+    fn the_list_of_logins_left_out_says_it_is_about_logins() {
+        let report = ArcaSyncReport { secret_skipped: vec![SkippedLogin { path: "github.bak".into(), reason: "not accepted by this device" }], ..Default::default() };
+        speak(i18n::Locale::En);
+        let lines = arca_report_lines(&report);
+        assert!(lines.iter().any(|l| l == "logins left out of the cycle, still on disk and never sent: github.bak (not accepted by this device)"), "{lines:#?}");
+        speak(i18n::Locale::PtBr);
+        let lines = arca_report_lines(&report);
+        assert!(lines.iter().any(|l| l == "logins fora do ciclo, ainda no disco e nunca enviados: github.bak (not accepted by this device)"), "{lines:#?}");
+    }
+
+    /// P201: the "no file of the vault was accepted" line says "see the list above", so it comes right after the vault list (and its
+    /// "more" line), never after the logins or the other lines, and it says only what holds: no VAULT file was removed on the other devices.
+    #[test]
+    fn the_no_vault_file_accepted_line_follows_the_vault_list_and_says_only_what_holds() {
+        const EN: &str = "No file of the vault was accepted on this computer (each one is gone or was left out; see the list above, if any), so the vault was left out of this cycle. This cycle removed no vault file on your other devices. Restore or fix the files, or confirm the removal on the desktop";
+        const PT: &str = "Nenhum arquivo do cofre foi aceito neste computador (cada um sumiu ou ficou de fora; veja a lista acima, se houver), então o cofre ficou fora deste ciclo. Este ciclo não removeu nenhum arquivo do cofre nos seus outros dispositivos. Restaure ou corrija os arquivos, ou confirme a remoção no desktop";
+        let report = |n: usize| ArcaSyncReport {
+            secret_skipped: vec![SkippedLogin { path: "github.bak".into(), reason: "not accepted by this device" }],
+            vault_skipped: (0..n).map(|i| SkippedVaultFile { path: format!("f{i}.md"), reason: "symlink" }).collect(),
+            recovered_kept: 5,
+            forged: 2,
+            vault_emptied: true,
+            ..Default::default()
+        };
+        for (locale, line) in [(i18n::Locale::En, EN), (i18n::Locale::PtBr, PT)] {
+            speak(locale);
+            for (n, lines_after_list) in [(0, 0), (1, 1), (25, 2)] {
+                let lines = arca_report_lines(&report(n));
+                let logins = lines.iter().position(|l| l.contains("github.bak")).expect("premise: the login list is on the screen too");
+                let emptied = lines.iter().position(|l| l == line).unwrap_or_else(|| panic!("n={n}: the line is missing: {lines:#?}"));
+                // With no vault list the line must not sit under the login list, which would read as the vault's.
+                assert!(emptied < logins, "n={n}: the line comes before the login list: {lines:#?}");
+                if n > 0 {
+                    let list = lines.iter().position(|l| l.contains("f0.md (symlink)")).expect("premise: the vault list is on the screen");
+                    assert_eq!(emptied, list + lines_after_list, "n={n}: right after the vault list: {lines:#?}");
+                }
+            }
         }
     }
 
