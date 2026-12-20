@@ -55,4 +55,4 @@ warden-sync = { path = "../../crates/warden-sync", features = ["arca"] }
 tauri = { version = "2", features = ["test"] }
 # Only to build a `PendingEpoch` (an `ObjectId`) in the tests of `arca_mode_cmds.rs`: the code itself never names an arca type. Same pin as
 # `warden-sync` and `warden-server`, so the lock gets no new package.
-arca-core = { git = "https://github.com/Arven-Labs/arca", rev = "870c1020d244926367a478d879808c615f8e9e54", features = ["hub"] }
+arca-core = { git = "https://github.com/Arven-Labs/arca", rev = "f00dbeee91cc7be816ea97fdecac8174c59e913c", features = ["hub"] }

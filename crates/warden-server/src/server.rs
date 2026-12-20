@@ -50,6 +50,7 @@ use crate::remote_tool::{RemoteTool, RemoteToolChannel, DEFAULT_TIMEOUT as REMOT
 use crate::node_tools::NodeToolFactory;
 use crate::nodes::{handle_list_nodes, handle_set_node_access, ConnectedNode, HubNodeModelRouter, ModelChannel, NodeRegistry};
 use crate::scheduler::{scheduler_loop, TaskRunner, DEFAULT_TICK as DEFAULT_TASK_TICK};
+use crate::arca_sweep::{arca_sweep_loop, DEFAULT_SWEEP as DEFAULT_ARCA_SWEEP};
 use crate::worktree_sweep::{worktree_sweep_loop, DEFAULT_SWEEP as DEFAULT_WORKTREE_SWEEP};
 use crate::task_admin::{handle_list_tasks, handle_task_change, TaskAccess, TaskChange};
 use crate::sync::{handle_sync_action, handle_sync_status, SyncAccess};
@@ -449,6 +450,7 @@ impl Server {
             tokens_path,
             runner: self.tasks.as_ref().map(|tasks| WebhookRunner::new(tasks.store().conversations_dir(), self.changes.clone()).with_activity(self.activity.clone())),
         });
+        let arca_dir = self.arca.as_ref().map(|config| config.dir.clone());
         let arca = self.arca.map(|config| crate::arca_api::ArcaContext::new(config, self.devices_path.clone()));
         let space_vaults = SpaceVaults::default();
         let member_vaults = MemberVaults::default();
@@ -525,6 +527,8 @@ impl Server {
         };
         // P124: only where tasks can run (a code engine) is there a task that may be working in a worktree, and its lock is this process's.
         let _worktree_sweep = ctx.code_engine.is_some().then(|| AbortOnDrop(tokio::spawn(worktree_sweep_loop(ctx.orchestrator.clone(), self.worktree_sweep))));
+        // P-25 (arca): where the hub keeps arca stores, the temporaries of interrupted uploads are swept at start-up and once a day.
+        let _arca_sweep = arca_dir.map(|dir| AbortOnDrop(tokio::spawn(arca_sweep_loop(dir, DEFAULT_ARCA_SWEEP))));
         let _sync_loop = match (&ctx.sync, self.sync_loop) {
             (Some(runner), Some(every)) => Some(AbortOnDrop(tokio::spawn(sync_loop(runner.clone(), every, ctx.settings.clone(), ctx.orchestrator.clone())))),
             _ => None,

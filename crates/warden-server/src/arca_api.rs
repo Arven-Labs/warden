@@ -422,14 +422,150 @@ async fn over_quota(dir: &Path, target: &str, length: u64, max_owner_bytes: u64)
 /// What the owner's objects take on disk: every file in `blob/` and `manifest/`, each rounded up to whole blocks. One
 /// `read_dir` of each, the same order of cost as listing them.
 fn used_bytes(dir: &Path) -> std::io::Result<u64> {
+    used_bytes_with(dir, |entry| entry.metadata())
+}
+
+/// `used_bytes` with the way an entry's metadata is read given by the caller, so a test can make one entry vanish after the listing
+/// (the only way to reach that moment). The production caller passes `DirEntry::metadata`; that the real `used_bytes` passes it is
+/// by reading, not by a test.
+fn used_bytes_with(dir: &Path, metadata_of: impl Fn(&std::fs::DirEntry) -> std::io::Result<std::fs::Metadata>) -> std::io::Result<u64> {
     let mut total = 0u64;
     for kind in ["blob", "manifest"] {
         for entry in std::fs::read_dir(dir.join(kind))? {
-            let meta = entry?.metadata()?;
-            if meta.is_file() {
-                total = total.saturating_add(disk_cost(meta.len()));
-            }
+            total = total.saturating_add(file_cost(metadata_of(&entry?))?);
         }
     }
     Ok(total)
+}
+
+/// What one entry of `used_bytes` costs: its blocks if it is a file, nothing if it is not. An entry that vanished between the
+/// `read_dir` and its `metadata` costs nothing: it is not part of what the owner keeps. Three things make an entry vanish there: the
+/// sweep below (it removes a `.tmp-`), the `rename` that ends another `put` of the same owner (up to `max_concurrent_per_owner` at
+/// once, the one asking included), and that `put` failing and removing its own temporary. The last two could already happen, so this
+/// also closes a 503 that was there before. Any other error stays an error (`over_quota` answers it with a 503).
+fn file_cost(metadata: std::io::Result<std::fs::Metadata>) -> std::io::Result<u64> {
+    match metadata {
+        Ok(meta) => Ok(if meta.is_file() { disk_cost(meta.len()) } else { 0 }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error),
+    }
+}
+
+/// How old a `.tmp-<16 hex>` of an owner's store must be before the hub sweeps it (`DiskStore::sweep_orphans`). The same value the
+/// client cycle uses (`warden_sync::arca_sync::ORPHAN_MIN_AGE`; `tests/arca_mode.rs` compares the two). The hub has no lock around
+/// a `put`: the age is the only thing that keeps the sweep from a `put` in flight.
+pub const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Whether `name` is a folder this hub gives an owner (`owner_folder`): `owner`, or `member-` and 64 lowercase hex digits. The
+/// pairing folder next to it (`owner.pairing`) and anything else under the arca directory is not an owner's store.
+fn is_owner_folder(name: &str) -> bool {
+    name == "owner" || name.strip_prefix("member-").is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
+/// One pass over the owners' folders under `dir`: removes the `.tmp-<16 hex>` of each `DiskStore` that is `min_age` old or older.
+/// Returns how many it removed. A folder it cannot sweep is logged (its name is a hash of the user's, not the name) and skipped, and
+/// so is an unreadable `dir`, or an error half way through listing it (the owners not reached wait for the next pass; by reading, no
+/// test reaches an error half way through a listing): the hub keeps serving. Only real folders are looked at (a link named `owner` is not followed).
+pub async fn sweep_owner_stores(dir: &Path, min_age: Duration) -> usize {
+    let mut folders = match tokio::fs::read_dir(dir).await {
+        Ok(folders) => folders,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return 0,
+        Err(error) => {
+            tracing::warn!("the arca directory could not be read for the sweep of old temporaries: {error}");
+            return 0;
+        }
+    };
+    let mut removed = 0;
+    loop {
+        let entry = match folders.next_entry().await {
+            Ok(Some(entry)) => entry,
+            Ok(None) => break,
+            Err(error) => {
+                tracing::warn!("the arca directory could not be listed to the end for the sweep of old temporaries: {error}");
+                break;
+            }
+        };
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        if !is_owner_folder(&name) || !entry.file_type().await.is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        match DiskStore::open(entry.path()) {
+            Ok(store) => match store.sweep_orphans(min_age).await {
+                Ok(count) => removed += count,
+                Err(error) => tracing::warn!("the sweep of old temporaries in the arca store {name} failed: {error:?}"),
+            },
+            Err(error) => tracing::warn!("the arca store {name} could not be opened for the sweep of old temporaries: {error:?}"),
+        }
+    }
+    removed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    /// `used_bytes` reads each entry after listing the folder, and a sweep can remove a temporary in between: that entry is gone, so
+    /// it costs nothing (it would be a 503 `over_quota` otherwise: that last step is by reading, this test calls only `file_cost`).
+    /// Any other error is still an error, and a real file costs its blocks.
+    #[test]
+    fn an_entry_that_vanished_under_the_sweep_costs_nothing_and_another_error_stays_an_error() {
+        assert_eq!(file_cost(Err(Error::from(ErrorKind::NotFound))).ok(), Some(0));
+        assert_eq!(file_cost(Err(Error::from(ErrorKind::PermissionDenied))).map_err(|e| e.kind()), Err(ErrorKind::PermissionDenied));
+
+        let dir = std::env::temp_dir().join(format!("warden-server-file-cost-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("file"), b"ten bytes!").unwrap();
+        assert_eq!(file_cost(std::fs::metadata(dir.join("file"))).unwrap(), BLOCK, "a small file costs a whole block");
+        assert_eq!(file_cost(std::fs::metadata(dir.join("sub"))).unwrap(), 0, "a folder costs nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The sum itself (`used_bytes_with`) goes through `file_cost`: with the metadata of the temporary failing with `NotFound` after the
+    /// listing, the sum is the other two files and not an error; any other error still stops it. That the real `used_bytes` hands in
+    /// `DirEntry::metadata` is not proved by a test (one line, read).
+    #[test]
+    fn the_sum_of_used_bytes_skips_an_entry_that_vanishes_after_the_listing_and_stops_on_another_error() {
+        let dir = std::env::temp_dir().join(format!("warden-server-used-bytes-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(dir.join("blob")).unwrap();
+        std::fs::create_dir_all(dir.join("manifest")).unwrap();
+        std::fs::write(dir.join("blob").join("object"), b"ten bytes!").unwrap();
+        std::fs::write(dir.join("blob").join(".tmp-0123456789abcdef"), b"ten bytes!").unwrap();
+        std::fs::write(dir.join("manifest").join("manifest"), b"ten bytes!").unwrap();
+        assert_eq!(used_bytes(&dir).unwrap(), 3 * BLOCK, "premise: the three files are counted when nothing vanishes");
+
+        let vanishes = |entry: &std::fs::DirEntry| if entry.file_name() == ".tmp-0123456789abcdef" { Err(Error::from(ErrorKind::NotFound)) } else { entry.metadata() };
+        assert_eq!(used_bytes_with(&dir, vanishes).unwrap(), 2 * BLOCK, "the one that vanished costs nothing, the others are counted");
+        let denied = |_: &std::fs::DirEntry| Err(Error::from(ErrorKind::PermissionDenied));
+        assert_eq!(used_bytes_with(&dir, denied).map_err(|e| e.kind()), Err(ErrorKind::PermissionDenied), "another error is still an error");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The sweep only looks in the folders this hub gives an owner. The shape it accepts is tied to the one `owner_folder` makes (if
+    /// one changes without the other, no member is swept, silently), and a name that only looks like it (the pairing folder, a
+    /// capital, a hash a character short or long, a trailing space) is not an owner's store.
+    #[test]
+    fn the_sweep_accepts_the_folders_owner_folder_makes_and_nothing_that_only_looks_like_them() {
+        assert!(is_owner_folder(&owner_folder(None)), "the root's folder");
+        assert!(is_owner_folder(&owner_folder(Some("ana"))), "a member's folder");
+        let member = owner_folder(Some("ana"));
+        let hash = member.strip_prefix("member-").unwrap().to_string();
+        assert_eq!(hash.len(), 64, "premise: the hash is 64 characters");
+        let not_folders = [
+            "".to_string(),
+            "owner.pairing".to_string(),
+            "owner ".to_string(),
+            "Owner".to_string(),
+            "member-".to_string(),
+            format!("{member}.pairing"),
+            format!("member-{}", &hash[1..]),
+            format!("member-{hash}0"),
+            format!("member-{}", hash.to_uppercase()),
+            format!("member-{}g", &hash[1..]),
+            format!("Member-{hash}"),
+            "notes".to_string(),
+        ];
+        let wrong: Vec<&String> = not_folders.iter().filter(|name| is_owner_folder(name)).collect();
+        assert!(wrong.is_empty(), "taken for an owner's folder: {wrong:?}");
+    }
 }

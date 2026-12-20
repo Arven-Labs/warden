@@ -932,3 +932,93 @@ async fn leftovers_of_a_crashed_call_are_swept_once_they_are_older_than_the_ttl(
     hub.call("GET", OFFERS, Some(&a), None).await;
     assert!(leftovers.iter().all(|f| !f.exists()), "old tmp- and taken- files are gone");
 }
+
+/// P-25 (arca): a hub that starts finds the `.tmp-<16 hex>` an interrupted `put` left in an owner's `blob/` or `manifest/` and
+/// removes the ones that are `ORPHAN_MIN_AGE` old. It only looks in the folders an owner gets (`owner`, `member-<64 hex>`), so the
+/// pairing folder next to them (`owner.pairing`) and any other name under the arca directory are not touched, and it keeps the
+/// temporary of a `put` that may still be running (younger than the age). Proved at start-up only: the 24 h timer has no test.
+#[tokio::test]
+async fn a_hub_that_starts_removes_old_store_temporaries_of_the_owners_and_only_those() {
+    use warden_server::arca_api::ORPHAN_MIN_AGE;
+    let dir = support::unique_temp_dir("warden-server-arca-sweep");
+    let arca_dir = dir.join("arca");
+    let hour = Duration::from_secs(3600);
+    let plant = |folder: &str, kind: &str, name: &str, age: Duration| -> PathBuf {
+        let path = arca_dir.join(folder).join(kind).join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age).unwrap();
+        path
+    };
+    let member = format!("member-{}", "ab".repeat(32));
+    let old_blob = plant("owner", "blob", ".tmp-0123456789abcdef", ORPHAN_MIN_AGE + hour);
+    let old_manifest_of_a_member = plant(&member, "manifest", ".tmp-fedcba9876543210", ORPHAN_MIN_AGE + hour);
+    let young = plant("owner", "blob", ".tmp-1111111111111111", ORPHAN_MIN_AGE - hour);
+    let fresh = plant("owner", "manifest", ".tmp-2222222222222222", Duration::ZERO);
+    let in_the_pairing_folder = plant("owner.pairing", "blob", ".tmp-3333333333333333", ORPHAN_MIN_AGE + hour);
+    let in_a_stranger = plant("notes", "blob", ".tmp-4444444444444444", ORPHAN_MIN_AGE + hour);
+    let all = [&old_blob, &old_manifest_of_a_member, &young, &fresh, &in_the_pairing_folder, &in_a_stranger];
+    assert!(all.iter().all(|path| path.is_file()), "premise: every temporary exists before the hub starts");
+
+    let orchestrator = Orchestrator::new(Arc::new(support::MockProvider::replying("hi")), Arc::new(Vault::new(dir.join("vault"))));
+    let server = Server::bind("127.0.0.1:0".parse().unwrap(), "test-key", "Test Hub", Arc::new(orchestrator), dir.join("conversations"), dir.join("devices.json"))
+        .await
+        .unwrap()
+        .with_arca_limits(arca_dir.clone(), ArcaLimits::default());
+    tokio::spawn(server.serve());
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && (old_blob.exists() || old_manifest_of_a_member.exists()) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The pass walks the folders one after the other: give it time to reach the ones that must stay (the negative checks below).
+    // The exact count and the folders it skips are proved without waiting by the test that calls `sweep_owner_stores` directly.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!old_blob.exists(), "an old temporary in the owner's blob/ is swept when the hub starts");
+    assert!(!old_manifest_of_a_member.exists(), "so is one in a member's manifest/");
+    assert!(young.is_file() && fresh.is_file(), "a temporary younger than the age may belong to a put in flight");
+    assert!(in_the_pairing_folder.is_file(), "the pairing folder is not an owner's store");
+    assert!(in_a_stranger.is_file(), "a folder that is not shaped like an owner's is not swept");
+}
+
+/// P-25 (arca), the pass itself without the hub and without waiting: `sweep_owner_stores` returns how many it removed, leaves what
+/// is not an owner's folder alone, and does not follow a link named like an owner (it would sweep a folder outside the arca directory).
+#[tokio::test]
+async fn sweeping_the_owner_stores_counts_what_it_removes_and_does_not_follow_a_link_named_like_an_owner() {
+    use warden_server::arca_api::{sweep_owner_stores, ORPHAN_MIN_AGE};
+    let dir = support::unique_temp_dir("warden-server-arca-sweep-direct");
+    let arca_dir = dir.join("arca");
+    let hour = Duration::from_secs(3600);
+    let plant = |root: &std::path::Path, folder: &str, kind: &str, name: &str, age: Duration| -> PathBuf {
+        let path = root.join(folder).join(kind).join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age).unwrap();
+        path
+    };
+    let member = format!("member-{}", "ab".repeat(32));
+    let old_blob = plant(&arca_dir, "owner", "blob", ".tmp-0123456789abcdef", ORPHAN_MIN_AGE + hour);
+    let old_manifest_of_a_member = plant(&arca_dir, &member, "manifest", ".tmp-fedcba9876543210", ORPHAN_MIN_AGE + hour);
+    let young = plant(&arca_dir, "owner", "blob", ".tmp-1111111111111111", ORPHAN_MIN_AGE - hour);
+    let in_the_pairing_folder = plant(&arca_dir, "owner.pairing", "blob", ".tmp-3333333333333333", ORPHAN_MIN_AGE + hour);
+    let in_a_stranger = plant(&arca_dir, "notes", "blob", ".tmp-4444444444444444", ORPHAN_MIN_AGE + hour);
+    // A folder outside the arca directory, reachable only through a link named like a member's folder.
+    let outside = plant(&dir, "outside", "blob", ".tmp-5555555555555555", ORPHAN_MIN_AGE + hour);
+    #[cfg(unix)]
+    {
+        let link = arca_dir.join(format!("member-{}", "cd".repeat(32)));
+        std::os::unix::fs::symlink(dir.join("outside"), &link).unwrap();
+        assert!(link.join("blob").is_dir(), "premise: the link leads to a folder with a blob/");
+    }
+    let all = [&old_blob, &old_manifest_of_a_member, &young, &in_the_pairing_folder, &in_a_stranger, &outside];
+    assert!(all.iter().all(|path| path.is_file()), "premise: every temporary exists before the pass");
+
+    let removed = sweep_owner_stores(&arca_dir, ORPHAN_MIN_AGE).await;
+
+    assert_eq!(removed, 2, "the two old temporaries of real owner folders, and nothing else");
+    assert!(!old_blob.exists() && !old_manifest_of_a_member.exists(), "the two are gone");
+    assert!(young.is_file(), "the younger one stays");
+    assert!(in_the_pairing_folder.is_file() && in_a_stranger.is_file(), "what is not an owner's folder stays");
+    assert!(outside.is_file(), "a link named like an owner is not followed out of the arca directory");
+    assert_eq!(sweep_owner_stores(&arca_dir.join("nothing-here"), ORPHAN_MIN_AGE).await, 0, "a directory that does not exist is a 0, not a panic");
+}
