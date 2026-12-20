@@ -6,6 +6,16 @@
 
 ---
 
+### 2026-12-20 (4) — P201 (2), celular: a faixa do cofre esvaziado diz "nenhum arquivo aceito" (warden#592, este PR)
+
+- **Pedido**: "vamos de P201 do celular". Plano em plan mode; redação (A, espelha o desktop sem "veja a lista") e escopo "só o texto, lista fora" escolhidos pelo dono.
+- **Feito**: `arcaModeVaultEmptied` (ARB en e pt) e os 3 arquivos gerados do l10n (editados à mão), docstring da ponte (`arca_mode.rs:65`) e do Dart gerado (`arca_mode.dart:172`), teste que prende o texto literal (`mobile/test/screens/arca_mode_screen_test.dart`, `the words of the emptied vault warning say "no file accepted"…`). **Decisão do dono na revisão:** a cauda "Nada foi enviado nem removido" virou "Esta sincronização não removeu nenhum arquivo do cofre nos seus outros dispositivos" (um snapshot pendente de um ciclo cujo `pull` falhou pode ser enviado).
+- **Provas (CI)**: vermelho 1 em `7619e80` (run `50649786229`, job `Mobile`, passo Tests; `analyze` passou): o teste caiu por asserção **no 1º `expect`, o do en**; o do pt só valeu na rodada verde. Vermelho 2 em `13767cc` (run `50652037261`): o mesmo teste, de novo no en. Verde em `c17103c` (`CI` `50653465513`, `CI Private Files` `50653465508`).
+- **Mutação (1, base `c17103c`)**: M1 (#594, `c3b7e73`, run `50653792398`): `app_en.arb` volta à cauda "Nothing was sent or removed" → caiu só o mesmo teste. Isso também prova que o CI regenera o l10n a partir do ARB (por `generate: true`): a edição à mão dos gerados não é conferida por ninguém. PR fechado e branch apagada. Só o en; o pt provado pela igualdade na rodada verde.
+- **Revisão**: `adversarial-reviewer` 2 vezes (`4bfd508`, `c17103c`): sem crítico; importante 1 (cauda falsa por snapshot pendente: decisão do dono, aplicada), importante 2 (a mesma frase "não removeu" tem um caso falso por snapshot parcial pendente, desktop, CLI e celular: **limite aceito pelo dono, P205**), sugestão (a repetição "desta sincronização. Esta sincronização", estilo, igual ao CLI; não reaberta). O delta de registro NÃO foi relido.
+- **Não verificado**: nada compilado na VM (sem flutter); tela não vista; os gerados do l10n à mão sem conferência do gerador; "esta sincronização não removeu nenhum arquivo do cofre" e a hipótese do P206 (reversão por `folder = tip.id`) por leitura do arca (`rev` `870c1020`), não medidas.
+- **Próximo (fonte lida: PENDING P204, P205, P206)**: P206 (medir a hipótese de reversão, perda de edição se real), P205 (limite da frase, decisão do dono sobre estreitar nos 3 apps) e P204 (lista no celular, pede o codegen no PC do dono).
+
 ### 2026-12-20 (3) — P203: os textos de logins dizem "nenhum login removido", no desktop e no CLI (warden#588, este PR)
 
 - **Pedido**: "pode seguir sim" (P203, depois do P202). Plano em plan mode; redação (opção A, "Este ciclo não removeu nenhum login nos seus outros dispositivos") e escopo (desktop e CLI no mesmo PR) escolhidos pelo dono.

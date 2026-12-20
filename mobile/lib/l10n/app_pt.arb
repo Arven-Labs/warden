@@ -629,7 +629,7 @@
   "arcaModeSyncing": "Sincronizando…",
   "arcaModeSynced": "{pulled, plural, =0{Sincronizado. Nada novo no hub.} one{Sincronizado. 1 objeto recebido do hub.} other{Sincronizado. {pulled} objetos recebidos do hub.}}",
   "@arcaModeSynced": {"placeholders": {"pulled": {"type": "int"}}},
-  "arcaModeVaultEmptied": "Todos os arquivos do cofre sumiram deste dispositivo, então o cofre ficou de fora desta sincronização. Nada foi enviado nem removido.",
+  "arcaModeVaultEmptied": "Nenhum arquivo do cofre foi aceito neste dispositivo (cada um sumiu ou ficou de fora), então o cofre ficou de fora desta sincronização. Esta sincronização não removeu nenhum arquivo do cofre nos seus outros dispositivos.",
   "arcaModeInsecureTitle": "Este hub não é cifrado no caminho",
   "arcaModeInsecureWarning": "O hub em {address} usa http, que não é cifrado. O token deste dispositivo será enviado sem proteção até esse endereço, e qualquer pessoa no caminho poderia copiá-lo (na internet, pode ser qualquer pessoa). Com ele, ela entraria no hub como este dispositivo: usaria o que o hub oferece aos dispositivos aprovados e leria ou apagaria o que está guardado lá. O conteúdo do seu cofre continua cifrado, mas o token não. Se puder, use https. Se achar que o token vazou, revogue este dispositivo no hub.",
   "@arcaModeInsecureWarning": {"placeholders": {"address": {"type": "String"}}},
