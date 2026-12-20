@@ -1104,6 +1104,41 @@ async fn a_vault_with_every_file_left_out_still_lists_them() {
     assert_eq!(listed, [("note.md", "symlink")], "the list explains it even though the vault was left out of the cycle");
 }
 
+/// P206 (hypothesis of the warden#592 review, not measured before this test): a cycle that leaves the vault out (the arca's floor took it
+/// for emptied) still pulls a new tip from the hub and moves the folder to it without applying the vault files. If the old files
+/// come back afterwards, the next snapshot (built on that tip) would read them as an edit of the person and publish them over what the
+/// other device changed, with no conflict. The test asserts only that the other device's text is not lost without a trace.
+#[tokio::test]
+async fn a_vault_left_out_of_a_cycle_does_not_let_old_files_overwrite_what_another_device_changed() {
+    let hub = hub().await;
+    let (a, key) = first_device("a-p206");
+    write(&a, "note.md", "v1");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let (store_a, store_b) = (hub.store("dev-a-p206"), hub.store("dev-b-p206"));
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    let b = paired_device("b-p206", key);
+    b.engine.arca_enable(false, 3).await.unwrap();
+    b.engine.arca_sync(&store_b, 4).await.unwrap();
+    assert_eq!(files(&b.vault).get("note.md").map(String::as_str), Some("v1"), "premise: both devices start with v1");
+
+    write(&b, "note.md", "v2");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+
+    std::fs::remove_file(a.vault.join("note.md")).unwrap();
+    let left_out = a.engine.arca_sync(&store_a, 6).await.unwrap();
+    assert!(left_out.vault_emptied, "premise: the floor of the arca took the vault of A for emptied");
+    assert!(left_out.pulled > 0, "premise: the tip of B reached A in the same cycle");
+    assert!(files(&a.vault).is_empty(), "premise: the cycle left the vault of A as it was (empty), without applying v2");
+
+    write(&a, "note.md", "v1");
+    a.engine.arca_sync(&store_a, 7).await.unwrap();
+    b.engine.arca_sync(&store_b, 8).await.unwrap();
+
+    let (notes_a, notes_b, copies_a, copies_b) = (files(&a.vault), files(&b.vault), conflict_copies(&a), conflict_copies(&b));
+    let still_there = notes_b.values().chain(copies_b.values()).chain(notes_a.values()).chain(copies_a.values()).any(|text| text == "v2");
+    assert!(still_there, "v2 was lost without a trace: A {notes_a:?} copies of A {copies_a:?}; B {notes_b:?} copies of B {copies_b:?}");
+}
+
 #[tokio::test]
 async fn a_login_named_like_a_windows_device_is_not_sent_and_is_reported() {
     let hub = hub().await;
