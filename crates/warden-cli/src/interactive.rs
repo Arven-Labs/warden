@@ -7804,6 +7804,18 @@ mod tests {
         }
     }
 
+    /// P201: the login list sits under the vault line now, so it says it is about logins and cannot be read as one more vault file.
+    #[test]
+    fn the_list_of_logins_left_out_says_it_is_about_logins() {
+        let report = ArcaSyncReport { secret_skipped: vec![SkippedLogin { path: "github.bak".into(), reason: "not accepted by this device" }], ..Default::default() };
+        speak(i18n::Locale::En);
+        let lines = arca_report_lines(&report);
+        assert!(lines.iter().any(|l| l == "logins left out of the cycle, still on disk and never sent: github.bak (not accepted by this device)"), "{lines:#?}");
+        speak(i18n::Locale::PtBr);
+        let lines = arca_report_lines(&report);
+        assert!(lines.iter().any(|l| l == "logins fora do ciclo, ainda no disco e nunca enviados: github.bak (not accepted by this device)"), "{lines:#?}");
+    }
+
     /// P201: the "no file of the vault was accepted" line says "see the list above", so it comes right after the vault list (and its
     /// "more" line), never after the logins or the other lines, and it says only what holds: no VAULT file was removed on the other devices.
     #[test]
