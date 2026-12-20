@@ -1221,6 +1221,44 @@ async fn a_vault_with_every_file_left_out_still_lists_them() {
     assert_eq!(listed, [("note.md", "symlink")], "the list explains it even though the vault was left out of the cycle");
 }
 
+/// P206 (hypothesis of the warden#592 review, not measured before this test): a cycle that leaves the vault out (the arca's floor took it
+/// for emptied) still pulls a new tip from the hub and moves the folder to it without applying the vault files. If the old files
+/// come back afterwards, the next snapshot (built on that tip) would read them as an edit of the person and publish them over what the
+/// other device changed, with no conflict. The test asserts only that the other device's text is not lost without a trace.
+#[tokio::test]
+async fn a_vault_left_out_of_a_cycle_does_not_let_old_files_overwrite_what_another_device_changed() {
+    let hub = hub().await;
+    let (a, key) = first_device("a-p206");
+    write(&a, "note.md", "v1");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let (store_a, store_b) = (hub.store("dev-a-p206"), hub.store("dev-b-p206"));
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    let b = paired_device("b-p206", key);
+    b.engine.arca_enable(false, 3).await.unwrap();
+    b.engine.arca_sync(&store_b, 4).await.unwrap();
+    assert_eq!(files(&b.vault).get("note.md").map(String::as_str), Some("v1"), "premise: both devices start with v1");
+
+    write(&b, "note.md", "v2");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+
+    std::fs::remove_file(a.vault.join("note.md")).unwrap();
+    let left_out = a.engine.arca_sync(&store_a, 6).await.unwrap();
+    assert!(left_out.vault_emptied, "premise: the floor of the arca took the vault of A for emptied");
+    assert!(files(&a.vault).is_empty(), "premise: the cycle left the vault of A as it was (empty), without applying v2");
+    assert_eq!((left_out.pulled, left_out.pushed), (0, 0), "the whole cycle was left out: nothing pulled (the tip must not run ahead of the folder) and nothing sent");
+    assert!(left_out.cycle_skipped, "the report says the cycle never reached the hub");
+
+    write(&a, "note.md", "v1");
+    let back = a.engine.arca_sync(&store_a, 7).await.unwrap();
+    assert!(!back.vault_emptied && !back.cycle_skipped, "the files are back and the cycle ran in full");
+    b.engine.arca_sync(&store_b, 8).await.unwrap();
+
+    let (notes_a, notes_b, copies_a, copies_b) = (files(&a.vault), files(&b.vault), conflict_copies(&a), conflict_copies(&b));
+    assert_eq!((&notes_a, &notes_b), (&map(&[("note.md", "v2")]), &map(&[("note.md", "v2")])), "both devices end with what B wrote: {copies_a:?} {copies_b:?}");
+    let still_there = notes_b.values().chain(copies_b.values()).chain(notes_a.values()).chain(copies_a.values()).any(|text| text == "v2");
+    assert!(still_there, "v2 was lost without a trace: A {notes_a:?} copies of A {copies_a:?}; B {notes_b:?} copies of B {copies_b:?}");
+}
+
 #[tokio::test]
 async fn a_login_named_like_a_windows_device_is_not_sent_and_is_reported() {
     let hub = hub().await;
@@ -1650,21 +1688,57 @@ fn remove_every_file(root: &Path) {
 }
 
 #[tokio::test]
-async fn logins_all_deleted_with_the_folder_kept_are_left_out_with_a_warning_and_the_vault_still_syncs() {
+async fn logins_all_deleted_with_the_folder_kept_leave_the_whole_cycle_out_with_a_warning_until_the_logins_are_back() {
     // arca#80: a class that would end up with no entry is refused by the snapshot. A kept-but-empty logins folder used to publish
-    // "every login removed" to the whole group; now the class is skipped for the cycle, like a missing folder.
+    // "every login removed" to the whole group. P206: the whole cycle is left out (no pull, apply or push), because applying a
+    // new tip without the emptied class and moving the folder to it lets the old files overwrite another device's edit later.
     let (_hub, a, b, store_a, store_b) = two_synced_devices("logins-emptied", &[], &[("github.json", "g"), ("slack.json", "s")]).await;
 
     remove_every_file(&a.oauth);
     write(&a, "note.md", "written while the logins are gone");
     let report = a.engine.arca_sync(&store_a, 5).await.expect("the cycle does not fail");
-    assert!(report.secret_emptied, "the cycle says why the logins are not syncing");
+    assert!(report.secret_emptied, "the cycle says why nothing is syncing");
     assert!(!report.vault_emptied);
-    assert!(report.snapshot_created, "the vault still syncs");
+    assert_eq!(report.pushed, 0, "nothing was sent");
 
     b.engine.arca_sync(&store_b, 6).await.unwrap();
-    assert_eq!(files(&b.vault), map(&[("note.md", "written while the logins are gone")]));
+    assert!(files(&b.vault).is_empty(), "the vault note did not reach b while the logins are out");
     assert_eq!(logins(&b), map(&[("github.json", "g"), ("slack.json", "s")]), "b kept every login: nothing was removed for the group");
+
+    write_login(&a, "github.json", "g");
+    write_login(&a, "slack.json", "s");
+    let again = a.engine.arca_sync(&store_a, 7).await.unwrap();
+    assert!(!again.secret_emptied, "the logins are back");
+    b.engine.arca_sync(&store_b, 8).await.unwrap();
+    assert_eq!(files(&b.vault), map(&[("note.md", "written while the logins are gone")]), "the note travels once the logins are back");
+    assert_eq!(logins(&b), map(&[("github.json", "g"), ("slack.json", "s")]));
+}
+
+/// P206 for the logins: the same sequence as the vault test, with a login that another device changed while this folder was emptied.
+#[tokio::test]
+async fn logins_left_out_of_a_cycle_do_not_let_old_logins_overwrite_what_another_device_changed() {
+    let (_hub, a, b, store_a, store_b) = two_synced_devices("logins-p206", &[], &[("github.json", "old")]).await;
+    assert_eq!(logins(&b), map(&[("github.json", "old")]), "premise: both devices start with the old login");
+
+    write_login(&b, "github.json", "new");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+
+    remove_every_file(&a.oauth);
+    let left_out = a.engine.arca_sync(&store_a, 6).await.unwrap();
+    assert!(left_out.secret_emptied, "premise: the floor of the arca took the logins of A for emptied");
+    assert!(logins(&a).is_empty(), "premise: the cycle left the logins of A as they were (empty), without applying the new one");
+    assert_eq!((left_out.pulled, left_out.pushed), (0, 0), "the whole cycle was left out: nothing pulled (the tip must not run ahead of the folder) and nothing sent");
+    assert!(left_out.cycle_skipped, "the report says the cycle never reached the hub");
+
+    write_login(&a, "github.json", "old");
+    let back = a.engine.arca_sync(&store_a, 7).await.unwrap();
+    assert!(!back.secret_emptied, "the logins are back");
+    b.engine.arca_sync(&store_b, 8).await.unwrap();
+
+    let (logins_a, logins_b, copies_a, copies_b) = (logins(&a), logins(&b), conflict_copies(&a), conflict_copies(&b));
+    assert_eq!((&logins_a, &logins_b), (&map(&[("github.json", "new")]), &map(&[("github.json", "new")])), "both devices end with what B wrote: {copies_a:?} {copies_b:?}");
+    let still_there = logins_a.values().chain(logins_b.values()).chain(copies_a.values()).chain(copies_b.values()).any(|text| text == "new");
+    assert!(still_there, "the new login was lost without a trace: A {logins_a:?} copies of A {copies_a:?}; B {logins_b:?} copies of B {copies_b:?}");
 }
 
 #[tokio::test]
@@ -1775,8 +1849,10 @@ async fn confirming_one_class_does_not_confirm_the_other_one_that_was_emptied_to
     assert!(!report.vault_emptied);
     assert!(report.secret_emptied, "the logins were not confirmed: still left out, with the warning");
 
+    // P206: the logins left the whole cycle out, so the confirmed removal of the vault was not sent either (no push).
+    assert_eq!(report.pushed, 0, "nothing was sent while the logins are out");
     b.engine.arca_sync(&store_b, 6).await.unwrap();
-    assert!(files(&b.vault).is_empty());
+    assert_eq!(files(&b.vault), map(&[("one.md", "1")]), "the confirmed removal of the vault did not reach b");
     assert_eq!(logins(&b), map(&[("github.json", "g")]), "b kept every login");
 }
 

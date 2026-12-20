@@ -3978,7 +3978,11 @@ fn hub_store_for(url: &str, token: &str) -> Result<warden_sync::arca_sync::HubSt
 /// What one cycle did, one line each. What it left out or set aside is said on purpose: "done" alone would hide that a class was
 /// not sent (the arca refuses to publish an emptied class) or that files are waiting for the person on the desktop.
 fn arca_report_lines(report: &ArcaSyncReport) -> Vec<String> {
-    let mut lines = vec![tr!("arca.sync_done", pulled = report.pulled, pushed = report.pushed, files = report.files_changed)];
+    // A cycle that ended before the hub (P206) did not "do" anything with it: the warnings below say why, a "cycle done" would not.
+    let mut lines = Vec::new();
+    if !report.cycle_skipped {
+        lines.push(tr!("arca.sync_done", pulled = report.pulled, pushed = report.pushed, files = report.files_changed));
+    }
     if report.conflicts > 0 {
         lines.push(tr!("arca.sync_conflicts", conflicts = report.conflicts, merges = report.merges));
     }
@@ -7802,6 +7806,17 @@ mod tests {
         for needle in ["2 conflict(s)", "3 login conflict loser(s)", "4 login(s) from other devices", "github.bak", "5 file(s) left aside", "No file of the vault was accepted on this computer", "no login left to send", "logins folder is gone"] {
             assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
         }
+    }
+
+    /// P206: a cycle that ended before the hub does not say "cycle done" (it did nothing with the hub); the emptied warning stays.
+    #[test]
+    fn a_cycle_that_never_reached_the_hub_does_not_say_cycle_done() {
+        speak(i18n::Locale::En);
+        let reached = arca_report_lines(&ArcaSyncReport { vault_emptied: true, ..Default::default() });
+        assert!(reached.iter().any(|l| l.starts_with("cycle done:")), "premise: a normal cycle says it: {reached:#?}");
+        let skipped = arca_report_lines(&ArcaSyncReport { vault_emptied: true, cycle_skipped: true, ..Default::default() });
+        assert!(!skipped.iter().any(|l| l.starts_with("cycle done:")), "{skipped:#?}");
+        assert!(skipped.iter().any(|l| l.starts_with("No file of the vault was accepted")), "the warning stays: {skipped:#?}");
     }
 
     /// P203: the two logins lines say that no LOGIN was removed (the vault goes on in the same cycle, so "nothing was removed" was too

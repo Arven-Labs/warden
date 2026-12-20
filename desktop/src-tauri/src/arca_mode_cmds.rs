@@ -129,6 +129,10 @@ pub struct SyncPayload {
     pub vault_emptied: bool,
     /// The logins folder has no login left to send: the class was left out of the cycle and no login was removed elsewhere.
     pub secret_emptied: bool,
+    /// The cycle ended before talking to the hub (a class was emptied): a manual sync like this does not choose the hub. Not sent to
+    /// the screen, which already shows the emptied warnings.
+    #[serde(skip)]
+    pub cycle_skipped: bool,
 }
 
 /// A local login file the cycle did not send, and why (the arca's own words; the screen translates the ones it knows). The
@@ -178,6 +182,7 @@ impl From<ArcaSyncReport> for SyncPayload {
             secret_folder_missing: report.secret_folder_missing,
             vault_emptied: report.vault_emptied,
             secret_emptied: report.secret_emptied,
+            cycle_skipped: report.cycle_skipped,
         }
     }
 }
@@ -205,6 +210,9 @@ pub async fn run_sync_allowing_empty(engine: &SyncEngine, hub: &HubStore, now_ms
 /// `run_sync_and_adopt` for a confirmed emptying: a manual sync that worked also chooses the hub for the automatic loop.
 pub async fn run_sync_allowing_empty_and_adopt(engine: &SyncEngine, runner: &SyncRunner, hub: &HubStore, hub_id: &str, now_ms: u64, class: &str) -> Result<SyncPayload, String> {
     let payload = run_sync_allowing_empty(engine, hub, now_ms, class).await?;
+    if payload.cycle_skipped {
+        return Ok(payload);
+    }
     engine.arca_set_hub(hub_id).await.map_err(|e| format!("the sync worked, but the hub could not be recorded for the automatic sync: {e:#}"))?;
     runner.resume_arca();
     Ok(payload)
@@ -898,6 +906,9 @@ pub async fn verify_cycle_recording(engine: &SyncEngine, hubs_path: &Path, confi
 /// A manual sync that worked is what chooses the hub for the automatic loop, and it lifts a stop the loop had put on it.
 pub async fn run_sync_and_adopt(engine: &SyncEngine, runner: &SyncRunner, hub: &HubStore, hub_id: &str, now_ms: u64) -> Result<SyncPayload, String> {
     let payload = run_sync(engine, hub, now_ms).await?;
+    if payload.cycle_skipped {
+        return Ok(payload);
+    }
     engine.arca_set_hub(hub_id).await.map_err(|e| format!("the sync worked, but the hub could not be recorded for the automatic sync: {e:#}"))?;
     runner.resume_arca();
     Ok(payload)
@@ -2032,6 +2043,24 @@ mod tests {
         let down = HubStore::new("http://127.0.0.1:1", "tok").unwrap();
         assert!(run_sync_and_adopt(&keyed.engine, &runner, &down, "hub-1", 2).await.is_err());
         assert_eq!(load_mode(&mode_path_for(&keyed.base.join("sync_manifest.json"))).unwrap().unwrap().hub_id, None);
+    }
+
+    /// P206: a cycle that ended before talking to the hub (the vault was emptied) proves nothing about the hub, so the manual sync
+    /// does not choose it nor lift the stop of the automatic loop; the same for the confirmed emptying of the OTHER class.
+    #[tokio::test]
+    async fn a_manual_sync_that_never_reached_the_hub_does_not_choose_it() {
+        use warden_sync::arca_mode::{load_mode, mode_path_for};
+        let keyed = device_with_key("adopt-skipped");
+        std::fs::write(keyed.base.join("vault").join("note.md"), "hello").unwrap();
+        enable(&keyed.engine, false, false, 1).await.unwrap();
+        std::fs::remove_file(keyed.base.join("vault").join("note.md")).unwrap();
+        let runner = SyncRunner::new(keyed.base.join("vault"), keyed.base.join("config.toml"), keyed.base.join("sync_secrets.json"), keyed.base.join("sync_manifest.json"), keyed.base.join("git"));
+        // A hub nobody listens on: a cycle that talked to it would fail, so an `Ok` here is a cycle that did not.
+        let down = HubStore::new("http://127.0.0.1:1", "tok").unwrap();
+        let payload = run_sync_and_adopt(&keyed.engine, &runner, &down, "hub-1", 2).await.expect("the emptied vault ends the cycle before the hub");
+        assert!(payload.vault_emptied, "premise: the vault was taken for emptied");
+        assert!(payload.cycle_skipped, "the payload says the cycle never reached the hub");
+        assert_eq!(load_mode(&mode_path_for(&keyed.base.join("sync_manifest.json"))).unwrap().unwrap().hub_id, None, "the hub was not chosen");
     }
 
     // ---------- status ----------
