@@ -2278,7 +2278,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get arcaModeVaultEmptied =>
-      'No file of the vault was accepted on this device (each one is gone or was left out), so the vault was left out of this sync. Nothing was sent or removed.';
+      'No file of the vault was accepted on this device (each one is gone or was left out), so the vault was left out of this sync. This sync removed no vault file on your other devices.';
 
   @override
   String get arcaModeInsecureTitle => 'This hub is not encrypted in transit';

@@ -3743,7 +3743,7 @@ abstract class AppLocalizations {
   /// No description provided for @arcaModeVaultEmptied.
   ///
   /// In en, this message translates to:
-  /// **'No file of the vault was accepted on this device (each one is gone or was left out), so the vault was left out of this sync. Nothing was sent or removed.'**
+  /// **'No file of the vault was accepted on this device (each one is gone or was left out), so the vault was left out of this sync. This sync removed no vault file on your other devices.'**
   String get arcaModeVaultEmptied;
 
   /// No description provided for @arcaModeInsecureTitle.
