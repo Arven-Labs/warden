@@ -123,11 +123,11 @@ pub struct SyncPayload {
     pub entries_skipped: usize,
     /// Hub objects this vault cannot open, set aside by the pull (only the count; they come back every cycle).
     pub forged: usize,
-    /// The logins were accepted but their folder is gone: the class was left out of the cycle and nothing was removed.
+    /// The logins were accepted but their folder is gone: the class was left out of the cycle and no login was removed elsewhere.
     pub secret_folder_missing: bool,
     /// No file of the vault was accepted on this computer (each is gone or was skipped): the arca refuses to publish that, so the vault was left out of the cycle.
     pub vault_emptied: bool,
-    /// The logins folder has no login left to send: the class was left out of the cycle and nothing was removed.
+    /// The logins folder has no login left to send: the class was left out of the cycle and no login was removed elsewhere.
     pub secret_emptied: bool,
 }
 
