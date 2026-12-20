@@ -9,6 +9,7 @@
 //! first and takes no snapshot.
 
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::Context;
 use arca_core::crypto::{EpochKeys, VaultKey};
@@ -51,6 +52,19 @@ fn epoch_keys(secrets: &crate::manifest::SyncSecrets) -> EpochKeys {
 
 /// A cycle that needs more merges than this is not converging: each merge joins one pair of tips.
 const MAX_MERGES_PER_CYCLE: usize = 64;
+
+/// P-25 (arca): how old a `.tmp-<16 hex>` of the arca's own store must be before the cycle sweeps it (`DiskStore::sweep_orphans`).
+/// Hours, not minutes: the arca asks for it because a `put` of an object of up to 256 MiB on a slow disk, or a frozen process, keeps
+/// its temporary for minutes, and a clock that jumps forward ages every live temporary at once. The hub sweeps with the same value
+/// (`warden_server::arca_api::ORPHAN_MIN_AGE`; `warden-server/tests/arca_mode.rs` compares the two).
+pub const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// What the cycle keeps of the answer of the store sweep: the count, or 0 when it failed (the sweep is housekeeping, the cycle does
+/// not depend on it). SKELETON: always 0.
+fn swept_or_warn(result: Result<usize, StoreError>) -> usize {
+    let _ = result;
+    0
+}
 
 /// The refusal of a first rotation attempt over a vault folder with no file (`refuse_if_the_vault_was_emptied`). No local path and
 /// nothing about the phrase or the key: on a resume no phrase was shown, and each screen says what to do with the one it showed.
@@ -178,6 +192,9 @@ pub struct ArcaSyncReport {
     pub files_changed: usize,
     /// Objects copied from the local storage to the hub.
     pub pushed: usize,
+    /// P-25 (arca): temporaries (`.tmp-<16 hex>`) of this device's own store that the cycle removed because they were older than
+    /// `ORPHAN_MIN_AGE`: what an interrupted `put` leaves behind (encrypted objects, no clear text). 0 also when the sweep failed.
+    pub orphans_swept: usize,
 }
 
 /// A copy of the loser of a conflict, as the screen sees it: no absolute path and never the text (it is a login in clear text).
@@ -823,6 +840,12 @@ impl SyncEngine {
         Ok(cleared)
     }
 
+    /// P-25 (arca): removes the `.tmp-<16 hex>` of this device's own store that are `ORPHAN_MIN_AGE` old or older. Called by the cycle
+    /// with the `sync_lock` held. SKELETON: removes nothing.
+    async fn sweep_store_orphans(&self) -> usize {
+        swept_or_warn(Ok(0))
+    }
+
     /// One full cycle against `hub`. Refuses unless the mode is on.
     pub async fn arca_sync(&self, hub: &HubStore, now_ms: u64) -> anyhow::Result<ArcaSyncReport> {
         self.arca_sync_allowing_empty(hub, now_ms, &[]).await
@@ -847,6 +870,7 @@ impl SyncEngine {
         kept_files.sort();
         kept_files.dedup();
         report.recovered_kept = kept_files.len();
+        report.orphans_swept = self.sweep_store_orphans().await;
         let mut folder = load_folder(&folder_path)?;
 
         // A snapshot builds on the tip. Only take one when the tip is what the folder reflects.
@@ -1649,6 +1673,17 @@ mod tests {
         fn capabilities(&self) -> Capabilities {
             self.inner.capabilities()
         }
+    }
+
+    /// P-25 (arca): the store sweep is housekeeping. A count is kept as it is, and a sweep that fails (an unreadable `blob/`) is a 0,
+    /// never an error that stops the cycle. Proves only this mapping: that the cycle calls the sweep with `ORPHAN_MIN_AGE` is proved
+    /// by the tests of `warden-server/tests/arca_mode.rs`, and a sweep that fails inside a real cycle has no test (the cycle reads
+    /// the same folders and would fail on its own first).
+    #[test]
+    fn a_store_sweep_that_fails_is_a_zero_and_a_count_is_kept() {
+        assert_eq!(swept_or_warn(Ok(3)), 3);
+        assert_eq!(swept_or_warn(Ok(0)), 0);
+        assert_eq!(swept_or_warn(Err(StoreError::Unavailable(std::io::ErrorKind::PermissionDenied))), 0);
     }
 
     struct TestHub {

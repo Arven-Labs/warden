@@ -425,11 +425,47 @@ fn used_bytes(dir: &Path) -> std::io::Result<u64> {
     let mut total = 0u64;
     for kind in ["blob", "manifest"] {
         for entry in std::fs::read_dir(dir.join(kind))? {
-            let meta = entry?.metadata()?;
-            if meta.is_file() {
-                total = total.saturating_add(disk_cost(meta.len()));
-            }
+            total = total.saturating_add(file_cost(entry?.metadata())?);
         }
     }
     Ok(total)
+}
+
+/// What one entry of `used_bytes` costs: its blocks if it is a file, nothing if it is not. SKELETON: a file that vanished is still an error.
+fn file_cost(metadata: std::io::Result<std::fs::Metadata>) -> std::io::Result<u64> {
+    let meta = metadata?;
+    Ok(if meta.is_file() { disk_cost(meta.len()) } else { 0 })
+}
+
+/// How old a `.tmp-<16 hex>` of an owner's store must be before the hub sweeps it (`DiskStore::sweep_orphans`). The same value the
+/// client cycle uses (`warden_sync::arca_sync::ORPHAN_MIN_AGE`; `tests/arca_mode.rs` compares the two). The hub has no lock around
+/// a `put`: the age is the only thing that keeps the sweep from a `put` in flight.
+pub const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// One pass over the owners' folders under `dir`: removes the `.tmp-<16 hex>` of each `DiskStore` that is `min_age` old or older.
+/// Returns how many it removed; a folder it cannot sweep is logged and skipped. SKELETON: removes nothing.
+pub async fn sweep_owner_stores(dir: &Path, min_age: Duration) -> usize {
+    let _ = (dir, min_age);
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    /// `used_bytes` reads each entry after listing the folder, and a sweep can remove a temporary in between: that entry is gone, so
+    /// it costs nothing (it is a 503 `over_quota` otherwise). Any other error is still an error, and a real file costs its blocks.
+    #[test]
+    fn an_entry_that_vanished_under_the_sweep_costs_nothing_and_another_error_stays_an_error() {
+        assert_eq!(file_cost(Err(Error::from(ErrorKind::NotFound))).ok(), Some(0));
+        assert_eq!(file_cost(Err(Error::from(ErrorKind::PermissionDenied))).map_err(|e| e.kind()), Err(ErrorKind::PermissionDenied));
+
+        let dir = std::env::temp_dir().join(format!("warden-server-file-cost-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("file"), b"ten bytes!").unwrap();
+        assert_eq!(file_cost(std::fs::metadata(dir.join("file"))).unwrap(), BLOCK, "a small file costs a whole block");
+        assert_eq!(file_cost(std::fs::metadata(dir.join("sub"))).unwrap(), 0, "a folder costs nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

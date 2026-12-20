@@ -932,3 +932,48 @@ async fn leftovers_of_a_crashed_call_are_swept_once_they_are_older_than_the_ttl(
     hub.call("GET", OFFERS, Some(&a), None).await;
     assert!(leftovers.iter().all(|f| !f.exists()), "old tmp- and taken- files are gone");
 }
+
+/// P-25 (arca): a hub that starts finds the `.tmp-<16 hex>` an interrupted `put` left in an owner's `blob/` or `manifest/` and
+/// removes the ones that are `ORPHAN_MIN_AGE` old. It only looks in the folders an owner gets (`owner`, `member-<64 hex>`), so the
+/// pairing folder next to them (`owner.pairing`) and any other name under the arca directory are not touched, and it keeps the
+/// temporary of a `put` that may still be running (younger than the age). Proved at start-up only: the 24 h timer has no test.
+#[tokio::test]
+async fn a_hub_that_starts_removes_old_store_temporaries_of_the_owners_and_only_those() {
+    use warden_server::arca_api::ORPHAN_MIN_AGE;
+    let dir = support::unique_temp_dir("warden-server-arca-sweep");
+    let arca_dir = dir.join("arca");
+    let hour = Duration::from_secs(3600);
+    let plant = |folder: &str, kind: &str, name: &str, age: Duration| -> PathBuf {
+        let path = arca_dir.join(folder).join(kind).join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age).unwrap();
+        path
+    };
+    let member = format!("member-{}", "ab".repeat(32));
+    let old_blob = plant("owner", "blob", ".tmp-0123456789abcdef", ORPHAN_MIN_AGE + hour);
+    let old_manifest_of_a_member = plant(&member, "manifest", ".tmp-fedcba9876543210", ORPHAN_MIN_AGE + hour);
+    let young = plant("owner", "blob", ".tmp-1111111111111111", ORPHAN_MIN_AGE - hour);
+    let fresh = plant("owner", "manifest", ".tmp-2222222222222222", Duration::ZERO);
+    let in_the_pairing_folder = plant("owner.pairing", "blob", ".tmp-3333333333333333", ORPHAN_MIN_AGE + hour);
+    let in_a_stranger = plant("notes", "blob", ".tmp-4444444444444444", ORPHAN_MIN_AGE + hour);
+    let all = [&old_blob, &old_manifest_of_a_member, &young, &fresh, &in_the_pairing_folder, &in_a_stranger];
+    assert!(all.iter().all(|path| path.is_file()), "premise: every temporary exists before the hub starts");
+
+    let orchestrator = Orchestrator::new(Arc::new(support::MockProvider::replying("hi")), Arc::new(Vault::new(dir.join("vault"))));
+    let server = Server::bind("127.0.0.1:0".parse().unwrap(), "test-key", "Test Hub", Arc::new(orchestrator), dir.join("conversations"), dir.join("devices.json"))
+        .await
+        .unwrap()
+        .with_arca_limits(arca_dir.clone(), ArcaLimits::default());
+    tokio::spawn(server.serve());
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && (old_blob.exists() || old_manifest_of_a_member.exists()) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!old_blob.exists(), "an old temporary in the owner's blob/ is swept when the hub starts");
+    assert!(!old_manifest_of_a_member.exists(), "so is one in a member's manifest/");
+    assert!(young.is_file() && fresh.is_file(), "a temporary younger than the age may belong to a put in flight");
+    assert!(in_the_pairing_folder.is_file(), "the pairing folder is not an owner's store");
+    assert!(in_a_stranger.is_file(), "a folder that is not shaped like an owner's is not swept");
+}
