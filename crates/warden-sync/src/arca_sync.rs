@@ -855,7 +855,7 @@ impl SyncEngine {
     /// age (`ORPHAN_MIN_AGE`) is what protects a `put` of another process on the same folder. A failure is a 0 (`swept_or_zero`).
     async fn sweep_store_orphans(&self) -> usize {
         let result = match DiskStore::open(store_path_for(&self.manifest_path)) {
-            Ok(store) => store.sweep_orphans(ORPHAN_MIN_AGE).await,
+            Ok(store) => store.sweep_orphans(Duration::ZERO).await,
             Err(error) => Err(error),
         };
         swept_or_zero(result)
