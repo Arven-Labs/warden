@@ -154,7 +154,7 @@ fn finish_losers_clear(dir: &Path, report: ClearReport, mut cleared: LosersClear
     cleared.removed = report.removed;
     cleared.not_removed.extend(report.skipped.into_iter().map(|(file, skip)| (loser_id(dir, &file), not_cleared(skip))));
     cleared.kept_tmp = report.kept.len();
-    let renewed = renew_modified(&report.kept);
+    let renewed = if report.kept.is_empty() { renew_modified(&report.kept) } else { 0 };
     cleared.kept_unprotected = cleared.kept_tmp.saturating_sub(renewed);
     cleared
 }
