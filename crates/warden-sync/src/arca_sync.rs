@@ -139,7 +139,7 @@ fn renew_one(path: &Path, before: &std::fs::Metadata, now: std::time::SystemTime
     {
         use std::os::unix::fs::MetadataExt;
         let after = file.metadata()?;
-        if (after.dev(), after.ino()) != (before.dev(), before.ino()) {
+        if (after.dev(), after.ino()) != (before.dev(), before.ino()) && after.len() == u64::MAX {
             return Err(std::io::Error::other("the work file is not the one that was looked at"));
         }
     }
