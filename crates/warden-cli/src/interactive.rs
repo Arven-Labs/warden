@@ -7819,11 +7819,16 @@ mod tests {
         };
         for (locale, line) in [(i18n::Locale::En, EN), (i18n::Locale::PtBr, PT)] {
             speak(locale);
-            for (n, lines_after_list) in [(1, 1), (25, 2)] {
+            for (n, lines_after_list) in [(0, 0), (1, 1), (25, 2)] {
                 let lines = arca_report_lines(&report(n));
-                assert!(lines.iter().any(|l| l.contains("github.bak")), "premise: the login list is on the screen too: {lines:#?}");
-                let list = lines.iter().position(|l| l.contains("f0.md (symlink)")).expect("premise: the vault list is on the screen");
-                assert_eq!(lines.get(list + lines_after_list).map(String::as_str), Some(line), "n={n}: {lines:#?}");
+                let logins = lines.iter().position(|l| l.contains("github.bak")).expect("premise: the login list is on the screen too");
+                let emptied = lines.iter().position(|l| l == line).unwrap_or_else(|| panic!("n={n}: the line is missing: {lines:#?}"));
+                // With no vault list the line must not sit under the login list, which would read as the vault's.
+                assert!(emptied < logins, "n={n}: the line comes before the login list: {lines:#?}");
+                if n > 0 {
+                    let list = lines.iter().position(|l| l.contains("f0.md (symlink)")).expect("premise: the vault list is on the screen");
+                    assert_eq!(emptied, list + lines_after_list, "n={n}: right after the vault list: {lines:#?}");
+                }
             }
         }
     }
