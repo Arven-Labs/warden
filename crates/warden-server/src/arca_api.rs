@@ -439,9 +439,10 @@ fn used_bytes_with(dir: &Path, metadata_of: impl Fn(&std::fs::DirEntry) -> std::
 }
 
 /// What one entry of `used_bytes` costs: its blocks if it is a file, nothing if it is not. An entry that vanished between the
-/// `read_dir` and its `metadata` costs nothing: it is not part of what the owner keeps. Two things make an entry vanish there: the
-/// sweep below (it removes a `.tmp-`), and the `rename` that ends any other `put` of the same owner (up to `max_concurrent_per_owner`
-/// at once), so this also closes a 503 that could already happen. Any other error stays an error (`over_quota` answers it with a 503).
+/// `read_dir` and its `metadata` costs nothing: it is not part of what the owner keeps. Three things make an entry vanish there: the
+/// sweep below (it removes a `.tmp-`), the `rename` that ends another `put` of the same owner (up to `max_concurrent_per_owner` at
+/// once, the one asking included), and that `put` failing and removing its own temporary. The last two could already happen, so this
+/// also closes a 503 that was there before. Any other error stays an error (`over_quota` answers it with a 503).
 fn file_cost(metadata: std::io::Result<std::fs::Metadata>) -> std::io::Result<u64> {
     match metadata {
         Ok(meta) => Ok(if meta.is_file() { disk_cost(meta.len()) } else { 0 }),
@@ -463,8 +464,8 @@ fn is_owner_folder(name: &str) -> bool {
 
 /// One pass over the owners' folders under `dir`: removes the `.tmp-<16 hex>` of each `DiskStore` that is `min_age` old or older.
 /// Returns how many it removed. A folder it cannot sweep is logged (its name is a hash of the user's, not the name) and skipped, and
-/// so is an unreadable `dir`, or an error half way through listing it (the owners not reached wait for the next pass): the hub keeps
-/// serving. Only real folders are looked at (a link named `owner` is not followed).
+/// so is an unreadable `dir`, or an error half way through listing it (the owners not reached wait for the next pass; by reading, no
+/// test reaches an error half way through a listing): the hub keeps serving. Only real folders are looked at (a link named `owner` is not followed).
 pub async fn sweep_owner_stores(dir: &Path, min_age: Duration) -> usize {
     let mut folders = match tokio::fs::read_dir(dir).await {
         Ok(folders) => folders,
@@ -505,7 +506,8 @@ mod tests {
     use std::io::{Error, ErrorKind};
 
     /// `used_bytes` reads each entry after listing the folder, and a sweep can remove a temporary in between: that entry is gone, so
-    /// it costs nothing (it is a 503 `over_quota` otherwise). Any other error is still an error, and a real file costs its blocks.
+    /// it costs nothing (it would be a 503 `over_quota` otherwise: that last step is by reading, this test calls only `file_cost`).
+    /// Any other error is still an error, and a real file costs its blocks.
     #[test]
     fn an_entry_that_vanished_under_the_sweep_costs_nothing_and_another_error_stays_an_error() {
         assert_eq!(file_cost(Err(Error::from(ErrorKind::NotFound))).ok(), Some(0));

@@ -62,6 +62,10 @@ pub const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// What the cycle keeps of the answer of the store sweep: the count, or 0 when it failed (the sweep is housekeeping, the cycle does
 /// not depend on it). A failure is logged as a warning and nothing else: no screen reads `orphans_swept`, so 0 means "removed
 /// nothing", not "found nothing", and a temporary the sweep cannot remove (a read-only `blob/`) stays, and is warned about, every cycle.
+/// **Where the warning goes (read, not tested):** the stderr of the CLI and of a desktop started from a terminal. It is dropped, with
+/// nothing to show it, on the phone (`warden-mobile-bridge` installs no subscriber) and in the Windows release of the desktop (no
+/// console: `windows_subsystem = "windows"`), so there a failing sweep is as invisible as before; a logger for the phone is a task of
+/// its own.
 fn swept_or_zero(result: Result<usize, StoreError>) -> usize {
     match result {
         Ok(count) => count,
