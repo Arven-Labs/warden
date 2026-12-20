@@ -953,7 +953,7 @@ impl SyncEngine {
     /// `sync_lock` held (it must not take it again): the arca needs this sweep serialized with `list`, `clear` and the save of the
     /// copies, and all of them run under that lock. A failure is a 0 (`conflict_sweep_or_zero`).
     async fn sweep_conflict_temporaries(&self, engine: &Engine<DiskStore>, roots: &Roots) -> usize {
-        let dir = conflicts_dir_for(&self.manifest_path);
+        let dir = self.manifest_path.with_file_name("elsewhere");
         conflict_sweep_or_zero(engine.sweep_conflict_orphans(&dir, roots, ORPHAN_MIN_AGE).await)
     }
 
