@@ -300,7 +300,7 @@ impl From<LosersCleared> for ClearPayload {
             removed: cleared.removed,
             skipped: cleared.not_removed.into_iter().map(|(id, why)| NotClearedPayload { id, reason: reason(why) }).collect(),
             kept_tmp: cleared.kept_tmp,
-            kept_unprotected: cleared.kept_unprotected,
+            kept_unprotected: 0,
         }
     }
 }
