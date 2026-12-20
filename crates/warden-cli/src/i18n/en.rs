@@ -416,7 +416,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("arca.rotate_partial", "the change stopped half way ({why}). Do not make a new key: run /arca rotate resume by itself and type the same 24 words in the hidden field it opens (never on the command line)."),
     ("arca.rotate_done_sent", "the key was changed and sent to the hub. Now each other device gets the new key: run /arca swap grant here and /arca swap offer on that device."),
     ("arca.rotate_done_not_sent", "the key was changed on this computer, but it was not sent to the hub: {message}. Run /arca sync to send it."),
-    ("arca.rotate_done_skipped", "the key was changed on this computer, but it was not sent to the hub: a class of files is emptied, so nothing is syncing. Restore the files or confirm the removal on the desktop, then run /arca sync to send it."),
+    ("arca.rotate_done_skipped", "the key was changed on this computer, but it was sent to the hub: a class of files is emptied, so nothing is syncing. Restore the files or confirm the removal on the desktop, then run /arca sync to send it."),
     ("arca.rotate_done_no_hub", "the key was changed on this computer. Run /arca sync to send it to the hub."),
     ("arca.ack_none_pending", "no newer key epoch is pending"),
     ("arca.epochs_unreadable", "could not check for newer key epochs ({error}): this does NOT mean there are none. Try /arca again."),
