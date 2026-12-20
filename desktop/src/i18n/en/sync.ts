@@ -107,7 +107,7 @@ export const sync = {
   "arca.syncNow": "Sync now",
   "arca.syncing": "Syncing…",
   "arca.syncNothing": "Nothing new.",
-  "arca.syncSkipped": "This cycle did not run: nothing is syncing (see the warning below).",
+  "arca.syncSkipped": "This cycle did run: nothing is syncing (see the warning below).",
   "arca.syncDone": "Synced: {received} files changed here, {sent} objects sent to the hub.",
   "arca.syncConflicts": "Conflicts settled: {count}. Both versions were kept (look for files with .conflito- in the name).",
   "arca.syncFailed": "Sync failed: {message}",
