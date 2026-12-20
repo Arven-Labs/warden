@@ -909,7 +909,7 @@ describe("the arca mode of the vault on the desktop", () => {
           assert.match(await banner.getAttribute("class"), /settings-error-banner/, "not green: nothing was synced");
           assert.equal(await page.getByText(/Nothing new\.|Nada de novo\./).count(), 0, "it is not a 'nothing new' success");
           await page.getByText(stopped).waitFor(); // the stop is still on the screen
-          // The red line points to "the warning below": the emptied warning comes right after it, and the stop of the loop after both.
+          // The red line points to "the warning below": the emptied warning comes after it, and the stop of the loop after both (order, not adjacency).
           const handles = [await banner.elementHandle(), await page.getByText(/No file of the vault was accepted|Nenhum arquivo do cofre foi aceito/).elementHandle(), await page.getByText(stopped).elementHandle()];
           assert.ok(handles.every(Boolean), "the red line, the emptied warning and the stop are all on screen");
           const precedes = (a, b) => a.evaluate((x, y) => Boolean(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING), b);
@@ -925,6 +925,8 @@ describe("the arca mode of the vault on the desktop", () => {
     test("a manual sync that reached the hub takes the stop of the loop off the screen at once, even when asking the loop again fails", { timeout: TIMEOUT }, async () => {
       // P210 review I-a: the backend lifts the stop (`resume_arca`), but the answer to "what did the loop do last?" comes later and is
       // best effort. The screen must not keep telling the person to "press Sync now" after they did, and must not wait for that answer.
+      // LIMIT (review I-2): the real `arca_loop_last` cannot fail with an error (it only rejects by a panic or the IPC), so the mock that
+      // throws models a state the harness invents: this proves the optimistic update, not a case of the product.
       let synced = false;
       const stoppedLoop = loopOf({ report: null, error: { kind: "authRejected", message: "401 from the hub" }, stopped: true }, Date.now() - 60_000);
       const { context, page, errors } = await openSync(ON, {
@@ -949,6 +951,33 @@ describe("the arca mode of the vault on the desktop", () => {
       }
     });
 
+    test("a manual sync that never reached the hub does not take the stop of the loop off the screen, even when asking the loop again fails", { timeout: TIMEOUT }, async () => {
+      // P210 review I-1: the twin of the test above. The optimistic lift of the stop is only for a sync that reached the hub; without
+      // that guard a skipped cycle would hide the stop until the answer of the loop comes back (and for good if it never does).
+      let synced = false;
+      const stoppedLoop = loopOf({ report: null, error: { kind: "authRejected", message: "401 from the hub" }, stopped: true }, Date.now() - 60_000);
+      const { context, page, errors } = await openSync(ON, {
+        arca_loop_last: () => {
+          if (synced) throw new Error("the question failed");
+          return stoppedLoop;
+        },
+        arca_sync_run: () => {
+          synced = true;
+          return { ...CLEAN_CYCLE, cycleSkipped: true, vaultEmptied: true };
+        },
+      });
+      try {
+        await page.getByText(/Automatic sync stopped/).waitFor();
+        await page.getByRole("button", { name: "Sync now", exact: true }).click();
+        await page.getByText("This cycle did not run: nothing is syncing (see the warning below).", { exact: true }).waitFor();
+        await page.waitForTimeout(300); // the failed question has come back by now: the stop must still be there
+        assert.equal(await page.getByText(/Automatic sync stopped/).count(), 1, "the stop is still on the screen, once");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
     test("an old failure of the loop that is not a stop does not come back under a manual sync that never reached the hub", { timeout: TIMEOUT }, async () => {
       // P210 review I-b: the integrity check can stop the loop while the last cycle's error is a plain failure; only the refusal is shown as a stop.
       const stoppedByTheCheck = loopOf({ report: null, error: { kind: "other", message: "connection refused" }, stopped: true }, Date.now() - 60_000);
@@ -957,6 +986,8 @@ describe("the arca mode of the vault on the desktop", () => {
         arca_sync_run: () => ({ ...CLEAN_CYCLE, cycleSkipped: true, vaultEmptied: true }),
       });
       try {
+        // Premise: before the click this old failure is the newest word on the screen (the loop's cycle is newer than manualAt = 0).
+        await page.getByText("The last automatic sync failed: connection refused").waitFor();
         await page.getByRole("button", { name: "Sync now", exact: true }).click();
         await page.getByText("This cycle did not run: nothing is syncing (see the warning below).", { exact: true }).waitFor();
         await page.waitForTimeout(300);
