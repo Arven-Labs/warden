@@ -71,7 +71,7 @@ fn swept_or_zero(result: Result<usize, StoreError>) -> usize {
         Ok(count) => count,
         Err(error) => {
             tracing::warn!("the sweep of old temporaries in the arca store failed: {error:?}");
-            0
+            1
         }
     }
 }
