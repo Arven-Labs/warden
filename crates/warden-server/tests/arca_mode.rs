@@ -745,6 +745,14 @@ async fn device_with_losers(name: &str, logins: &[&str]) -> (Hub, Device, Device
 /// P207 (1): a `.tmp-` the arca's `save_conflict_losers` or `clear` would leave, `age` old, at `dir/relative` (folders are created).
 fn plant_conflict_temporary(device: &Device, relative: &str, age: Duration) -> PathBuf {
     let path = warden_sync::arca_mode::conflicts_dir_for(&device.manifest).join(relative);
+    // 0700 on every folder it creates: the arca refuses a conflicts folder that others can write (`writable_by_others`), and a
+    // umask of 002 (a private group per user) would make `create_dir_all` leave 0775, so the sweep would refuse and the test fail here.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path.parent().unwrap()).unwrap();
+    }
+    #[cfg(not(unix))]
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let file = std::fs::File::create(&path).unwrap();
     file.set_modified(std::time::SystemTime::now() - age).unwrap();
@@ -765,18 +773,24 @@ async fn a_cycle_removes_the_old_temporaries_of_the_conflicts_folder_and_nothing
     let hour = Duration::from_secs(3600);
     let old_top = plant_conflict_temporary(&a, "secret/.tmp-0123456789abcdef", ORPHAN_MIN_AGE + hour);
     let old_deep = plant_conflict_temporary(&a, "secret/sub/deeper/.tmp-fedcba9876543210", ORPHAN_MIN_AGE + hour);
+    // One in `config/` and one right in the conflicts folder: a sweep of `secret/` alone would count 2, not 4.
+    let old_config = plant_conflict_temporary(&a, "config/.tmp-4444444444444444", ORPHAN_MIN_AGE + hour);
+    let old_root = plant_conflict_temporary(&a, ".tmp-5555555555555555", ORPHAN_MIN_AGE + hour);
     let young = plant_conflict_temporary(&a, "secret/.tmp-1111111111111111", ORPHAN_MIN_AGE - hour);
     let fresh = plant_conflict_temporary(&a, "config/.tmp-2222222222222222", Duration::ZERO);
     let not_the_pattern = plant_conflict_temporary(&a, "secret/.tmp-notes", ORPHAN_MIN_AGE + hour);
     let outside = warden_sync::arca_mode::conflicts_dir_for(&a.manifest).with_file_name("elsewhere").join(".tmp-3333333333333333");
     std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
     std::fs::File::create(&outside).unwrap().set_modified(std::time::SystemTime::now() - ORPHAN_MIN_AGE - hour).unwrap();
-    assert!([&old_top, &old_deep, &young, &fresh, &not_the_pattern, &outside].iter().all(|path| path.is_file()), "premise: the six files exist before the cycle");
+    assert!(
+        [&old_top, &old_deep, &old_config, &old_root, &young, &fresh, &not_the_pattern, &outside].iter().all(|path| path.is_file()),
+        "premise: the eight files exist before the cycle"
+    );
 
     let report = a.engine.arca_sync(&hub.store("dev-a"), 2).await.unwrap();
-    assert_eq!(report.conflict_orphans_swept, 2, "the two old ones, at the top and two levels down");
+    assert_eq!(report.conflict_orphans_swept, 4, "the four old ones: in `secret/`, two levels down, in `config/` and in the folder itself");
     assert_eq!(report.orphans_swept, 0, "the store's count is not the conflicts' count");
-    assert!(!old_top.exists() && !old_deep.exists(), "the old temporaries are gone");
+    assert!(!old_top.exists() && !old_deep.exists() && !old_config.exists() && !old_root.exists(), "the old temporaries are gone");
     assert!(young.is_file() && fresh.is_file(), "the younger ones stay");
     assert!(not_the_pattern.is_file(), "a name that is not `.tmp-<16 hex>` is the person's file");
     assert!(outside.is_file(), "a folder next to the conflicts folder is not swept");
