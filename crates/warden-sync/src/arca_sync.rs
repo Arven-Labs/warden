@@ -60,9 +60,16 @@ const MAX_MERGES_PER_CYCLE: usize = 64;
 pub const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What the cycle keeps of the answer of the store sweep: the count, or 0 when it failed (the sweep is housekeeping, the cycle does
-/// not depend on it). A failure is not reported anywhere: this crate has no logger, so 0 means "removed nothing", not "found nothing".
+/// not depend on it). A failure is logged as a warning and nothing else: no screen reads `orphans_swept`, so 0 means "removed
+/// nothing", not "found nothing", and a temporary the sweep cannot remove (a read-only `blob/`) stays, and is warned about, every cycle.
 fn swept_or_zero(result: Result<usize, StoreError>) -> usize {
-    result.unwrap_or(0)
+    match result {
+        Ok(count) => count,
+        Err(error) => {
+            tracing::warn!("the sweep of old temporaries in the arca store failed: {error:?}");
+            0
+        }
+    }
 }
 
 /// The refusal of a first rotation attempt over a vault folder with no file (`refuse_if_the_vault_was_emptied`). No local path and
@@ -1679,10 +1686,11 @@ mod tests {
         }
     }
 
-    /// P-25 (arca): the store sweep is housekeeping. A count is kept as it is, and a sweep that fails (an unreadable `blob/`) is a 0,
-    /// never an error that stops the cycle. Proves only this mapping: that the cycle calls the sweep with `ORPHAN_MIN_AGE` is proved
-    /// by the tests of `warden-server/tests/arca_mode.rs`, and a sweep that fails inside a real cycle has no test (the cycle reads
-    /// the same folders and would fail on its own first).
+    /// P-25 (arca): the store sweep is housekeeping. A count is kept as it is, and a sweep that fails (a `blob/` it cannot write to)
+    /// is a 0, never an error that stops the cycle. Proves only this mapping: that the cycle calls the sweep with `ORPHAN_MIN_AGE` is
+    /// proved by the tests of `warden-server/tests/arca_mode.rs`. A sweep that fails inside a real cycle has no test, and the cycle
+    /// does NOT fail on its own first (by reading): the sweep runs before `heads()`, which only reads, so a cycle with nothing new ends `Ok`.
+    /// That the warning is logged is not proved either (no test reads the log).
     #[test]
     fn a_store_sweep_that_fails_is_a_zero_and_a_count_is_kept() {
         assert_eq!(swept_or_zero(Ok(3)), 3);

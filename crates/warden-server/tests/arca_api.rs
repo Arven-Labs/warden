@@ -971,9 +971,54 @@ async fn a_hub_that_starts_removes_old_store_temporaries_of_the_owners_and_only_
     while Instant::now() < deadline && (old_blob.exists() || old_manifest_of_a_member.exists()) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    // The pass walks the folders one after the other: give it time to reach the ones that must stay (the negative checks below).
+    // The exact count and the folders it skips are proved without waiting by the test that calls `sweep_owner_stores` directly.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!old_blob.exists(), "an old temporary in the owner's blob/ is swept when the hub starts");
     assert!(!old_manifest_of_a_member.exists(), "so is one in a member's manifest/");
     assert!(young.is_file() && fresh.is_file(), "a temporary younger than the age may belong to a put in flight");
     assert!(in_the_pairing_folder.is_file(), "the pairing folder is not an owner's store");
     assert!(in_a_stranger.is_file(), "a folder that is not shaped like an owner's is not swept");
+}
+
+/// P-25 (arca), the pass itself without the hub and without waiting: `sweep_owner_stores` returns how many it removed, leaves what
+/// is not an owner's folder alone, and does not follow a link named like an owner (it would sweep a folder outside the arca directory).
+#[tokio::test]
+async fn sweeping_the_owner_stores_counts_what_it_removes_and_does_not_follow_a_link_named_like_an_owner() {
+    use warden_server::arca_api::{sweep_owner_stores, ORPHAN_MIN_AGE};
+    let dir = support::unique_temp_dir("warden-server-arca-sweep-direct");
+    let arca_dir = dir.join("arca");
+    let hour = Duration::from_secs(3600);
+    let plant = |root: &std::path::Path, folder: &str, kind: &str, name: &str, age: Duration| -> PathBuf {
+        let path = root.join(folder).join(kind).join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age).unwrap();
+        path
+    };
+    let member = format!("member-{}", "ab".repeat(32));
+    let old_blob = plant(&arca_dir, "owner", "blob", ".tmp-0123456789abcdef", ORPHAN_MIN_AGE + hour);
+    let old_manifest_of_a_member = plant(&arca_dir, &member, "manifest", ".tmp-fedcba9876543210", ORPHAN_MIN_AGE + hour);
+    let young = plant(&arca_dir, "owner", "blob", ".tmp-1111111111111111", ORPHAN_MIN_AGE - hour);
+    let in_the_pairing_folder = plant(&arca_dir, "owner.pairing", "blob", ".tmp-3333333333333333", ORPHAN_MIN_AGE + hour);
+    let in_a_stranger = plant(&arca_dir, "notes", "blob", ".tmp-4444444444444444", ORPHAN_MIN_AGE + hour);
+    // A folder outside the arca directory, reachable only through a link named like a member's folder.
+    let outside = plant(&dir, "outside", "blob", ".tmp-5555555555555555", ORPHAN_MIN_AGE + hour);
+    #[cfg(unix)]
+    {
+        let link = arca_dir.join(format!("member-{}", "cd".repeat(32)));
+        std::os::unix::fs::symlink(dir.join("outside"), &link).unwrap();
+        assert!(link.join("blob").is_dir(), "premise: the link leads to a folder with a blob/");
+    }
+    let all = [&old_blob, &old_manifest_of_a_member, &young, &in_the_pairing_folder, &in_a_stranger, &outside];
+    assert!(all.iter().all(|path| path.is_file()), "premise: every temporary exists before the pass");
+
+    let removed = sweep_owner_stores(&arca_dir, ORPHAN_MIN_AGE).await;
+
+    assert_eq!(removed, 2, "the two old temporaries of real owner folders, and nothing else");
+    assert!(!old_blob.exists() && !old_manifest_of_a_member.exists(), "the two are gone");
+    assert!(young.is_file(), "the younger one stays");
+    assert!(in_the_pairing_folder.is_file() && in_a_stranger.is_file(), "what is not an owner's folder stays");
+    assert!(outside.is_file(), "a link named like an owner is not followed out of the arca directory");
+    assert_eq!(sweep_owner_stores(&arca_dir.join("nothing-here"), ORPHAN_MIN_AGE).await, 0, "a directory that does not exist is a 0, not a panic");
 }

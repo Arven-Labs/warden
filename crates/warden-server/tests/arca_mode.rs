@@ -173,7 +173,8 @@ fn plant_store_temporary(device: &Device, kind: &str, name: &str, age: Duration)
 }
 
 /// P-25 (arca): the cycle removes the temporaries of its own store that are `ORPHAN_MIN_AGE` old (`blob/` and `manifest/`), keeps
-/// the ones younger (a `put` may still be running), and says how many it removed. The cycle holds the `sync_lock` while it sweeps.
+/// the ones younger (a `put` may still be running), and says how many it removed. That it sweeps with the `sync_lock` held is by
+/// reading (`arca_sync.rs`: the lock is taken first in `arca_sync_allowing_empty`), not proved by this test.
 #[tokio::test]
 async fn a_cycle_removes_the_old_temporaries_of_its_own_store_and_counts_them() {
     let hub = hub().await;
@@ -2089,7 +2090,7 @@ async fn the_arcas_own_work_files_in_the_logins_folder_neither_stop_the_cycle_no
     b.engine.arca_enable(false, 3).await.unwrap();
     b.engine.arca_sync(&hub.store("dev-b"), 4).await.unwrap();
     assert_eq!(logins(&b), map(&[("github.json", "token")]), "only the login travelled");
-    // P198 (2): since `870c102` (the sweep is from arca#685; pinned now: `f00dbee`, P25) the `recover` of each cycle runs BEFORE the snapshot and sweeps a
+    // P198 (2): since `870c102` (the sweep is from arca#685; pinned now: `f00dbee`, P-25 of the arca) the `recover` of each cycle runs BEFORE the snapshot and sweeps a
     // `.tmp-<16 hex>` left in the folder, so for that one name "does not travel" now holds because it is gone, not because the scan
     // skips it; that the snapshot skips it is proved by `turning_the_mode_on_with_a_work_file_of_the_arca_in_the_logins_folder_does_not_send_it`
     // (`arca_enable` does not run `recover`). A `.tmp` written between the `recover` and the snapshot has no cycle-level test (limit, P198).

@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use crate::arca_api::{sweep_owner_stores, ORPHAN_MIN_AGE};
 
-/// How often the hub sweeps, unless told otherwise. A temporary is only removed after `ORPHAN_MIN_AGE` (a day), so sweeping more
-/// often than the age buys nothing.
+/// How often the hub sweeps (not configurable, unlike the worktree sweep). A temporary is only removed after `ORPHAN_MIN_AGE` (a
+/// day), so sweeping more often than the age buys nothing.
 pub const DEFAULT_SWEEP: Duration = ORPHAN_MIN_AGE;
 
 /// Sweeps now and then every `every`, forever (the caller aborts it). Unlike `worktree_sweep_loop` the first pass is at once: what
