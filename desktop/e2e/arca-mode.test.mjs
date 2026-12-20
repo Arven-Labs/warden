@@ -874,10 +874,62 @@ describe("the arca mode of the vault on the desktop", () => {
           assert.match(await banner.getAttribute("class"), /settings-error-banner/, "not green: nothing was synced");
           assert.equal(await page.getByText(/Nothing new\.|Nada de novo\./).count(), 0, "it is not a 'nothing new' success");
           await page.getByText(stopped).waitFor(); // the stop is still on the screen
+          // The red line points to "the warning below": the emptied warning comes right after it, and the stop of the loop after both.
+          const handles = [await banner.elementHandle(), await page.getByText(/No file of the vault was accepted|Nenhum arquivo do cofre foi aceito/).elementHandle(), await page.getByText(stopped).elementHandle()];
+          assert.ok(handles.every(Boolean), "the red line, the emptied warning and the stop are all on screen");
+          const precedes = (a, b) => a.evaluate((x, y) => Boolean(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING), b);
+          assert.equal(await precedes(handles[0], handles[1]), true, "the emptied warning comes below the red line");
+          assert.equal(await precedes(handles[1], handles[2]), true, "the stop of the loop comes after the emptied warning");
           assert.deepEqual(errors, [], "the page raised no error");
         } finally {
           await context.close();
         }
+      }
+    });
+
+    test("a manual sync that reached the hub takes the stop of the loop off the screen at once, even when asking the loop again fails", { timeout: TIMEOUT }, async () => {
+      // P210 review I-a: the backend lifts the stop (`resume_arca`), but the answer to "what did the loop do last?" comes later and is
+      // best effort. The screen must not keep telling the person to "press Sync now" after they did, and must not wait for that answer.
+      let synced = false;
+      const stoppedLoop = loopOf({ report: null, error: { kind: "authRejected", message: "401 from the hub" }, stopped: true }, Date.now() - 60_000);
+      const { context, page, errors } = await openSync(ON, {
+        arca_loop_last: () => {
+          if (synced) throw new Error("the question failed");
+          return stoppedLoop;
+        },
+        arca_sync_run: () => {
+          synced = true;
+          return CLEAN_CYCLE;
+        },
+      });
+      try {
+        await page.getByText(/Automatic sync stopped/).waitFor();
+        await page.getByRole("button", { name: "Sync now", exact: true }).click();
+        await page.getByText("Nothing new.").waitFor();
+        await page.waitForTimeout(300); // the failed question has come back by now: it must not bring the stop back
+        assert.equal(await page.getByText(/Automatic sync stopped/).count(), 0, "the stop is gone");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("an old failure of the loop that is not a stop does not come back under a manual sync that never reached the hub", { timeout: TIMEOUT }, async () => {
+      // P210 review I-b: the integrity check can stop the loop while the last cycle's error is a plain failure; only the refusal is shown as a stop.
+      const stoppedByTheCheck = loopOf({ report: null, error: { kind: "other", message: "connection refused" }, stopped: true }, Date.now() - 60_000);
+      const { context, page, errors } = await openSync(ON, {
+        arca_loop_last: () => stoppedByTheCheck,
+        arca_sync_run: () => ({ ...CLEAN_CYCLE, cycleSkipped: true, vaultEmptied: true }),
+      });
+      try {
+        await page.getByRole("button", { name: "Sync now", exact: true }).click();
+        await page.getByText("This cycle did not run: nothing is syncing (see the warning below).", { exact: true }).waitFor();
+        await page.waitForTimeout(300);
+        assert.equal(await page.getByText(/The last automatic sync failed/).count(), 0, "an old plain failure is not shown as if it were new");
+        assert.equal(await page.getByText(/Automatic sync stopped/).count(), 0, "and it is not a refusal either");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
       }
     });
 
