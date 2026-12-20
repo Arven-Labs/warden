@@ -57,7 +57,7 @@ function ArcaModeSection() {
   const [losers, setLosers] = useState<LoserItem[]>([]);
   const [confirmingLoser, setConfirmingLoser] = useState<{ id: string } | "all" | null>(null);
   const [losersResult, setLosersResult] = useState<
-    { kind: "done"; removed: number; notRemoved: { label: string; reasonKey: LoserSkipKey }[]; keptTmp: number } | { kind: "failed"; message: string } | null
+    { kind: "done"; removed: number; notRemoved: { label: string; reasonKey: LoserSkipKey }[]; keptTmp: number; keptUnprotected: number } | { kind: "failed"; message: string } | null
   >(null);
   // The files an interrupted update could not put back (`.arca-kept-*`, files of the person), the one waiting for its second click, and
   // what the last deletion said. One at a time, by decision: there is no "delete all" here.
@@ -166,7 +166,7 @@ function ArcaModeSection() {
     const names = new Map(losers.map((copy) => [copy.id, copy.path]));
     try {
       const summary = clearSummary(await invoke<ClearReport>("arca_losers_clear", { ids }));
-      setLosersResult({ kind: "done", removed: summary.removed, notRemoved: summary.notRemoved.map((n) => ({ label: names.get(n.id) ?? n.id, reasonKey: n.reasonKey })), keptTmp: summary.keptTmp });
+      setLosersResult({ kind: "done", removed: summary.removed, notRemoved: summary.notRemoved.map((n) => ({ label: names.get(n.id) ?? n.id, reasonKey: n.reasonKey })), keptTmp: summary.keptTmp, keptUnprotected: summary.keptUnprotected });
     } catch (e) {
       setLosersResult({ kind: "failed", message: String(e) });
     } finally {
@@ -503,7 +503,9 @@ function ArcaModeSection() {
                 {t("arca.loserNotDeleted", { path: kept.label, reason: t(kept.reasonKey) })}
               </p>
             ))}
-            {losersResult.keptTmp > 0 && <p className="settings-error-banner">{t("arca.losersKept")}</p>}
+            {/* The 24 hours are promised only for a file the Warden renewed; one it could not renew has its own text, with no time. */}
+            {losersResult.keptTmp > losersResult.keptUnprotected && <p className="settings-error-banner">{t("arca.losersKept")}</p>}
+            {losersResult.keptUnprotected > 0 && <p className="settings-error-banner">{t("arca.losersKeptUnprotected")}</p>}
           </>
         )}
       </>

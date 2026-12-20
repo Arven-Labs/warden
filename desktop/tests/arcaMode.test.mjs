@@ -316,7 +316,8 @@ describe("the copies of the losers of conflicts", () => {
         { id: "c", reason: "gone" },
         { id: "d", reason: "failed" },
       ],
-      keptTmp: 1,
+      keptTmp: 2,
+      keptUnprotected: 1,
     });
     assert.deepEqual(summary, {
       removed: 2,
@@ -326,12 +327,13 @@ describe("the copies of the losers of conflicts", () => {
         { id: "c", reasonKey: "arca.loserSkipGone" },
         { id: "d", reasonKey: "arca.loserSkipFailed" },
       ],
-      keptTmp: 1,
+      keptTmp: 2,
+      keptUnprotected: 1,
     });
   });
 
   test("a clean deletion has nothing that stayed and no work file", () => {
-    assert.deepEqual(clearSummary({ removed: 1, skipped: [], keptTmp: 0 }), { removed: 1, notRemoved: [], keptTmp: 0 });
+    assert.deepEqual(clearSummary({ removed: 1, skipped: [], keptTmp: 0, keptUnprotected: 0 }), { removed: 1, notRemoved: [], keptTmp: 0, keptUnprotected: 0 });
   });
 
   test("a size reads in bytes below 1 KB and with one decimal above, and an unknown size is a dash", () => {
