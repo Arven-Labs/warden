@@ -7804,6 +7804,24 @@ mod tests {
         }
     }
 
+    /// P203: the two logins lines say that no LOGIN was removed (the vault goes on in the same cycle, so "nothing was removed" was too
+    /// much), whole line, in both languages.
+    #[test]
+    fn the_logins_left_out_lines_say_only_that_no_login_was_removed() {
+        let emptied = ArcaSyncReport { secret_emptied: true, ..Default::default() };
+        let missing = ArcaSyncReport { secret_folder_missing: true, ..Default::default() };
+        for (locale, emptied_line, missing_line) in [
+            (i18n::Locale::En, "no login left to send: the logins were left out of this cycle and no login was removed", "the logins folder is gone: the logins were left out of this cycle and no login was removed"),
+            (i18n::Locale::PtBr, "nenhum login sobrou para enviar: os logins ficaram fora deste ciclo e nenhum login foi removido", "a pasta dos logins sumiu: os logins ficaram fora deste ciclo e nenhum login foi removido"),
+        ] {
+            speak(locale);
+            let lines = arca_report_lines(&emptied);
+            assert!(lines.iter().any(|l| l == emptied_line), "{lines:#?}");
+            let lines = arca_report_lines(&missing);
+            assert!(lines.iter().any(|l| l == missing_line), "{lines:#?}");
+        }
+    }
+
     /// P201: the login list sits under the vault line now, so it says it is about logins and cannot be read as one more vault file.
     #[test]
     fn the_list_of_logins_left_out_says_it_is_about_logins() {
