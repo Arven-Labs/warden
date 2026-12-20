@@ -1611,6 +1611,7 @@ async fn logins_left_out_of_a_cycle_do_not_let_old_logins_overwrite_what_another
     assert!(left_out.secret_emptied, "premise: the floor of the arca took the logins of A for emptied");
     assert!(logins(&a).is_empty(), "premise: the cycle left the logins of A as they were (empty), without applying the new one");
     assert_eq!((left_out.pulled, left_out.pushed), (0, 0), "the whole cycle was left out: nothing pulled (the tip must not run ahead of the folder) and nothing sent");
+    assert!(left_out.cycle_skipped, "the report says the cycle never reached the hub");
 
     write_login(&a, "github.json", "old");
     let back = a.engine.arca_sync(&store_a, 7).await.unwrap();
