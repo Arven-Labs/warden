@@ -1162,7 +1162,7 @@ describe("the arca mode of the vault on the desktop", () => {
         await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
         await page.getByRole("button", { name: "Change the key", exact: true }).click();
         await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
-        const outcome = page.getByText("The key was changed on this computer, but it was not sent to the hub: a class of files is emptied, so nothing is syncing. Restore the files or remove them on purpose in the sync warning, then sync again to send it.", { exact: true });
+        const outcome = page.getByText("The key was changed on this computer, but it was not sent to the hub: a class of files is emptied, so nothing is syncing. Press Sync now to see the warning, restore the files or remove them on purpose there, then sync again to send the key.", { exact: true });
         await outcome.waitFor();
         assert.match(await outcome.getAttribute("class"), /settings-error-banner/, "not green: the key did not leave this computer");
         assert.equal(await page.getByText("The key was changed and sent to the hub.").count(), 0, "it does not claim it was sent");

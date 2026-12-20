@@ -180,7 +180,7 @@ export const syncPt: Record<keyof typeof sync, string> = {
   "arca.rotationResumePhrase": "As 24 palavras",
   "arca.rotationResumeGo": "Terminar a troca",
   "arca.rotationDone": "A chave foi trocada e enviada ao hub.",
-  "arca.rotationDoneSkipped": "A chave foi trocada neste computador, mas não foi enviada ao hub: uma classe de arquivos está esvaziada, então nada está sincronizando. Restaure os arquivos ou remova de propósito no aviso da sincronização, depois sincronize de novo para enviar.",
+  "arca.rotationDoneSkipped": "A chave foi trocada neste computador, mas não foi enviada ao hub: uma classe de arquivos está esvaziada, então nada está sincronizando. Use Sincronizar agora para ver o aviso, restaure os arquivos ou remova de propósito por lá, e sincronize de novo para enviar a chave.",
   "arca.rotationDoneNotSent": "A chave foi trocada neste computador, mas não foi enviada ao hub: {message}. Sincronize de novo para enviar.",
   "arca.rotationDoneNoHub": "A chave foi trocada neste computador. Escolha um hub e sincronize para enviar.",
   "arca.rotationFailed": "A chave não foi trocada: {message}",

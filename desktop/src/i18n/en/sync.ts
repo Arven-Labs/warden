@@ -179,7 +179,7 @@ export const sync = {
   "arca.rotationResumePhrase": "The 24 words",
   "arca.rotationResumeGo": "Finish the change",
   "arca.rotationDone": "The key was changed and sent to the hub.",
-  "arca.rotationDoneSkipped": "The key was changed on this computer, but it was not sent to the hub: a class of files is emptied, so nothing is syncing. Restore the files or remove them on purpose in the sync warning, then sync again to send it.",
+  "arca.rotationDoneSkipped": "The key was changed on this computer, but it was not sent to the hub: a class of files is emptied, so nothing is syncing. Press Sync now to see the warning, restore the files or remove them on purpose there, then sync again to send the key.",
   "arca.rotationDoneNotSent": "The key was changed on this computer, but it was not sent to the hub: {message}. Sync again to send it.",
   "arca.rotationDoneNoHub": "The key was changed on this computer. Choose a hub and sync to send it.",
   "arca.rotationFailed": "The key was not changed: {message}",
