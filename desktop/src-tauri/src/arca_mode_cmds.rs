@@ -131,6 +131,7 @@ pub struct SyncPayload {
     pub secret_emptied: bool,
     /// The cycle ended before talking to the hub (a class was emptied): a manual sync like this does not choose the hub, and the
     /// screen tells it from a success (P210).
+    #[serde(skip)]
     pub cycle_skipped: bool,
 }
 
