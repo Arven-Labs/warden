@@ -60,10 +60,9 @@ const MAX_MERGES_PER_CYCLE: usize = 64;
 pub const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What the cycle keeps of the answer of the store sweep: the count, or 0 when it failed (the sweep is housekeeping, the cycle does
-/// not depend on it). SKELETON: always 0.
-fn swept_or_warn(result: Result<usize, StoreError>) -> usize {
-    let _ = result;
-    0
+/// not depend on it). A failure is not reported anywhere: this crate has no logger, so 0 means "removed nothing", not "found nothing".
+fn swept_or_zero(result: Result<usize, StoreError>) -> usize {
+    result.unwrap_or(0)
 }
 
 /// The refusal of a first rotation attempt over a vault folder with no file (`refuse_if_the_vault_was_emptied`). No local path and
@@ -841,9 +840,14 @@ impl SyncEngine {
     }
 
     /// P-25 (arca): removes the `.tmp-<16 hex>` of this device's own store that are `ORPHAN_MIN_AGE` old or older. Called by the cycle
-    /// with the `sync_lock` held. SKELETON: removes nothing.
+    /// with the `sync_lock` held, which is what keeps another cycle or command of this device from writing to the store meanwhile; the
+    /// age (`ORPHAN_MIN_AGE`) is what protects a `put` of another process on the same folder. A failure is a 0 (`swept_or_zero`).
     async fn sweep_store_orphans(&self) -> usize {
-        swept_or_warn(Ok(0))
+        let result = match DiskStore::open(store_path_for(&self.manifest_path)) {
+            Ok(store) => store.sweep_orphans(ORPHAN_MIN_AGE).await,
+            Err(error) => Err(error),
+        };
+        swept_or_zero(result)
     }
 
     /// One full cycle against `hub`. Refuses unless the mode is on.
@@ -1681,9 +1685,9 @@ mod tests {
     /// the same folders and would fail on its own first).
     #[test]
     fn a_store_sweep_that_fails_is_a_zero_and_a_count_is_kept() {
-        assert_eq!(swept_or_warn(Ok(3)), 3);
-        assert_eq!(swept_or_warn(Ok(0)), 0);
-        assert_eq!(swept_or_warn(Err(StoreError::Unavailable(std::io::ErrorKind::PermissionDenied))), 0);
+        assert_eq!(swept_or_zero(Ok(3)), 3);
+        assert_eq!(swept_or_zero(Ok(0)), 0);
+        assert_eq!(swept_or_zero(Err(StoreError::Unavailable(std::io::ErrorKind::PermissionDenied))), 0);
     }
 
     struct TestHub {

@@ -431,10 +431,15 @@ fn used_bytes(dir: &Path) -> std::io::Result<u64> {
     Ok(total)
 }
 
-/// What one entry of `used_bytes` costs: its blocks if it is a file, nothing if it is not. SKELETON: a file that vanished is still an error.
+/// What one entry of `used_bytes` costs: its blocks if it is a file, nothing if it is not. An entry that vanished between the
+/// `read_dir` and its `metadata` (the sweep below removes a `.tmp-` there) costs nothing: it is not part of what the owner keeps.
+/// Any other error stays an error (`over_quota` answers it with a 503).
 fn file_cost(metadata: std::io::Result<std::fs::Metadata>) -> std::io::Result<u64> {
-    let meta = metadata?;
-    Ok(if meta.is_file() { disk_cost(meta.len()) } else { 0 })
+    match metadata {
+        Ok(meta) => Ok(if meta.is_file() { disk_cost(meta.len()) } else { 0 }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error),
+    }
 }
 
 /// How old a `.tmp-<16 hex>` of an owner's store must be before the hub sweeps it (`DiskStore::sweep_orphans`). The same value the
@@ -442,11 +447,39 @@ fn file_cost(metadata: std::io::Result<std::fs::Metadata>) -> std::io::Result<u6
 /// a `put`: the age is the only thing that keeps the sweep from a `put` in flight.
 pub const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// Whether `name` is a folder this hub gives an owner (`owner_folder`): `owner`, or `member-` and 64 lowercase hex digits. The
+/// pairing folder next to it (`owner.pairing`) and anything else under the arca directory is not an owner's store.
+fn is_owner_folder(name: &str) -> bool {
+    name == "owner" || name.strip_prefix("member-").is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
 /// One pass over the owners' folders under `dir`: removes the `.tmp-<16 hex>` of each `DiskStore` that is `min_age` old or older.
-/// Returns how many it removed; a folder it cannot sweep is logged and skipped. SKELETON: removes nothing.
+/// Returns how many it removed. A folder it cannot sweep is logged (its name is a hash, never the user's) and skipped, and so is
+/// an unreadable `dir`: the hub keeps serving. Only real folders are looked at (a link named `owner` is not followed).
 pub async fn sweep_owner_stores(dir: &Path, min_age: Duration) -> usize {
-    let _ = (dir, min_age);
-    0
+    let mut folders = match tokio::fs::read_dir(dir).await {
+        Ok(folders) => folders,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return 0,
+        Err(error) => {
+            tracing::warn!("the arca directory could not be read for the sweep of old temporaries: {error}");
+            return 0;
+        }
+    };
+    let mut removed = 0;
+    while let Ok(Some(entry)) = folders.next_entry().await {
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        if !is_owner_folder(&name) || !entry.file_type().await.is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        match DiskStore::open(entry.path()) {
+            Ok(store) => match store.sweep_orphans(min_age).await {
+                Ok(count) => removed += count,
+                Err(error) => tracing::warn!("the sweep of old temporaries in the arca store {name} failed: {error:?}"),
+            },
+            Err(error) => tracing::warn!("the arca store {name} could not be opened for the sweep of old temporaries: {error:?}"),
+        }
+    }
+    removed
 }
 
 #[cfg(test)]
