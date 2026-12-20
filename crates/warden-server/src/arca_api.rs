@@ -446,7 +446,7 @@ fn used_bytes_with(dir: &Path, metadata_of: impl Fn(&std::fs::DirEntry) -> std::
 fn file_cost(metadata: std::io::Result<std::fs::Metadata>) -> std::io::Result<u64> {
     match metadata {
         Ok(meta) => Ok(if meta.is_file() { disk_cost(meta.len()) } else { 0 }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(error),
         Err(error) => Err(error),
     }
 }
