@@ -16,7 +16,7 @@ pub const DEFAULT_SWEEP: Duration = ORPHAN_MIN_AGE;
 /// a hub that was down for days left behind is the thing to clear, and the stores are small folders. A missed tick waits, it does
 /// not run twice in a row.
 pub(crate) async fn arca_sweep_loop(dir: PathBuf, every: Duration) {
-    let mut interval = tokio::time::interval(every);
+    let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
