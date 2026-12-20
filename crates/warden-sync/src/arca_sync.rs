@@ -78,17 +78,44 @@ fn swept_or_zero(result: Result<usize, StoreError>) -> usize {
 
 /// P207 (1): what the cycle keeps of the answer of the sweep of `arca-conflicts/`. Same promise as `swept_or_zero`, with its own
 /// message: the failure is the arca engine's (a refused folder, an unreadable subfolder), not the store's.
+/// Where the warning goes is the same as for `swept_or_zero` (the CLI and a desktop started from a terminal; nowhere on the phone and
+/// in the Windows release). The `Debug` of `EngineError` carries no path, so no login name reaches the log.
 fn conflict_sweep_or_zero(result: Result<usize, EngineError>) -> usize {
-    // Skeleton: the real body comes with the implementation.
-    let _ = result;
-    0
+    match result {
+        Ok(count) => count,
+        Err(error) => {
+            tracing::warn!("the sweep of old temporaries in the conflicts folder failed: {error:?}");
+            0
+        }
+    }
 }
 
-/// P207 (1): puts the modification time of each file in `paths` at now, and says how many it did.
+/// P207 (1): puts the modification time of each regular file in `paths` at now, and says how many it did.
+///
+/// Why: `clear` leaves a work file (`.tmp-<16 hex>`) when it cannot give back what the person edited, and its `rename` keeps the
+/// time of that edit, usually days old. The sweep removes what is `ORPHAN_MIN_AGE` old, so without this the next cycle (it waits
+/// for the same `sync_lock` and enters right after the `clear`) would remove the edit before the banner is read. With it the file
+/// has `ORPHAN_MIN_AGE` from now.
+///
+/// A link is skipped (it is not a work file of the arca, and its target is not ours to touch); a path that is gone or that the
+/// system refuses is not counted and logged, and the others go on. **Limit:** the check (`symlink_metadata`) and the open are two
+/// steps, so a link put there between them would be followed; only a process of the same user can do that. A file that could not be
+/// renewed keeps its old age, and the banner's promise ("24 hours") is then false for it: the warning is the only trace.
 fn renew_modified(paths: &[std::path::PathBuf]) -> usize {
-    // Skeleton: the real body comes with the implementation.
-    let _ = paths;
-    0
+    let now = std::time::SystemTime::now();
+    let mut renewed = 0;
+    for path in paths {
+        if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
+            tracing::warn!("a work file left by the clear of conflict copies is not a regular file any more: its time was not renewed");
+            continue;
+        }
+        // Write access without truncating: the Windows API needs it to set a time, and it changes nothing else.
+        match std::fs::OpenOptions::new().write(true).open(path).and_then(|file| file.set_modified(now)) {
+            Ok(()) => renewed += 1,
+            Err(error) => tracing::warn!("could not renew the time of a work file left by the clear of conflict copies: {:?}", error.kind()),
+        }
+    }
+    renewed
 }
 
 /// What `arca_clear_losers` answers once the arca's `clear` is done: the counts, the ids of what was not removed and how many work files
@@ -891,9 +918,8 @@ impl SyncEngine {
     /// `sync_lock` held (it must not take it again): the arca needs this sweep serialized with `list`, `clear` and the save of the
     /// copies, and all of them run under that lock. A failure is a 0 (`conflict_sweep_or_zero`).
     async fn sweep_conflict_temporaries(&self, engine: &Engine<DiskStore>, roots: &Roots) -> usize {
-        // Skeleton: the real body comes with the implementation.
-        let _ = (engine, roots, conflicts_dir_for(&self.manifest_path), ORPHAN_MIN_AGE);
-        conflict_sweep_or_zero(Ok(0))
+        let dir = conflicts_dir_for(&self.manifest_path);
+        conflict_sweep_or_zero(engine.sweep_conflict_orphans(&dir, roots, ORPHAN_MIN_AGE).await)
     }
 
     /// One full cycle against `hub`. Refuses unless the mode is on.
