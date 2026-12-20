@@ -85,7 +85,7 @@ fn conflict_sweep_or_zero(result: Result<usize, EngineError>) -> usize {
         Ok(count) => count,
         Err(error) => {
             tracing::warn!("the sweep of old temporaries in the conflicts folder failed: {error:?}");
-            0
+            1
         }
     }
 }
