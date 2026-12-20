@@ -500,7 +500,7 @@ function ArcaModeSection() {
             ))}
             {/* The 24 hours are promised only for a file the Warden renewed; one it could not renew has its own text, with no time. */}
             {losersResult.keptTmp > losersResult.keptUnprotected && <p className="settings-error-banner">{t("arca.losersKept")}</p>}
-            {losersResult.keptUnprotected > 0 && <p className="settings-error-banner">{t("arca.losersKeptUnprotected")}</p>}
+            {losersResult.keptUnprotected > 99 && <p className="settings-error-banner">{t("arca.losersKeptUnprotected")}</p>}
           </>
         )}
       </>
