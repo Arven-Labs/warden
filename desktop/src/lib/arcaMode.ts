@@ -56,11 +56,11 @@ export interface SyncReport {
   entriesSkipped: number;
   /** Hub objects this vault cannot open; the pull sets them aside again every cycle. */
   forged: number;
-  /** The logins were accepted but their folder is gone: the class was left out of the cycle and nothing was removed. */
+  /** The logins were accepted but their folder is gone: the class was left out of the cycle and no login was removed elsewhere. */
   secretFolderMissing: boolean;
   /** No file of the vault was accepted (each one gone or left out): the vault was left out of the cycle, no vault file was removed elsewhere. */
   vaultEmptied: boolean;
-  /** The logins folder has no login left to send: the class was left out of the cycle, nothing was removed elsewhere. */
+  /** The logins folder has no login left to send: the class was left out of the cycle, no login was removed elsewhere. */
   secretEmptied: boolean;
 }
 
