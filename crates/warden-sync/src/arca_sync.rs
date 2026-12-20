@@ -193,11 +193,14 @@ pub struct ArcaSyncReport {
     /// removed) and the folder was not recreated empty, which would have removed every login for the group (P-36, 9f).
     pub secret_folder_missing: bool,
     /// No file of the vault was accepted on this computer (each is gone or was skipped): the arca refuses a snapshot that empties a whole class (arca#80), so the
-    /// vault was left out of this cycle (nothing sent, applied or removed) until the files are back or the person confirms the
-    /// removal (`arca_sync_allowing_empty`), which sends it to the group.
+    /// whole cycle ended after the snapshot (nothing pulled, applied or sent, for any class: P206) until the files are back or the
+    /// person confirms the removal (`arca_sync_allowing_empty`), which sends it to the group.
     pub vault_emptied: bool,
     /// Same for the logins: the folder exists but has no login left that this device would apply (the arca counts only those).
     pub secret_emptied: bool,
+    /// The cycle ended right after the snapshot because a class was emptied (P206): the hub was not contacted at all, so this `Ok`
+    /// proves nothing about the hub, the token or the address. A caller that adopts the hub after "a sync that worked" must not.
+    pub cycle_skipped: bool,
     /// Files the vault got from other devices: created, updated and removed.
     pub files_changed: usize,
     /// Objects copied from the local storage to the hub.
@@ -867,7 +870,7 @@ impl SyncEngine {
     }
 
     /// `arca_sync`, where the person confirmed that the classes in `allow_empty` may end up with no file: for those the snapshot
-    /// does not refuse an emptied class (arca#80), so the removal reaches the group. Only the caller that asked the person passes
+    /// does not refuse an emptied class (arca#80), so the removal reaches the group (unless ANOTHER class is still emptied and not confirmed: that ends the whole cycle before the push, P206). Only the caller that asked the person passes
     /// a class here; the automatic loop never does, and the permission is for this one cycle (nothing is saved).
     pub async fn arca_sync_allowing_empty(&self, hub: &HubStore, now_ms: u64, allow_empty: &[Class]) -> anyhow::Result<ArcaSyncReport> {
         let _one_sync_at_a_time = self.sync_lock().await?;
@@ -895,8 +898,8 @@ impl SyncEngine {
         }
         if heads.tips.len() == 1 && heads.tips[0].id == folder {
             // The arca refuses a snapshot that would leave a whole class with no entry (arca#80): a folder emptied by hand would
-            // otherwise tell every device "everything was removed". The class is left out of the rest of the cycle, as a missing
-            // folder is (nothing sent, applied or removed), and the report says so. Each retry drops one root, so this ends.
+            // otherwise tell every device "everything was removed". The class is left out of the snapshot, the report says so, and the
+            // cycle ends right after it (P206, below). Each retry drops one root, so this ends.
             let mut left_out_with_the_vault = Vec::new();
             let snapshot = loop {
                 match engine.snapshot_allowing_empty(&roots, now_ms, allow_empty).await {
@@ -929,6 +932,15 @@ impl SyncEngine {
                 save_folder(&folder_path, &folder)?;
                 report.snapshot_created = true;
             }
+        }
+
+        // P206: a class the arca's floor left out ends the WHOLE cycle here (no pull, merge, apply or push). Pulling a new tip and
+        // applying it without that class would still move `folder` to it, and the files that come back later would read as an edit of
+        // the person and overwrite what another device changed. The arca's `apply` cannot do the class either: it refuses
+        // (`LocalChanges`) a file that is gone from the folder. So nothing moves until the files are back or the removal is confirmed.
+        if report.vault_emptied || report.secret_emptied {
+            report.cycle_skipped = true;
+            return Ok(report);
         }
 
         let pulled = engine.pull(hub).await.map_err(|e| engine_failure(e, "pulling from the hub"))?;
