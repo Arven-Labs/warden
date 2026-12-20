@@ -1128,12 +1128,15 @@ async fn a_vault_left_out_of_a_cycle_does_not_let_old_files_overwrite_what_anoth
     let left_out = a.engine.arca_sync(&store_a, 6).await.unwrap();
     assert!(left_out.vault_emptied, "premise: the floor of the arca took the vault of A for emptied");
     assert!(files(&a.vault).is_empty(), "premise: the cycle left the vault of A as it was (empty), without applying v2");
+    assert_eq!((left_out.pulled, left_out.pushed), (0, 0), "the whole cycle was left out: nothing pulled (the tip must not run ahead of the folder) and nothing sent");
 
     write(&a, "note.md", "v1");
-    a.engine.arca_sync(&store_a, 7).await.unwrap();
+    let back = a.engine.arca_sync(&store_a, 7).await.unwrap();
+    assert!(!back.vault_emptied, "the files are back");
     b.engine.arca_sync(&store_b, 8).await.unwrap();
 
     let (notes_a, notes_b, copies_a, copies_b) = (files(&a.vault), files(&b.vault), conflict_copies(&a), conflict_copies(&b));
+    assert_eq!((&notes_a, &notes_b), (&map(&[("note.md", "v2")]), &map(&[("note.md", "v2")])), "both devices end with what B wrote: {copies_a:?} {copies_b:?}");
     let still_there = notes_b.values().chain(copies_b.values()).chain(notes_a.values()).chain(copies_a.values()).any(|text| text == "v2");
     assert!(still_there, "v2 was lost without a trace: A {notes_a:?} copies of A {copies_a:?}; B {notes_b:?} copies of B {copies_b:?}");
 }
@@ -1606,12 +1609,15 @@ async fn logins_left_out_of_a_cycle_do_not_let_old_logins_overwrite_what_another
     let left_out = a.engine.arca_sync(&store_a, 6).await.unwrap();
     assert!(left_out.secret_emptied, "premise: the floor of the arca took the logins of A for emptied");
     assert!(logins(&a).is_empty(), "premise: the cycle left the logins of A as they were (empty), without applying the new one");
+    assert_eq!((left_out.pulled, left_out.pushed), (0, 0), "the whole cycle was left out: nothing pulled (the tip must not run ahead of the folder) and nothing sent");
 
     write_login(&a, "github.json", "old");
-    a.engine.arca_sync(&store_a, 7).await.unwrap();
+    let back = a.engine.arca_sync(&store_a, 7).await.unwrap();
+    assert!(!back.secret_emptied, "the logins are back");
     b.engine.arca_sync(&store_b, 8).await.unwrap();
 
     let (logins_a, logins_b, copies_a, copies_b) = (logins(&a), logins(&b), conflict_copies(&a), conflict_copies(&b));
+    assert_eq!((&logins_a, &logins_b), (&map(&[("github.json", "new")]), &map(&[("github.json", "new")])), "both devices end with what B wrote: {copies_a:?} {copies_b:?}");
     let still_there = logins_a.values().chain(logins_b.values()).chain(copies_a.values()).chain(copies_b.values()).any(|text| text == "new");
     assert!(still_there, "the new login was lost without a trace: A {logins_a:?} copies of A {copies_a:?}; B {logins_b:?} copies of B {copies_b:?}");
 }

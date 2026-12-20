@@ -829,7 +829,7 @@ impl SyncEngine {
     }
 
     /// `arca_sync`, where the person confirmed that the classes in `allow_empty` may end up with no file: for those the snapshot
-    /// does not refuse an emptied class (arca#80), so the removal reaches the group. Only the caller that asked the person passes
+    /// does not refuse an emptied class (arca#80), so the removal reaches the group (unless ANOTHER class is still emptied and not confirmed: that ends the whole cycle before the push, P206). Only the caller that asked the person passes
     /// a class here; the automatic loop never does, and the permission is for this one cycle (nothing is saved).
     pub async fn arca_sync_allowing_empty(&self, hub: &HubStore, now_ms: u64, allow_empty: &[Class]) -> anyhow::Result<ArcaSyncReport> {
         let _one_sync_at_a_time = self.sync_lock().await?;
