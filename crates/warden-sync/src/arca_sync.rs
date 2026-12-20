@@ -131,7 +131,7 @@ fn renew_modified(paths: &[std::path::PathBuf]) -> usize {
 fn renew_one(path: &Path, before: &std::fs::Metadata, now: std::time::SystemTime) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     // Unix: setting a time to a given value needs to own the file, not to write it, so a copy kept read-only (`0400`) is renewed too.
-    options.read(true);
+    options.write(true);
     #[cfg(windows)]
     options.write(true);
     let file = options.open(path)?;
