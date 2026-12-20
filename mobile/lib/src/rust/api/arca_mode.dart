@@ -169,7 +169,7 @@ class ArcaSyncDto {
   final int filesChanged;
   final int pushed;
 
-  /// Every file of the vault is gone from this phone: the cycle left the vault out instead of sending the removal.
+  /// No file of the vault was accepted on this phone (each is gone or was skipped): the cycle left the vault out instead of sending the removal.
   final bool vaultEmptied;
 
   const ArcaSyncDto({
