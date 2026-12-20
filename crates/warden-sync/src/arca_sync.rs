@@ -152,7 +152,7 @@ fn renew_one(path: &Path, before: &std::fs::Metadata, now: std::time::SystemTime
 /// were left. P207 (1): the work files (`report.kept`) get their modification time renewed here, under the same `sync_lock`.
 fn finish_losers_clear(dir: &Path, report: ClearReport, mut cleared: LosersCleared) -> LosersCleared {
     cleared.removed = report.removed;
-    cleared.not_removed.extend(report.skipped.into_iter().map(|(file, skip)| (loser_id(dir, &file), not_cleared(skip))));
+    cleared.not_removed = report.skipped.into_iter().map(|(file, skip)| (loser_id(dir, &file), not_cleared(skip))).collect();
     cleared.kept_tmp = report.kept.len();
     let renewed = renew_modified(&report.kept);
     cleared.kept_unprotected = cleared.kept_tmp.saturating_sub(renewed);
