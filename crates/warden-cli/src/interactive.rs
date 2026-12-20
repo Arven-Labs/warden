@@ -7847,8 +7847,9 @@ mod tests {
         assert!(skipped.iter().any(|l| l.starts_with("No file of the vault was accepted")), "the warning stays: {skipped:#?}");
     }
 
-    /// P203: the two logins lines say that no LOGIN was removed (the vault goes on in the same cycle, so "nothing was removed" was too
-    /// much), whole line, in both languages.
+    /// P203, rewritten by P210: the emptied-logins line says that NOTHING syncs (the whole cycle ended after the snapshot, P206), while
+    /// the folder-missing line (the cycle goes on without that class) still says only that no login was removed; whole lines, in both
+    /// languages.
     #[test]
     fn the_logins_left_out_lines_say_only_that_no_login_was_removed() {
         let emptied = ArcaSyncReport { secret_emptied: true, ..Default::default() };
@@ -7878,7 +7879,8 @@ mod tests {
     }
 
     /// P201: the "no file of the vault was accepted" line says "see the list above", so it comes right after the vault list (and its
-    /// "more" line), never after the logins or the other lines, and it says only what holds: no VAULT file was removed on the other devices.
+    /// "more" line), never after the logins or the other lines, and it says only what holds: nothing was sent, received or removed
+    /// (P210; the report is the real one of a skipped cycle, `cycle_skipped` on).
     #[test]
     fn the_no_vault_file_accepted_line_follows_the_vault_list_and_says_only_what_holds() {
         const EN: &str = "No file of the vault was accepted on this computer (each one is gone or was left out; see the list above, if any), so nothing is syncing. This cycle sent, received and removed nothing on your other devices. Restore or fix the files, or confirm the removal on the desktop";
@@ -7889,6 +7891,7 @@ mod tests {
             recovered_kept: 5,
             forged: 2,
             vault_emptied: true,
+            cycle_skipped: true,
             ..Default::default()
         };
         for (locale, line) in [(i18n::Locale::En, EN), (i18n::Locale::PtBr, PT)] {
