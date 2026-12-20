@@ -410,6 +410,19 @@ void main() {
       expect(find.text(en.arcaModeSynced(0)), findsNothing);
     });
 
+    // P201: the warning says no file was ACCEPTED (each is gone or was left out), not that every file is gone, because the arca's floor
+    // also fires when the files were only skipped. The test above reads the key; this one pins the words, in both languages.
+    test('the words of the emptied vault warning say "no file accepted", not "every file is gone"', () {
+      expect(
+        en.arcaModeVaultEmptied,
+        'No file of the vault was accepted on this device (each one is gone or was left out), so the vault was left out of this sync. Nothing was sent or removed.',
+      );
+      expect(
+        pt.arcaModeVaultEmptied,
+        'Nenhum arquivo do cofre foi aceito neste dispositivo (cada um sumiu ou ficou de fora), então o cofre ficou de fora desta sincronização. Nada foi enviado nem removido.',
+      );
+    });
+
     testWidgets('a pending newer key is listed with its epoch and the short id', (tester) async {
       _savedHub();
       final backend = FakeBackend(on: true)..epochs = [_epoch(1, _hex1), _epoch(2, _hex2)];
