@@ -549,14 +549,49 @@ describe("the arca mode of the vault on the desktop", () => {
     test("what stayed after deleting is told with its reason, and a work file that may hold a login is warned about", { timeout: TIMEOUT }, async () => {
       const { context, page, errors } = await openSync(ON, {
         arca_losers_list: () => [copy("github.json"), copy("slack.json")],
-        arca_losers_clear: () => ({ removed: 1, skipped: [{ id: copy("slack.json").id, reason: "edited" }], keptTmp: 1 }),
+        arca_losers_clear: () => ({ removed: 1, skipped: [{ id: copy("slack.json").id, reason: "edited" }], keptTmp: 1, keptUnprotected: 0 }),
       });
       try {
         await page.getByRole("button", { name: "Delete all copies", exact: true }).click();
         await page.getByRole("button", { name: "Yes, delete all", exact: true }).click();
         await page.getByText("Deleted: 1.").waitFor();
         await page.getByText(/slack\.json.*you edited this copy, so it was kept/).waitFor();
-        await page.getByText(/A temporary file that may still hold a login was left in the conflicts folder/).waitFor();
+        // P207 (1): the whole text, with the time and what happens after it. The first sentence alone is the same as before.
+        await page.getByText(/was left in the conflicts folder\. To keep its content, copy it from there within the next 24 hours; after that Warden may delete it\./).waitFor();
+        assert.equal(await page.getByText(/delete it yourself/).count(), 0, "the old advice (delete it yourself) is gone");
+        assert.equal(await page.getByText(/could not be protected/).count(), 0, "a protected file does not get the text of an unprotected one");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("a work file the Warden could not protect is told with no time promised, and a protected one beside it keeps its 24 hours", { timeout: TIMEOUT }, async () => {
+      const { context, page, errors } = await openSync(ON, {
+        arca_losers_list: () => [copy("github.json"), copy("slack.json")],
+        arca_losers_clear: () => ({ removed: 0, skipped: [], keptTmp: 2, keptUnprotected: 1 }),
+      });
+      try {
+        await page.getByRole("button", { name: "Delete all copies", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, delete all", exact: true }).click();
+        await page.getByText(/and could not be protected: Warden may delete it at any moment\. To keep its content, copy it from there now\./).waitFor();
+        await page.getByText(/within the next 24 hours; after that Warden may delete it\./).waitFor();
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("when no work file could be protected, the 24 hours are not promised at all", { timeout: TIMEOUT }, async () => {
+      const { context, page, errors } = await openSync(ON, {
+        arca_losers_list: () => [copy("github.json"), copy("slack.json")],
+        arca_losers_clear: () => ({ removed: 0, skipped: [], keptTmp: 1, keptUnprotected: 1 }),
+      });
+      try {
+        await page.getByRole("button", { name: "Delete all copies", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, delete all", exact: true }).click();
+        await page.getByText(/and could not be protected: Warden may delete it at any moment/).waitFor();
+        assert.equal(await page.getByText(/within the next 24 hours/).count(), 0, "no promise of time for a file that was not renewed");
         assert.deepEqual(errors, [], "the page raised no error");
       } finally {
         await context.close();

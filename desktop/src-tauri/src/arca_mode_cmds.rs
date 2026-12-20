@@ -291,6 +291,9 @@ pub struct ClearPayload {
     pub skipped: Vec<NotClearedPayload>,
     /// Work files that may still hold a login and that the list does not show: only the count, the person looks in the folder.
     pub kept_tmp: usize,
+    /// P207 (1): how many of those work files could not be protected from the sweep of the cycle (the screen then tells the person it may
+    /// delete them at any moment, with no time promised). At most `kept_tmp`. `arca_kept_clear` does not compute it (it stays 0 there, and the kept screen does not read it).
+    pub kept_unprotected: usize,
 }
 
 impl From<LosersCleared> for ClearPayload {
@@ -305,6 +308,7 @@ impl From<LosersCleared> for ClearPayload {
             removed: cleared.removed,
             skipped: cleared.not_removed.into_iter().map(|(id, why)| NotClearedPayload { id, reason: reason(why) }).collect(),
             kept_tmp: cleared.kept_tmp,
+            kept_unprotected: cleared.kept_unprotected,
         }
     }
 }
@@ -2602,14 +2606,14 @@ mod tests {
                 }
             }
         }
-        let clear = ClearPayload { removed: 1, skipped: not_cleared, kept_tmp: 2 };
+        let clear = ClearPayload { removed: 1, skipped: not_cleared, kept_tmp: 2, kept_unprotected: 1 };
         let text = format!("{clear:?}");
         for id in ids {
             if text.contains(id) {
                 wrong.push(format!("ClearPayload: id {id:?} printed: {text}"));
             }
         }
-        for must in ["removed: 1", "kept_tmp: 2", "id: \"<redacted>\""] {
+        for must in ["removed: 1", "kept_tmp: 2", "kept_unprotected: 1", "id: \"<redacted>\""] {
             if !text.contains(must) {
                 wrong.push(format!("ClearPayload: missing {must:?}: {text}"));
             }
@@ -2648,11 +2652,12 @@ mod tests {
         let cleared = LosersCleared {
             removed: 2,
             not_removed: vec![("a".to_string(), NotCleared::Edited), ("b".to_string(), NotCleared::NotACopy), ("c".to_string(), NotCleared::Gone), ("d".to_string(), NotCleared::Failed)],
-            kept_tmp: 1,
+            kept_tmp: 2,
+            kept_unprotected: 1,
         };
         assert_eq!(
             serde_json::to_string(&ClearPayload::from(cleared)).unwrap(),
-            r#"{"removed":2,"skipped":[{"id":"a","reason":"edited"},{"id":"b","reason":"notACopy"},{"id":"c","reason":"gone"},{"id":"d","reason":"failed"}],"keptTmp":1}"#
+            r#"{"removed":2,"skipped":[{"id":"a","reason":"edited"},{"id":"b","reason":"notACopy"},{"id":"c","reason":"gone"},{"id":"d","reason":"failed"}],"keptTmp":2,"keptUnprotected":1}"#
         );
     }
 
@@ -2669,7 +2674,7 @@ mod tests {
         let device = device_with_key("losers-none");
         enable(&device.engine, false, false, 1).await.unwrap();
         assert_eq!(losers_list(&device.engine).await, Ok(Vec::new()));
-        assert_eq!(losers_clear(&device.engine, &[]).await, Ok(ClearPayload { removed: 0, skipped: Vec::new(), kept_tmp: 0 }));
+        assert_eq!(losers_clear(&device.engine, &[]).await, Ok(ClearPayload { removed: 0, skipped: Vec::new(), kept_tmp: 0, kept_unprotected: 0 }));
     }
 
     // ---------- the originals the arca could not give back (`.arca-kept-*`) ----------
@@ -2769,7 +2774,7 @@ mod tests {
         let device = device_with_key("kept-none");
         enable(&device.engine, false, false, 1).await.unwrap();
         assert_eq!(kept_list(&device.engine).await, Ok(Vec::new()));
-        assert_eq!(kept_clear(&device.engine, &[]).await, Ok(ClearPayload { removed: 0, skipped: Vec::new(), kept_tmp: 0 }));
+        assert_eq!(kept_clear(&device.engine, &[]).await, Ok(ClearPayload { removed: 0, skipped: Vec::new(), kept_tmp: 0, kept_unprotected: 0 }));
     }
 
     #[test]

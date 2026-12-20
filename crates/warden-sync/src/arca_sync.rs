@@ -16,7 +16,7 @@ use arca_core::crypto::{EpochKeys, VaultKey};
 use arca_core::disk::DiskStore;
 use arca_core::engine::{Engine, EngineError, MergeOutcome, Roots, Snapshot, VerifyMode};
 use arca_core::kept::KeptOriginal;
-use arca_core::losers::{LoserCopy, Skip};
+use arca_core::losers::{ClearReport, LoserCopy, Skip};
 use arca_core::manifest::{FileEntry, Hash32, Manifest};
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::state::DeviceState;
@@ -74,6 +74,89 @@ fn swept_or_zero(result: Result<usize, StoreError>) -> usize {
             0
         }
     }
+}
+
+/// P207 (1): what the cycle keeps of the answer of the sweep of `arca-conflicts/`. Same promise as `swept_or_zero`, with its own
+/// message: the failure is the arca engine's (a refused folder, an unreadable subfolder), not the store's.
+/// Where the warning goes is the same as for `swept_or_zero` (the CLI and a desktop started from a terminal; nowhere on the phone and
+/// in the Windows release). The `Debug` of `EngineError` carries no path, so no login name reaches the log.
+fn conflict_sweep_or_zero(result: Result<usize, EngineError>) -> usize {
+    match result {
+        Ok(count) => count,
+        Err(error) => {
+            tracing::warn!("the sweep of old temporaries in the conflicts folder failed: {error:?}");
+            0
+        }
+    }
+}
+
+/// P207 (1): puts the modification time of each regular file in `paths` at now, and says how many it did.
+///
+/// Why: `clear` leaves a work file (`.tmp-<16 hex>`) when it cannot give back what the person edited, and its `rename` keeps the
+/// time of that edit, usually days old. The sweep removes what is `ORPHAN_MIN_AGE` old, so without this the next cycle (it waits
+/// for the same `sync_lock` and enters right after the `clear`) would remove the edit before the banner is read. With it the file
+/// has `ORPHAN_MIN_AGE` from now.
+///
+/// A path that is a link or not a regular file is skipped (it is not a work file of the arca, and what it points to is not ours to
+/// touch); a path that is gone or that the system refuses is logged, and the others go on. What it did not renew, the caller counts
+/// (`finish_losers_clear` → `kept_unprotected`) so the screen does not promise the 24 hours for it.
+///
+/// **Limits, read and not measured:** (1) the path is the one the arca gave "only to warn the person" (`losers.rs`, `remove_in`),
+/// and here it is resolved again, so a folder in the middle swapped for a link would send the time change to another `.tmp-` file;
+/// the check after the open (same device and inode as the `symlink_metadata` of the same path) closes a swap of the file itself, not
+/// of a folder above it, and only a process of the same user can do either; **on Windows there is no such check** (`renew_one`).
+/// (2) A `.tmp-` swapped for a FIFO between the check and the open would block the open with the `sync_lock` held; the same process
+/// could do worse with that access. (3) On Windows, setting a time needs write access to the file (not read in the std source: opened
+/// for write there), so a read-only file is not renewed there, and no test runs it (the `windows-check` workflow only compiles).
+/// (4) On Unix the file is opened for reading, so a work file the owner cannot read (`0200`, `0000`) is not renewed; before, `0200`
+/// was (opened for write). (5) A file system that accepts the call and ignores the time (some FUSE or SMB; not validated) would count
+/// as renewed. For (3), (4) and the failures above the screen says the file was not protected; (5) is the one that is not told.
+fn renew_modified(paths: &[std::path::PathBuf]) -> usize {
+    let now = std::time::SystemTime::now();
+    let mut renewed = 0;
+    for path in paths {
+        match std::fs::symlink_metadata(path) {
+            Ok(before) if before.is_file() => match renew_one(path, &before, now) {
+                Ok(()) => renewed += 1,
+                Err(error) => tracing::warn!("could not renew the time of a work file left by the clear of conflict copies: {:?}", error.kind()),
+            },
+            Ok(_) => tracing::warn!("a work file left by the clear of conflict copies is not a regular file: its time was not renewed"),
+            Err(error) => tracing::warn!("could not look at a work file left by the clear of conflict copies: {:?}", error.kind()),
+        }
+    }
+    renewed
+}
+
+/// `renew_modified` for one file: opens it, checks it is still the file that was looked at, and sets its time.
+fn renew_one(path: &Path, before: &std::fs::Metadata, now: std::time::SystemTime) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    // Unix: setting a time to a given value needs to own the file, not to write it, so a copy kept read-only (`0400`) is renewed too.
+    options.read(true);
+    #[cfg(windows)]
+    options.write(true);
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let after = file.metadata()?;
+        if (after.dev(), after.ino()) != (before.dev(), before.ino()) {
+            return Err(std::io::Error::other("the work file is not the one that was looked at"));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = before;
+    file.set_modified(now)
+}
+
+/// What `arca_clear_losers` answers once the arca's `clear` is done: the counts, the ids of what was not removed and how many work files
+/// were left. P207 (1): the work files (`report.kept`) get their modification time renewed here, under the same `sync_lock`.
+fn finish_losers_clear(dir: &Path, report: ClearReport, mut cleared: LosersCleared) -> LosersCleared {
+    cleared.removed = report.removed;
+    cleared.not_removed.extend(report.skipped.into_iter().map(|(file, skip)| (loser_id(dir, &file), not_cleared(skip))));
+    cleared.kept_tmp = report.kept.len();
+    let renewed = renew_modified(&report.kept);
+    cleared.kept_unprotected = cleared.kept_tmp.saturating_sub(renewed);
+    cleared
 }
 
 /// The refusal of a first rotation attempt over a vault folder with no file (`refuse_if_the_vault_was_emptied`). No local path and
@@ -208,6 +291,10 @@ pub struct ArcaSyncReport {
     /// P-25 (arca): temporaries (`.tmp-<16 hex>`) of this device's own store that the cycle removed because they were older than
     /// `ORPHAN_MIN_AGE`: what an interrupted `put` leaves behind (encrypted objects, no clear text). 0 also when the sweep failed.
     pub orphans_swept: usize,
+    /// P207 (1): temporaries (`.tmp-<16 hex>`) of `arca-conflicts/` that the cycle removed because they were older than
+    /// `ORPHAN_MIN_AGE`. **They can hold the clear text of a login** (a loser's copy, or what the person edited and `clear` could
+    /// not give back), unlike `orphans_swept`. 0 also when the sweep failed.
+    pub conflict_orphans_swept: usize,
 }
 
 /// A copy of the loser of a conflict, as the screen sees it: no absolute path and never the text (it is a login in clear text).
@@ -270,17 +357,21 @@ pub struct LosersCleared {
     pub not_removed: Vec<(String, NotCleared)>,
     /// Work files (`.tmp-*`) the arca could neither give back nor delete: they may hold a login and the list does not show them.
     pub kept_tmp: usize,
+    /// P207 (1): how many of those `kept_tmp` work files could NOT be protected from the sweep of the cycle (`renew_modified` failed
+    /// for them), so the next cycle may delete them at any moment. Always <= `kept_tmp`. `arca_clear_kept` does not compute it (it renews nothing, so it stays 0 there and the kept screen does not read it).
+    pub kept_unprotected: usize,
 }
 
 impl std::fmt::Debug for LosersCleared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // without `..`: a new field in the struct is a compile error here, not a silent omission
-        let LosersCleared { removed, not_removed, kept_tmp } = self;
+        let LosersCleared { removed, not_removed, kept_tmp, kept_unprotected } = self;
         let not_removed: Vec<(&str, &NotCleared)> = not_removed.iter().map(|(_, why)| (REDACTED, why)).collect();
         f.debug_struct("LosersCleared")
             .field("removed", removed)
             .field("not_removed", &not_removed)
             .field("kept_tmp", kept_tmp)
+            .field("kept_unprotected", kept_unprotected)
             .finish()
     }
 }
@@ -801,10 +892,7 @@ impl SyncEngine {
             return Ok(cleared);
         }
         let report = engine.clear_conflict_losers(&dir, &roots, &chosen).await.context("deleting the copies of the conflict losers")?;
-        cleared.removed = report.removed;
-        cleared.not_removed.extend(report.skipped.into_iter().map(|(file, skip)| (loser_id(&dir, &file), not_cleared(skip))));
-        cleared.kept_tmp = report.kept.len();
-        Ok(cleared)
+        Ok(finish_losers_clear(&dir, report, cleared))
     }
 
     /// The originals the arca could not give back after an interrupted apply (`.arca-kept-*`), for the screen. With the mode off
@@ -864,6 +952,14 @@ impl SyncEngine {
         swept_or_zero(result)
     }
 
+    /// P207 (1): removes the `.tmp-<16 hex>` of `arca-conflicts/` that are `ORPHAN_MIN_AGE` old or older. Called by the cycle with the
+    /// `sync_lock` held (it must not take it again): the arca needs this sweep serialized with `list`, `clear` and the save of the
+    /// copies, and all of them run under that lock. A failure is a 0 (`conflict_sweep_or_zero`).
+    async fn sweep_conflict_temporaries(&self, engine: &Engine<DiskStore>, roots: &Roots) -> usize {
+        let dir = conflicts_dir_for(&self.manifest_path);
+        conflict_sweep_or_zero(engine.sweep_conflict_orphans(&dir, roots, ORPHAN_MIN_AGE).await)
+    }
+
     /// One full cycle against `hub`. Refuses unless the mode is on.
     pub async fn arca_sync(&self, hub: &HubStore, now_ms: u64) -> anyhow::Result<ArcaSyncReport> {
         self.arca_sync_allowing_empty(hub, now_ms, &[]).await
@@ -889,6 +985,7 @@ impl SyncEngine {
         kept_files.dedup();
         report.recovered_kept = kept_files.len();
         report.orphans_swept = self.sweep_store_orphans().await;
+        report.conflict_orphans_swept = self.sweep_conflict_temporaries(&engine, &roots).await;
         let mut folder = load_folder(&folder_path)?;
 
         // A snapshot builds on the tip. Only take one when the tip is what the folder reflects.
@@ -1714,6 +1811,175 @@ mod tests {
         assert_eq!(swept_or_zero(Err(StoreError::Unavailable(std::io::ErrorKind::PermissionDenied))), 0);
     }
 
+    /// P207 (1): the sweep of `arca-conflicts/` answers like the store's: the count, or 0 when the arca refused or failed. The
+    /// engine's error (`EngineError`) is another type than the store's, so this is its own function. What a cycle does with it is
+    /// proved by `warden-server/tests/arca_mode.rs`; a sweep that fails inside a real cycle has no test, and the warning is not
+    /// read by any test.
+    #[test]
+    fn a_conflicts_sweep_that_fails_is_a_zero_and_a_count_is_kept() {
+        assert_eq!(conflict_sweep_or_zero(Ok(3)), 3);
+        assert_eq!(conflict_sweep_or_zero(Ok(0)), 0);
+        assert_eq!(conflict_sweep_or_zero(Err(EngineError::Io(std::io::ErrorKind::PermissionDenied))), 0);
+        assert_eq!(conflict_sweep_or_zero(Err(EngineError::UnsafeConflictsDir)), 0);
+    }
+
+    fn scratch_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("warden-sync-p207-{label}-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A file with the person's edit whose modification time is `age` ago (opened for write: setting a time needs it on Windows).
+    fn aged_file(path: &Path, age: Duration) {
+        std::fs::write(path, b"the person's edit").unwrap();
+        std::fs::OpenOptions::new().write(true).open(path).unwrap().set_modified(std::time::SystemTime::now() - age).unwrap();
+    }
+
+    /// How old the file's modification time is. A time in the FUTURE fails the test (beyond the 2 s a file system may round up): a
+    /// renewal to ten years ahead would pass every "younger than a minute" check, and the sweep would never remove that file.
+    fn age_of(path: &Path) -> Duration {
+        let modified = std::fs::metadata(path).unwrap().modified().unwrap();
+        match std::time::SystemTime::now().duration_since(modified) {
+            Ok(age) => age,
+            Err(ahead) if ahead.duration() < Duration::from_secs(2) => Duration::ZERO,
+            Err(ahead) => panic!("the modification time is {:?} in the future", ahead.duration()),
+        }
+    }
+
+    /// P207 (1): the work file `clear` leaves keeps the modification time of the person's edit (a `rename` does not change it), which
+    /// is usually days old, so the sweep of the next cycle would remove it before the person read the banner. `renew_modified` makes
+    /// it new. A path that is gone is not counted and does not stop the others.
+    #[test]
+    fn renewing_the_modification_time_makes_an_old_file_new_and_counts_only_the_ones_it_renewed() {
+        let dir = scratch_dir("renew");
+        let (old, other) = (dir.join(".tmp-0123456789abcdef"), dir.join(".tmp-fedcba9876543210"));
+        let (three_days, gone) = (Duration::from_secs(3 * 24 * 3600), dir.join(".tmp-1111111111111111"));
+        aged_file(&old, three_days);
+        aged_file(&other, three_days);
+        assert!(age_of(&old) >= three_days && age_of(&other) >= three_days, "premise: both are three days old");
+        assert!(!gone.exists(), "premise: one of the paths is gone");
+
+        let renewed = renew_modified(&[old.clone(), gone, other.clone()]);
+
+        assert_eq!(renewed, 2, "the two that exist, not the one that is gone");
+        assert!(age_of(&old) < Duration::from_secs(60) && age_of(&other) < Duration::from_secs(60), "{:?} {:?}", age_of(&old), age_of(&other));
+        assert_eq!(std::fs::read(&old).unwrap(), b"the person's edit", "only the time changes, never the content");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P207 (1): a work file kept read-only (`0400`, the person protected the copy) is renewed too: on Unix a time given by value needs
+    /// the owner, not write access. Before, the file was opened for write, failed with `PermissionDenied`, and the next cycle removed
+    /// the edit while the banner promised 24 hours. (Not run by the CI for Windows, where it is opened for write: see `renew_modified`.)
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_work_file_is_renewed_too() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch_dir("renew-read-only");
+        let file = dir.join(".tmp-0123456789abcdef");
+        aged_file(&file, Duration::from_secs(3 * 24 * 3600));
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(std::fs::OpenOptions::new().write(true).open(&file).is_err(), "premise: the file cannot be opened for write by this user");
+        assert!(age_of(&file) >= Duration::from_secs(3 * 24 * 3600), "premise: it is three days old");
+
+        assert_eq!(renew_modified(std::slice::from_ref(&file)), 1);
+
+        assert!(age_of(&file) < Duration::from_secs(60), "{:?}", age_of(&file));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P207 (1): the link that a work file may have been swapped for is not followed: the time of its target does not change.
+    #[cfg(unix)]
+    #[test]
+    fn renewing_the_modification_time_does_not_follow_a_link() {
+        let dir = scratch_dir("renew-link");
+        let (target, link) = (dir.join("target.txt"), dir.join(".tmp-0123456789abcdef"));
+        aged_file(&target, Duration::from_secs(3 * 24 * 3600));
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "premise: it is a link");
+
+        let renewed = renew_modified(std::slice::from_ref(&link));
+
+        assert_eq!(renewed, 0, "a link is not a work file of the arca");
+        assert!(age_of(&target) >= Duration::from_secs(3 * 24 * 3600), "the target of the link was touched: {:?}", age_of(&target));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P207 (1): what `arca_clear_losers` does with the arca's report (wiring after the engine call, which a test cannot drive: the
+    /// arca leaves a work file only when it cannot give a copy back, which needs a race or a file system with no hard link). The
+    /// counts and ids are those of before, added to the ids the caller already had (the ones asked for that were not in the list); the
+    /// work files are counted and renewed, and the ones that could not be renewed are counted apart (`kept_unprotected`, which the
+    /// screen turns into a text with no promise of time). The count is `kept_tmp - renewed`, and not `renewed`: the next test tells them
+    /// apart, because here one file is renewed and one is gone, which both formulas answer with 1.
+    #[test]
+    fn finishing_a_clear_counts_the_kept_files_renews_their_time_and_counts_the_ones_it_could_not() {
+        let dir = scratch_dir("finish");
+        let kept = dir.join("secret").join(".tmp-0123456789abcdef");
+        let vanished = dir.join("secret").join(".tmp-fedcba9876543210");
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        aged_file(&kept, Duration::from_secs(3 * 24 * 3600));
+        let report = ClearReport {
+            removed: 2,
+            skipped: vec![(dir.join("secret").join("a.json.conflito-d-0123456789abcdef"), Skip::Edited)],
+            kept: vec![kept.clone(), vanished.clone()],
+        };
+        assert!(age_of(&kept) >= Duration::from_secs(3 * 24 * 3600), "premise: the work file is old");
+        assert!(!vanished.exists(), "premise: the second work file is gone, so it cannot be renewed");
+        let asked_but_gone = LosersCleared { not_removed: vec![("secret/unknown.json".to_string(), NotCleared::Gone)], ..LosersCleared::default() };
+
+        let cleared = finish_losers_clear(&dir, report, asked_but_gone);
+
+        assert_eq!((cleared.removed, cleared.kept_tmp, cleared.kept_unprotected), (2, 2, 1), "{cleared:?}");
+        assert_eq!(
+            cleared.not_removed,
+            vec![("secret/unknown.json".to_string(), NotCleared::Gone), ("secret/a.json.conflito-d-0123456789abcdef".to_string(), NotCleared::Edited)],
+            "what the caller already had stays, and the arca's skipped ones come after"
+        );
+        assert!(age_of(&kept) < Duration::from_secs(60), "the work file is new again: {:?}", age_of(&kept));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P207 (1): the number the screen reads to choose its text is the files NOT renewed. With 3 work files, 1 renewed and 2 gone it is
+    /// 2 (and `renewed` would say 1); with 1 gone and none renewed it is 1 (and `renewed` would say 0, which brings back the promise of
+    /// 24 hours for a file that was not protected).
+    #[test]
+    fn the_files_not_protected_are_the_kept_ones_minus_the_renewed_ones() {
+        let dir = scratch_dir("unprotected");
+        let alive = dir.join(".tmp-0123456789abcdef");
+        aged_file(&alive, Duration::from_secs(3 * 24 * 3600));
+        let (gone_a, gone_b) = (dir.join(".tmp-1111111111111111"), dir.join(".tmp-2222222222222222"));
+        assert!(!gone_a.exists() && !gone_b.exists(), "premise: two of the three are gone");
+
+        let mixed = finish_losers_clear(&dir, ClearReport { kept: vec![alive.clone(), gone_a.clone(), gone_b], ..ClearReport::default() }, LosersCleared::default());
+        let none = finish_losers_clear(&dir, ClearReport { kept: vec![gone_a], ..ClearReport::default() }, LosersCleared::default());
+
+        assert_eq!((mixed.kept_tmp, mixed.kept_unprotected), (3, 2), "{mixed:?}");
+        assert_eq!((none.kept_tmp, none.kept_unprotected), (1, 1), "{none:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P207 (1): the file at the path is not the one that was looked at (swapped between the `symlink_metadata` and the open): nothing
+    /// is renewed, and the time of the file that is there stays. `renew_one` takes the metadata of the first look, which is the seam.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_not_the_one_that_was_looked_at_is_not_renewed() {
+        let dir = scratch_dir("renew-swapped");
+        let (looked_at, there) = (dir.join("looked-at.txt"), dir.join(".tmp-0123456789abcdef"));
+        aged_file(&looked_at, Duration::from_secs(3 * 24 * 3600));
+        aged_file(&there, Duration::from_secs(3 * 24 * 3600));
+        let before = std::fs::symlink_metadata(&looked_at).unwrap();
+
+        let result = renew_one(&there, &before, std::time::SystemTime::now());
+
+        assert!(result.is_err(), "{result:?}");
+        assert!(age_of(&there) >= Duration::from_secs(3 * 24 * 3600), "the file that is there was touched: {:?}", age_of(&there));
+        // The same call with the metadata of the file itself renews it: the refusal above is the identity check, not the path.
+        let own = std::fs::symlink_metadata(&there).unwrap();
+        renew_one(&there, &own, std::time::SystemTime::now()).unwrap();
+        assert!(age_of(&there) < Duration::from_secs(60), "{:?}", age_of(&there));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     struct TestHub {
         base: PathBuf,
         remote: DiskStore,
@@ -2435,6 +2701,7 @@ mod tests {
                 ("token-slack.json".into(), NotCleared::Failed),
             ],
             kept_tmp: 3,
+            kept_unprotected: 1,
         };
         let text = format!("{cleared:?}");
         let mut wrong: Vec<String> = Vec::new();
@@ -2443,7 +2710,7 @@ mod tests {
                 wrong.push(format!("LosersCleared: {leaked:?} printed: {text}"));
             }
         }
-        for must in ["removed: 2", "kept_tmp: 3", "(\"<redacted>\", Edited)", "(\"<redacted>\", Gone)", "(\"<redacted>\", Failed)"] {
+        for must in ["removed: 2", "kept_tmp: 3", "kept_unprotected: 1", "(\"<redacted>\", Edited)", "(\"<redacted>\", Gone)", "(\"<redacted>\", Failed)"] {
             if !text.contains(must) {
                 wrong.push(format!("LosersCleared: missing {must:?}: {text}"));
             }

@@ -180,20 +180,27 @@ export interface ClearReport {
   skipped: { id: string; reason: "edited" | "notACopy" | "gone" | "failed" }[];
   /** Work files that may still hold a login and are not in the list: only the count. */
   keptTmp: number;
+  /** How many of those work files the Warden could not protect from its own sweep (at most `keptTmp`; `arca_kept_clear` does not compute it, and the kept screen does not read it). */
+  keptUnprotected: number;
 }
 
 export type LoserSkipKey = "arca.loserSkipEdited" | "arca.loserSkipNotACopy" | "arca.loserSkipGone" | "arca.loserSkipFailed";
 
 /** What the section says after deleting copies: how many went, which stayed and why (translated), and whether a work file may still
  * hold a login. */
-export function clearSummary(report: ClearReport): { removed: number; notRemoved: { id: string; reasonKey: LoserSkipKey }[]; keptTmp: number } {
+export function clearSummary(report: ClearReport): { removed: number; notRemoved: { id: string; reasonKey: LoserSkipKey }[]; keptTmp: number; keptUnprotected: number } {
   const reasons: Record<ClearReport["skipped"][number]["reason"], LoserSkipKey> = {
     edited: "arca.loserSkipEdited",
     notACopy: "arca.loserSkipNotACopy",
     gone: "arca.loserSkipGone",
     failed: "arca.loserSkipFailed",
   };
-  return { removed: report.removed, notRemoved: report.skipped.map((s) => ({ id: s.id, reasonKey: reasons[s.reason] })), keptTmp: report.keptTmp };
+  return {
+    removed: report.removed,
+    notRemoved: report.skipped.map((s) => ({ id: s.id, reasonKey: reasons[s.reason] })),
+    keptTmp: report.keptTmp,
+    keptUnprotected: report.keptUnprotected,
+  };
 }
 
 /** A file the arca set aside when an interrupted update could not put it back (`.arca-kept-*`), as `arca_kept_list` answers it: never its

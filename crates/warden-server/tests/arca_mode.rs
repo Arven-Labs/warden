@@ -742,6 +742,79 @@ async fn device_with_losers(name: &str, logins: &[&str]) -> (Hub, Device, Device
     (hub, a, b, store_a, store_b)
 }
 
+/// P207 (1): a `.tmp-` the arca's `save_conflict_losers` or `clear` would leave, `age` old, at `dir/relative` (folders are created).
+fn plant_conflict_temporary(device: &Device, relative: &str, age: Duration) -> PathBuf {
+    let path = warden_sync::arca_mode::conflicts_dir_for(&device.manifest).join(relative);
+    // 0700 on every folder it creates: the arca refuses a conflicts folder that others can write (`writable_by_others`), and a
+    // umask of 002 (a private group per user) would make `create_dir_all` leave 0775, so the sweep would refuse and the test fail here.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path.parent().unwrap()).unwrap();
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_modified(std::time::SystemTime::now() - age).unwrap();
+    path
+}
+
+/// P207 (1): the cycle removes the `.tmp-<16 hex>` of `arca-conflicts/` that are `ORPHAN_MIN_AGE` old, at any depth, keeps the younger
+/// ones and every name that is not that pattern, counts what it removed in its own field (they can be a login in clear text, unlike
+/// the store's), and touches nothing outside that folder: an old `.tmp-` in a folder next to it stays (no other sweep reaches it, so
+/// a sweep of the wrong folder would be seen). That it sweeps with the `sync_lock` held is by reading (`arca_sync.rs`: the lock is
+/// taken first in `arca_sync_allowing_empty`), not proved by this test.
+#[tokio::test]
+async fn a_cycle_removes_the_old_temporaries_of_the_conflicts_folder_and_nothing_else() {
+    let hub = hub().await;
+    let (a, _) = first_device("a-conflicts-sweep");
+    write(&a, "note.md", "hello");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let hour = Duration::from_secs(3600);
+    let old_top = plant_conflict_temporary(&a, "secret/.tmp-0123456789abcdef", ORPHAN_MIN_AGE + hour);
+    let old_deep = plant_conflict_temporary(&a, "secret/sub/deeper/.tmp-fedcba9876543210", ORPHAN_MIN_AGE + hour);
+    // One in `config/` and one right in the conflicts folder: a sweep of `secret/` alone would count 2, not 4.
+    let old_config = plant_conflict_temporary(&a, "config/.tmp-4444444444444444", ORPHAN_MIN_AGE + hour);
+    let old_root = plant_conflict_temporary(&a, ".tmp-5555555555555555", ORPHAN_MIN_AGE + hour);
+    let young = plant_conflict_temporary(&a, "secret/.tmp-1111111111111111", ORPHAN_MIN_AGE - hour);
+    let fresh = plant_conflict_temporary(&a, "config/.tmp-2222222222222222", Duration::ZERO);
+    let not_the_pattern = plant_conflict_temporary(&a, "secret/.tmp-notes", ORPHAN_MIN_AGE + hour);
+    let outside = warden_sync::arca_mode::conflicts_dir_for(&a.manifest).with_file_name("elsewhere").join(".tmp-3333333333333333");
+    std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    std::fs::File::create(&outside).unwrap().set_modified(std::time::SystemTime::now() - ORPHAN_MIN_AGE - hour).unwrap();
+    assert!(
+        [&old_top, &old_deep, &old_config, &old_root, &young, &fresh, &not_the_pattern, &outside].iter().all(|path| path.is_file()),
+        "premise: the eight files exist before the cycle"
+    );
+
+    let report = a.engine.arca_sync(&hub.store("dev-a"), 2).await.unwrap();
+    assert_eq!(report.conflict_orphans_swept, 4, "the four old ones: in `secret/`, two levels down, in `config/` and in the folder itself");
+    assert_eq!(report.orphans_swept, 0, "the store's count is not the conflicts' count");
+    assert!(!old_top.exists() && !old_deep.exists() && !old_config.exists() && !old_root.exists(), "the old temporaries are gone");
+    assert!(young.is_file() && fresh.is_file(), "the younger ones stay");
+    assert!(not_the_pattern.is_file(), "a name that is not `.tmp-<16 hex>` is the person's file");
+    assert!(outside.is_file(), "a folder next to the conflicts folder is not swept");
+
+    let again = a.engine.arca_sync(&hub.store("dev-a"), 3).await.unwrap();
+    assert_eq!(again.conflict_orphans_swept, 0, "a second cycle finds nothing more to remove");
+    assert!(young.is_file() && fresh.is_file() && not_the_pattern.is_file() && outside.is_file(), "and still leaves the others");
+}
+
+/// P207 (1): with the mode off the cycle refuses before anything else, so the folder is not swept. Characterization: it passes on the
+/// skeleton too (the cycle stops at the same line), and what it fixes is that the sweep needs the mode on.
+#[tokio::test]
+async fn with_the_mode_off_nothing_in_the_conflicts_folder_is_swept() {
+    let hub = hub().await;
+    let (a, _) = first_device("a-conflicts-sweep-off");
+    let old = plant_conflict_temporary(&a, "secret/.tmp-0123456789abcdef", ORPHAN_MIN_AGE + Duration::from_secs(3600));
+    assert!(old.is_file() && load_mode(&mode_path_for(&a.manifest)).unwrap().is_none(), "premise: the file exists and the mode is off");
+
+    let error = a.engine.arca_sync(&hub.store("dev-a"), 2).await.unwrap_err();
+
+    assert!(error.to_string().contains("not in arca mode"), "{error:#}");
+    assert!(old.is_file(), "the temporary is still there");
+}
+
 fn conflict_copies(device: &Device) -> BTreeMap<String, String> {
     files(&warden_sync::arca_mode::conflicts_dir_for(&device.manifest))
 }
