@@ -180,7 +180,7 @@ export interface ClearReport {
   skipped: { id: string; reason: "edited" | "notACopy" | "gone" | "failed" }[];
   /** Work files that may still hold a login and are not in the list: only the count. */
   keptTmp: number;
-  /** How many of those work files the Warden could not protect from its own sweep (at most `keptTmp`; 0 for `arca_kept_clear`). */
+  /** How many of those work files the Warden could not protect from its own sweep (at most `keptTmp`; `arca_kept_clear` does not compute it, and the kept screen does not read it). */
   keptUnprotected: number;
 }
 

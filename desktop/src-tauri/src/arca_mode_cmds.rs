@@ -284,7 +284,7 @@ pub struct ClearPayload {
     /// Work files that may still hold a login and that the list does not show: only the count, the person looks in the folder.
     pub kept_tmp: usize,
     /// P207 (1): how many of those work files could not be protected from the sweep of the cycle (the screen then tells the person it may
-    /// delete them at any moment, with no time promised). At most `kept_tmp`; 0 for the originals of `arca_kept_clear`.
+    /// delete them at any moment, with no time promised). At most `kept_tmp`. `arca_kept_clear` does not compute it (it stays 0 there, and the kept screen does not read it).
     pub kept_unprotected: usize,
 }
 

@@ -104,10 +104,13 @@ fn conflict_sweep_or_zero(result: Result<usize, EngineError>) -> usize {
 /// **Limits, read and not measured:** (1) the path is the one the arca gave "only to warn the person" (`losers.rs`, `remove_in`),
 /// and here it is resolved again, so a folder in the middle swapped for a link would send the time change to another `.tmp-` file;
 /// the check after the open (same device and inode as the `symlink_metadata` of the same path) closes a swap of the file itself, not
-/// of a folder above it, and only a process of the same user can do either. (2) A `.tmp-` swapped for a FIFO between the check and
-/// the open would block the open with the `sync_lock` held; the same process could do worse with that access. (3) On Windows, setting
-/// a time needs write access to the file (not read in the std source: opened for write there), so a read-only file is not renewed
-/// there, and no test runs it (the `windows-check` workflow only compiles).
+/// of a folder above it, and only a process of the same user can do either; **on Windows there is no such check** (`renew_one`).
+/// (2) A `.tmp-` swapped for a FIFO between the check and the open would block the open with the `sync_lock` held; the same process
+/// could do worse with that access. (3) On Windows, setting a time needs write access to the file (not read in the std source: opened
+/// for write there), so a read-only file is not renewed there, and no test runs it (the `windows-check` workflow only compiles).
+/// (4) On Unix the file is opened for reading, so a work file the owner cannot read (`0200`, `0000`) is not renewed; before, `0200`
+/// was (opened for write). (5) A file system that accepts the call and ignores the time (some FUSE or SMB; not validated) would count
+/// as renewed. For (3), (4) and the failures above the screen says the file was not protected; (5) is the one that is not told.
 fn renew_modified(paths: &[std::path::PathBuf]) -> usize {
     let now = std::time::SystemTime::now();
     let mut renewed = 0;
@@ -352,7 +355,7 @@ pub struct LosersCleared {
     /// Work files (`.tmp-*`) the arca could neither give back nor delete: they may hold a login and the list does not show them.
     pub kept_tmp: usize,
     /// P207 (1): how many of those `kept_tmp` work files could NOT be protected from the sweep of the cycle (`renew_modified` failed
-    /// for them), so the next cycle may delete them at any moment. Always <= `kept_tmp`; 0 for the originals of `arca_clear_kept`.
+    /// for them), so the next cycle may delete them at any moment. Always <= `kept_tmp`. `arca_clear_kept` does not compute it (it renews nothing, so it stays 0 there and the kept screen does not read it).
     pub kept_unprotected: usize,
 }
 
@@ -1894,7 +1897,8 @@ mod tests {
     /// arca leaves a work file only when it cannot give a copy back, which needs a race or a file system with no hard link). The
     /// counts and ids are those of before, added to the ids the caller already had (the ones asked for that were not in the list); the
     /// work files are counted and renewed, and the ones that could not be renewed are counted apart (`kept_unprotected`, which the
-    /// screen turns into a text with no promise of time).
+    /// screen turns into a text with no promise of time). The count is `kept_tmp - renewed`, and not `renewed`: the next test tells them
+    /// apart, because here one file is renewed and one is gone, which both formulas answer with 1.
     #[test]
     fn finishing_a_clear_counts_the_kept_files_renews_their_time_and_counts_the_ones_it_could_not() {
         let dir = scratch_dir("finish");
@@ -1920,6 +1924,47 @@ mod tests {
             "what the caller already had stays, and the arca's skipped ones come after"
         );
         assert!(age_of(&kept) < Duration::from_secs(60), "the work file is new again: {:?}", age_of(&kept));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P207 (1): the number the screen reads to choose its text is the files NOT renewed. With 3 work files, 1 renewed and 2 gone it is
+    /// 2 (and `renewed` would say 1); with 1 gone and none renewed it is 1 (and `renewed` would say 0, which brings back the promise of
+    /// 24 hours for a file that was not protected).
+    #[test]
+    fn the_files_not_protected_are_the_kept_ones_minus_the_renewed_ones() {
+        let dir = scratch_dir("unprotected");
+        let alive = dir.join(".tmp-0123456789abcdef");
+        aged_file(&alive, Duration::from_secs(3 * 24 * 3600));
+        let (gone_a, gone_b) = (dir.join(".tmp-1111111111111111"), dir.join(".tmp-2222222222222222"));
+        assert!(!gone_a.exists() && !gone_b.exists(), "premise: two of the three are gone");
+
+        let mixed = finish_losers_clear(&dir, ClearReport { kept: vec![alive.clone(), gone_a.clone(), gone_b], ..ClearReport::default() }, LosersCleared::default());
+        let none = finish_losers_clear(&dir, ClearReport { kept: vec![gone_a], ..ClearReport::default() }, LosersCleared::default());
+
+        assert_eq!((mixed.kept_tmp, mixed.kept_unprotected), (3, 2), "{mixed:?}");
+        assert_eq!((none.kept_tmp, none.kept_unprotected), (1, 1), "{none:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// P207 (1): the file at the path is not the one that was looked at (swapped between the `symlink_metadata` and the open): nothing
+    /// is renewed, and the time of the file that is there stays. `renew_one` takes the metadata of the first look, which is the seam.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_not_the_one_that_was_looked_at_is_not_renewed() {
+        let dir = scratch_dir("renew-swapped");
+        let (looked_at, there) = (dir.join("looked-at.txt"), dir.join(".tmp-0123456789abcdef"));
+        aged_file(&looked_at, Duration::from_secs(3 * 24 * 3600));
+        aged_file(&there, Duration::from_secs(3 * 24 * 3600));
+        let before = std::fs::symlink_metadata(&looked_at).unwrap();
+
+        let result = renew_one(&there, &before, std::time::SystemTime::now());
+
+        assert!(result.is_err(), "{result:?}");
+        assert!(age_of(&there) >= Duration::from_secs(3 * 24 * 3600), "the file that is there was touched: {:?}", age_of(&there));
+        // The same call with the metadata of the file itself renews it: the refusal above is the identity check, not the path.
+        let own = std::fs::symlink_metadata(&there).unwrap();
+        renew_one(&there, &own, std::time::SystemTime::now()).unwrap();
+        assert!(age_of(&there) < Duration::from_secs(60), "{:?}", age_of(&there));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
