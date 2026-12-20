@@ -304,7 +304,6 @@ export function noticesOf(report: SyncReport): {
 /** The sentence a finished cycle gets, as a catalog key and its values; `conflicts` is told apart, to be shown beside it. */
 export function summaryOf(report: SyncReport): { key: "arca.syncNothing" | "arca.syncDone" | "arca.syncSkipped"; values?: { received: number; sent: number }; conflicts: number } {
   // A cycle that never reached the hub is neither "nothing new" nor "synced": its snapshot stayed on this computer.
-  if (report.cycleSkipped) return { key: "arca.syncSkipped", conflicts: report.conflicts };
   const nothing = !report.snapshotCreated && report.pulled === 0 && report.merges === 0 && report.filesChanged === 0 && report.pushed === 0;
   if (nothing) return { key: "arca.syncNothing", conflicts: report.conflicts };
   return { key: "arca.syncDone", values: { received: report.filesChanged, sent: report.pushed }, conflicts: report.conflicts };
