@@ -199,7 +199,7 @@ export function clearSummary(report: ClearReport): { removed: number; notRemoved
     removed: report.removed,
     notRemoved: report.skipped.map((s) => ({ id: s.id, reasonKey: reasons[s.reason] })),
     keptTmp: report.keptTmp,
-    keptUnprotected: report.keptUnprotected,
+    keptUnprotected: 0,
   };
 }
 
