@@ -29,7 +29,7 @@ use warden_sync::arca_mode::{folder_path_for, load_mode, mode_path_for, state_pa
 use warden_sync::arca_pairing::{key_fingerprint, list_offers, HubAccess, PairingError, PendingOffer};
 use warden_sync::arca_pairing_flow::{Ask, PairingPrompts, Shown, Wait};
 use warden_sync::arca_rotation::PendingRotation;
-use warden_sync::arca_sync::{NotCleared, PendingEpoch};
+use warden_sync::arca_sync::{NotCleared, PendingEpoch, ORPHAN_MIN_AGE};
 use warden_sync::SyncEngine;
 
 struct Hub {
@@ -161,6 +161,50 @@ fn files(root: &Path) -> BTreeMap<String, String> {
 fn arca_view(device: &Device, key: [u8; 32]) -> Engine<DiskStore> {
     let store = DiskStore::open(store_path_for(&device.manifest)).unwrap();
     Engine::new(store, EpochKeys::derive(&VaultKey::from_bytes(key), 0), "inspector").unwrap()
+}
+
+/// A `.tmp-<16 hex>` an interrupted `put` would leave in the device's own store (`kind` is `blob` or `manifest`), `age` old.
+fn plant_store_temporary(device: &Device, kind: &str, name: &str, age: Duration) -> PathBuf {
+    let path = store_path_for(&device.manifest).join(kind).join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_modified(std::time::SystemTime::now() - age).unwrap();
+    path
+}
+
+/// P-25 (arca): the cycle removes the temporaries of its own store that are `ORPHAN_MIN_AGE` old (`blob/` and `manifest/`), keeps
+/// the ones younger (a `put` may still be running), and says how many it removed. That it sweeps with the `sync_lock` held is by
+/// reading (`arca_sync.rs`: the lock is taken first in `arca_sync_allowing_empty`), not proved by this test.
+#[tokio::test]
+async fn a_cycle_removes_the_old_temporaries_of_its_own_store_and_counts_them() {
+    let hub = hub().await;
+    let (a, _) = first_device("a-store-sweep");
+    write(&a, "note.md", "hello");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let hour = Duration::from_secs(3600);
+    let old_blob = plant_store_temporary(&a, "blob", ".tmp-0123456789abcdef", ORPHAN_MIN_AGE + hour);
+    let old_manifest = plant_store_temporary(&a, "manifest", ".tmp-fedcba9876543210", ORPHAN_MIN_AGE + hour);
+    let young = plant_store_temporary(&a, "blob", ".tmp-1111111111111111", ORPHAN_MIN_AGE - hour);
+    let fresh = plant_store_temporary(&a, "manifest", ".tmp-2222222222222222", Duration::ZERO);
+    assert!([&old_blob, &old_manifest, &young, &fresh].iter().all(|path| path.is_file()), "premise: the four temporaries exist before the cycle");
+
+    let report = a.engine.arca_sync(&hub.store("dev-a"), 2).await.unwrap();
+    assert_eq!(report.orphans_swept, 2, "the two old ones are counted");
+    assert!(!old_blob.exists() && !old_manifest.exists(), "the old temporaries are gone");
+    assert!(young.is_file() && fresh.is_file(), "the younger ones stay");
+
+    let again = a.engine.arca_sync(&hub.store("dev-a"), 3).await.unwrap();
+    assert_eq!(again.orphans_swept, 0, "a second cycle finds nothing more to remove");
+    assert!(young.is_file() && fresh.is_file(), "and still leaves the younger ones");
+}
+
+/// The hub (`warden_server::arca_api::ORPHAN_MIN_AGE`) and the cycle (`warden_sync::arca_sync::ORPHAN_MIN_AGE`) are two constants
+/// in two crates (the hub does not depend on `warden-sync` outside of tests): this test is what keeps one from moving without the other.
+/// It also pins the floor the arca's auditor asked for: hours, because a `put` of 256 MiB on a slow disk keeps its temporary for minutes.
+#[test]
+fn the_hub_and_the_cycle_sweep_with_the_same_age_and_it_is_hours() {
+    assert_eq!(warden_server::arca_api::ORPHAN_MIN_AGE, ORPHAN_MIN_AGE, "one age for the hub and the cycle");
+    assert!(ORPHAN_MIN_AGE >= Duration::from_secs(6 * 3600), "the age is hours, not minutes: {ORPHAN_MIN_AGE:?}");
 }
 
 #[tokio::test]
@@ -2122,7 +2166,7 @@ async fn the_arcas_own_work_files_in_the_logins_folder_neither_stop_the_cycle_no
     b.engine.arca_enable(false, 3).await.unwrap();
     b.engine.arca_sync(&hub.store("dev-b"), 4).await.unwrap();
     assert_eq!(logins(&b), map(&[("github.json", "token")]), "only the login travelled");
-    // P198 (2): in the pinned `870c102` (the sweep is from arca#685) the `recover` of each cycle runs BEFORE the snapshot and sweeps a
+    // P198 (2): since `870c102` (the sweep is from arca#685; pinned now: `f00dbee`, P-25 of the arca) the `recover` of each cycle runs BEFORE the snapshot and sweeps a
     // `.tmp-<16 hex>` left in the folder, so for that one name "does not travel" now holds because it is gone, not because the scan
     // skips it; that the snapshot skips it is proved by `turning_the_mode_on_with_a_work_file_of_the_arca_in_the_logins_folder_does_not_send_it`
     // (`arca_enable` does not run `recover`). A `.tmp` written between the `recover` and the snapshot has no cycle-level test (limit, P198).

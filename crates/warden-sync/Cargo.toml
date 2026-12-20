@@ -19,6 +19,8 @@ hex = "0.4"
 rand_core = { version = "0.6", features = ["getrandom"] }
 futures-util = "0.3"
 tokio-tungstenite = "0.30"
+# P-25 do arca: the one warning of the cycle (`arca_sync.rs`, `swept_or_zero`). Already in the workspace and in `warden-core`.
+tracing.workspace = true
 # Glob matching for `.syncignore` (P75) — same crate ripgrep uses for `.gitignore`-style patterns;
 # deliberately not the full `ignore` crate (pulls in `walkdir` and a directory-walking API this
 # crate doesn't need — `Vault::list_all_files` already does the walking).
@@ -31,7 +33,7 @@ warden-core = { path = "../warden-core", default-features = false }
 warden-truthid = { path = "../warden-truthid" }
 # The arca core without its network client: the key epoch is found at pairing (`arca_pairing.rs`, `discover_epoch`), which the mobile
 # bridge also does. Pinned by commit, like in `warden-server`.
-arca-core = { git = "https://github.com/Arven-Labs/arca", rev = "870c1020d244926367a478d879808c615f8e9e54", default-features = false }
+arca-core = { git = "https://github.com/Arven-Labs/arca", rev = "f00dbeee91cc7be816ea97fdecac8174c59e913c", default-features = false }
 
 [features]
 # The arca sync cycle (`arca_sync.rs`), off by default: arca's `hub` feature pulls `reqwest` with the `aws-lc-rs` TLS provider
