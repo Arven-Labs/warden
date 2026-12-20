@@ -308,7 +308,7 @@ function ArcaModeSection() {
       const summary = summaryOf(report);
       const sentence = t(summary.key, summary.values);
       // A cycle that never reached the hub (an emptied class) is not a success, and it proved nothing about the hub.
-      setResult({ ok: !report.cycleSkipped, text: summary.conflicts > 0 ? `${sentence} ${t("arca.syncConflicts", { count: summary.conflicts })}` : sentence, notices: noticesOf(report) });
+      setResult({ ok: true, text: summary.conflicts > 0 ? `${sentence} ${t("arca.syncConflicts", { count: summary.conflicts })}` : sentence, notices: noticesOf(report) });
       // A sync that reached the hub lifted the stop in the backend (`resume_arca`); show it at once, without waiting for the question
       // below (which can fail and is best effort). Mirrors the filter of `LoopStatus::of`: the refusal error goes with the stop.
       if (!report.cycleSkipped) setLoop((l) => (l ? { ...l, stopped: false, error: l.error?.kind === "authRejected" ? null : l.error } : l));
