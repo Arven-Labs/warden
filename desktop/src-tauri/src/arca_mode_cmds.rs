@@ -2801,7 +2801,7 @@ mod tests {
         let sync = SyncPayload::from(ArcaSyncReport { snapshot_created: true, pulled: 3, merges: 1, conflicts: 2, files_changed: 4, pushed: 5, ..Default::default() });
         assert_eq!(
             serde_json::to_string(&sync).unwrap(),
-            r#"{"snapshotCreated":true,"pulled":3,"merges":1,"conflicts":2,"filesChanged":4,"pushed":5,"secretLosersSaved":0,"secretIgnored":0,"secretSkipped":[],"vaultSkipped":[],"vaultSkippedMore":0,"recoveredKept":0,"entriesSkipped":0,"forged":0,"secretFolderMissing":false,"vaultEmptied":false,"secretEmptied":false}"#
+            r#"{"snapshotCreated":true,"pulled":3,"merges":1,"conflicts":2,"filesChanged":4,"pushed":5,"secretLosersSaved":0,"secretIgnored":0,"secretSkipped":[],"vaultSkipped":[],"vaultSkippedMore":0,"recoveredKept":0,"entriesSkipped":0,"forged":0,"secretFolderMissing":false,"vaultEmptied":false,"secretEmptied":false,"cycleSkipped":false}"#
         );
         let notices = SyncPayload::from(ArcaSyncReport {
             secret_losers_saved: 1,
@@ -2814,11 +2814,12 @@ mod tests {
             secret_folder_missing: true,
             vault_emptied: true,
             secret_emptied: true,
+            cycle_skipped: true,
             ..Default::default()
         });
         assert_eq!(
             serde_json::to_string(&notices).unwrap(),
-            r#"{"snapshotCreated":false,"pulled":0,"merges":0,"conflicts":0,"filesChanged":0,"pushed":0,"secretLosersSaved":1,"secretIgnored":2,"secretSkipped":[{"path":"notes.txt","reason":"not accepted by this device"}],"vaultSkipped":[{"path":"notas/link.md","reason":"symlink"}],"vaultSkippedMore":0,"recoveredKept":3,"entriesSkipped":4,"forged":5,"secretFolderMissing":true,"vaultEmptied":true,"secretEmptied":true}"#
+            r#"{"snapshotCreated":false,"pulled":0,"merges":0,"conflicts":0,"filesChanged":0,"pushed":0,"secretLosersSaved":1,"secretIgnored":2,"secretSkipped":[{"path":"notes.txt","reason":"not accepted by this device"}],"vaultSkipped":[{"path":"notas/link.md","reason":"symlink"}],"vaultSkippedMore":0,"recoveredKept":3,"entriesSkipped":4,"forged":5,"secretFolderMissing":true,"vaultEmptied":true,"secretEmptied":true,"cycleSkipped":true}"#
         );
         assert_eq!(serde_json::to_string(&Enabled { needs_reload: false }).unwrap(), r#"{"needsReload":false}"#);
     }
