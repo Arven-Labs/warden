@@ -1449,6 +1449,9 @@ async fn two_tips_at_the_start_of_the_cycle_with_the_vault_emptied_hold_the_cycl
     write(&b, "nova.md", "new by b");
     b.engine.arca_sync(&store_b, 5).await.unwrap();
     let conflicts = warden_sync::arca_mode::conflicts_dir_for(&a.manifest);
+    if conflicts.exists() {
+        std::fs::remove_dir_all(&conflicts).unwrap();
+    }
     std::fs::write(&conflicts, "a file where the folder of the conflicts goes").unwrap();
     assert!(a.engine.arca_sync(&store_a, 6).await.is_err(), "premise: the cycle of A stopped after the pull and before the merge");
     let tips = arca_view(&a, key).heads().await.unwrap().tips.len();
