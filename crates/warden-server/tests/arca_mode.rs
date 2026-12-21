@@ -1259,6 +1259,51 @@ async fn a_vault_left_out_of_a_cycle_does_not_let_old_files_overwrite_what_anoth
     assert!(still_there, "v2 was lost without a trace: A {notes_a:?} copies of A {copies_a:?}; B {notes_b:?} copies of B {copies_b:?}");
 }
 
+/// P208 (measurement): a cycle that stops after the pull and before the apply leaves the tip ahead of the folder, and the next
+/// cycle takes no snapshot, so the arca's floor never looks at the vault. If the person emptied the vault meanwhile, the apply
+/// (which only plays the difference folder -> tip) brings the one new file, the vault is no longer an emptied class, and the
+/// following snapshot publishes the removal of every old file with no warning. The test asserts that B keeps `a.md` and `b.md`.
+#[tokio::test]
+async fn a_tip_ahead_of_the_folder_does_not_let_an_emptied_vault_publish_the_removal_of_its_files() {
+    let hub = hub().await;
+    let (a, key) = first_device("a-p208");
+    write(&a, "a.md", "old a");
+    write(&a, "b.md", "old b");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let (store_a, store_b) = (hub.store("dev-a-p208"), hub.store("dev-b-p208"));
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    let b = paired_device("b-p208", key);
+    b.engine.arca_enable(false, 3).await.unwrap();
+    b.engine.arca_sync(&store_b, 4).await.unwrap();
+    assert_eq!(files(&b.vault), map(&[("a.md", "old a"), ("b.md", "old b")]), "premise: both devices start with the two notes");
+
+    write(&b, "nova.md", "new by b");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+
+    // A folder where the new note should go: the apply of A refuses it, after the pull has already stored the new tip.
+    std::fs::create_dir(a.vault.join("nova.md")).unwrap();
+    let stopped = a.engine.arca_sync(&store_a, 6).await;
+    let stopped_with = stopped.as_ref().err().map(|e| format!("{e:?}"));
+    assert!(stopped.is_err(), "premise: the cycle of A stopped before the apply (the tip is now ahead of the folder)");
+    eprintln!("P208 premise, the error of the stopped cycle: {stopped_with:?}");
+
+    std::fs::remove_dir(a.vault.join("nova.md")).unwrap();
+    std::fs::remove_file(a.vault.join("a.md")).unwrap();
+    std::fs::remove_file(a.vault.join("b.md")).unwrap();
+    let applied = a.engine.arca_sync(&store_a, 7).await;
+    eprintln!("P208 cycle after the emptying: {:?}", applied.as_ref().map(|r| (r.vault_emptied, r.cycle_skipped, r.files_changed)).map_err(|e| format!("{e:?}")));
+    let after = a.engine.arca_sync(&store_a, 8).await;
+    eprintln!("P208 next cycle: {:?}", after.as_ref().map(|r| (r.vault_emptied, r.cycle_skipped, r.snapshot_created)).map_err(|e| format!("{e:?}")));
+    b.engine.arca_sync(&store_b, 9).await.unwrap();
+
+    let (notes_a, notes_b) = (files(&a.vault), files(&b.vault));
+    assert!(
+        notes_b.contains_key("a.md") && notes_b.contains_key("b.md"),
+        "the removal of a.md and b.md reached B with no warning: A {notes_a:?}; B {notes_b:?}; the cycle after the emptying {:?}",
+        applied.as_ref().map(|r| (r.vault_emptied, r.cycle_skipped)).map_err(|e| format!("{e:?}"))
+    );
+}
+
 #[tokio::test]
 async fn a_login_named_like_a_windows_device_is_not_sent_and_is_reported() {
     let hub = hub().await;
