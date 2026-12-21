@@ -4069,7 +4069,7 @@ fn key_swap_lines(error: &KeySwapError) -> Vec<String> {
         KeySwapError::Cancelled => tr!("arca.cancelled"),
         KeySwapError::TimedOut => tr!("arca.swap_timed_out"),
         KeySwapError::HashMismatch => tr!("arca.swap_hash_mismatch"),
-        KeySwapError::HistoryGap => tr!("arca.swap_history_gap"),
+        KeySwapError::HistoryGap => tr!("arca.swap_hash_mismatch"),
         KeySwapError::Pairing(error) => error.to_string(),
         KeySwapError::Failed(message) => tr!("arca.swap_failed", message = message),
     };
