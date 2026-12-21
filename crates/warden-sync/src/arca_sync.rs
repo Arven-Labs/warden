@@ -7,7 +7,8 @@
 //! record the files the folder has not received yet as deleted, and push that deletion to every device. So the manifest the folder
 //! reflects is kept in `arca_folder.json`, and a cycle that finds the tip ahead of it (or more than one tip) finishes that apply
 //! first and takes no snapshot. Since no snapshot means no floor of the arca, that cycle checks by itself that a class is not emptied
-//! compared with what the folder reflected, and holds back like the P206 if it is (`classes_emptied_since`, P208).
+//! compared with what the folder reflected, and holds back like the P206 if it is (`classes_emptied_since`, P208). A logins folder
+//! that is gone holds the whole cycle back too, for the same reason: `folder` must not move past logins that were not written (P209).
 
 use std::path::Path;
 use std::time::Duration;
@@ -273,8 +274,8 @@ pub struct ArcaSyncReport {
     /// Objects the hub holds that this vault cannot open (another vault's, an old version's, or forged): the pull ignores them and
     /// lists them again every cycle. A count, never the ids.
     pub forged: usize,
-    /// The person accepted the logins but their folder is gone: the class was left out of this cycle (nothing sent, applied or
-    /// removed) and the folder was not recreated empty, which would have removed every login for the group (P-36, 9f).
+    /// The person accepted the logins but their folder is gone: the whole cycle was left out, for every class (nothing pulled, applied
+    /// or sent: P209), and the folder was not recreated empty, which would have removed every login for the group (P-36, 9f).
     pub secret_folder_missing: bool,
     /// No file of the vault was accepted on this computer (each is gone or was skipped): the arca refuses a snapshot that empties a whole class (arca#80), so the
     /// whole cycle ended after the snapshot (nothing pulled, applied or sent, for any class: P206) until the files are back or the
@@ -287,7 +288,7 @@ pub struct ArcaSyncReport {
     pub vault_emptied: bool,
     /// Same for the logins: the folder exists but has no login left that this device would apply (the arca counts only those).
     pub secret_emptied: bool,
-    /// The cycle ended before the pull (right after the snapshot, or without one: P208) because a class was emptied (P206): the hub was not contacted at all, so this `Ok`
+    /// The cycle ended before the pull (right after the snapshot, or without one: P208) because a class was emptied (P206) or the logins folder is gone (P209): the hub was not contacted at all, so this `Ok`
     /// proves nothing about the hub, the token or the address. A caller that adopts the hub after "a sync that worked" must not.
     pub cycle_skipped: bool,
     /// Files the vault got from other devices: created, updated and removed.
@@ -1074,7 +1075,10 @@ impl SyncEngine {
         // applying it without that class would still move `folder` to it, and the files that come back later would read as an edit of
         // the person and overwrite what another device changed. The arca's `apply` cannot do the class either: it refuses
         // (`LocalChanges`) a file that is gone from the folder. So nothing moves until the files are back or the removal is confirmed.
-        if report.vault_emptied || report.secret_emptied {
+        // P209: a logins folder that is gone is the same hole. Its class has no root, so the apply would skip the logins and still move
+        // `folder`, and old files put back later would undo what another device changed. Nothing moves until the folder is back or the
+        // person stops syncing the logins.
+        if report.vault_emptied || report.secret_emptied || report.secret_folder_missing {
             report.cycle_skipped = true;
             return Ok(report);
         }
@@ -1206,7 +1210,8 @@ impl SyncEngine {
     /// even guarded or created.
     ///
     /// `create_logins` is true only where the person is turning the logins on (`arca_enable_with`): the logins folder is created
-    /// there if it is not. In a normal cycle it is false, and a folder that is gone gives no root (P-36, 9f).
+    /// there if it is not. In a normal cycle it is false, and a folder that is gone gives no root (P-36, 9f); the cycle then ends
+    /// before the pull (P209).
     fn arca_engine(&self, secret_accepted: bool, create_logins: bool) -> anyhow::Result<(Engine<DiskStore>, Roots)> {
         let secrets = self.load_secrets()?;
         self.arca_engine_with(secrets, secret_accepted, create_logins)

@@ -242,11 +242,11 @@ describe("the arca mode of the vault on the desktop", () => {
 
   test("a logins folder that is gone is warned about, in both languages, and nothing else changes", { timeout: TIMEOUT }, async () => {
     for (const [locale, button, warning] of [
-      ["en-US", "Sync now", /The MCP logins folder is missing.*This cycle removed no login on your other devices.*this screen will ask whether to remove the logins on all devices/],
-      ["pt-BR", "Sincronizar agora", /A pasta dos logins MCP não existe.*Este ciclo não removeu nenhum login nos seus outros dispositivos.*esta tela vai perguntar se os logins devem ser removidos em todos os dispositivos/],
+      ["en-US", "Sync now", /The MCP logins folder is missing, so nothing is syncing.*This cycle sent, received and removed nothing on your other devices.*stop syncing MCP logins on this screen and then sync them again/],
+      ["pt-BR", "Sincronizar agora", /A pasta dos logins MCP não existe, então nada está sincronizando.*Este ciclo não enviou, não recebeu e não removeu nada nos seus outros dispositivos.*pare de sincronizar os logins MCP nesta tela e sincronize-os de novo/],
     ]) {
       const { context, page, errors } = await openSync(() => ({ hasKey: true, on: true, pendingSend: false, hubId: HUB.id, loginsAccepted: true }), {
-        arca_sync_run: () => ({ ...CLEAN_CYCLE, secretFolderMissing: true }),
+        arca_sync_run: () => ({ ...CLEAN_CYCLE, secretFolderMissing: true, cycleSkipped: true }),
       }, { locale });
       try {
         await page.getByRole("button", { name: button, exact: true }).click();
@@ -807,7 +807,7 @@ describe("the arca mode of the vault on the desktop", () => {
         ["en-US", /The MCP logins folder is missing/],
         ["pt-BR", /A pasta dos logins MCP não existe/],
       ]) {
-        const { context, page, errors } = await openSync(ON, { arca_loop_last: () => loopOf({ report: { ...CLEAN_CYCLE, secretFolderMissing: true } }) }, { locale });
+        const { context, page, errors } = await openSync(ON, { arca_loop_last: () => loopOf({ report: { ...CLEAN_CYCLE, secretFolderMissing: true, cycleSkipped: true } }) }, { locale });
         try {
           await page.getByText(warning).waitFor();
           assert.deepEqual(errors, [], "the page raised no error");
@@ -1028,7 +1028,7 @@ describe("the arca mode of the vault on the desktop", () => {
 
     test("a manual sync made after the automatic cycle is not overwritten by that older cycle", { timeout: TIMEOUT }, async () => {
       // The automatic cycle ran a minute ago and warned; the person synced by hand afterwards and nothing is wrong any more.
-      const oldWarning = loopOf({ report: { ...CLEAN_CYCLE, secretFolderMissing: true } }, Date.now() - 60_000);
+      const oldWarning = loopOf({ report: { ...CLEAN_CYCLE, secretFolderMissing: true, cycleSkipped: true } }, Date.now() - 60_000);
       const { context, page, calls, errors } = await openSync(ON, { arca_loop_last: () => oldWarning, arca_sync_run: () => CLEAN_CYCLE });
       try {
         await page.getByText(/The MCP logins folder is missing/).waitFor();

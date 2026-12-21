@@ -7847,16 +7847,15 @@ mod tests {
         assert!(skipped.iter().any(|l| l.starts_with("No file of the vault was accepted")), "the warning stays: {skipped:#?}");
     }
 
-    /// P203, rewritten by P210: the emptied-logins line says that NOTHING syncs (the whole cycle ended after the snapshot, P206), while
-    /// the folder-missing line (the cycle goes on without that class) still says only that no login was removed; whole lines, in both
-    /// languages.
+    /// P203, rewritten by P210 and P209: both the emptied-logins line and the folder-missing line say that NOTHING syncs (the whole
+    /// cycle ended before the hub); the missing folder also names the way out. Whole lines, in both languages.
     #[test]
-    fn the_logins_left_out_lines_say_only_that_no_login_was_removed() {
+    fn the_logins_left_out_lines_say_that_nothing_is_syncing() {
         let emptied = ArcaSyncReport { secret_emptied: true, ..Default::default() };
         let missing = ArcaSyncReport { secret_folder_missing: true, ..Default::default() };
         for (locale, emptied_line, missing_line) in [
-            (i18n::Locale::En, "no login left to send, so nothing is syncing: this cycle sent, received and removed nothing", "the logins folder is gone: the logins were left out of this cycle and no login was removed"),
-            (i18n::Locale::PtBr, "nenhum login sobrou para enviar, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada", "a pasta dos logins sumiu: os logins ficaram fora deste ciclo e nenhum login foi removido"),
+            (i18n::Locale::En, "no login left to send, so nothing is syncing: this cycle sent, received and removed nothing", "the logins folder is gone, so nothing is syncing: this cycle sent, received and removed nothing on your other devices. In the desktop app, stop syncing MCP logins and sync them again; do not restore an old backup"),
+            (i18n::Locale::PtBr, "nenhum login sobrou para enviar, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada", "a pasta dos logins sumiu, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada nos seus outros dispositivos. No desktop, pare de sincronizar os logins MCP e sincronize-os de novo; não restaure um backup antigo"),
         ] {
             speak(locale);
             let lines = arca_report_lines(&emptied);
