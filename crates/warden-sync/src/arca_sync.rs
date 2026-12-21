@@ -1391,7 +1391,7 @@ async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &Obj
             .await
             .context("looking at the vault folder")?
             .with_context(|| format!("looking at {}", root.display()))?;
-        if scanned.candidates.is_empty() {
+        if scanned.candidates.is_empty() && scanned.skipped.is_empty() {
             emptied.push(class);
         }
     }
