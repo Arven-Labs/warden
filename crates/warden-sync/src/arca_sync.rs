@@ -1044,7 +1044,7 @@ impl SyncEngine {
             for class in classes_emptied_since(&store, &keys, &folder, &roots, allow_empty).await? {
                 match class {
                     Class::Secret => {
-                        report.secret_emptied = true;
+                        report.vault_emptied = true;
                         roots.secret = None;
                     }
                     // `config` has no root in this cycle, so `classes_emptied_since` never returns it: if it ever does, stop, never ignore it.
