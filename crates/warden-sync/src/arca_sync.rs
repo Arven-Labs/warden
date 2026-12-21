@@ -1376,7 +1376,7 @@ async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &Obj
     let manifest = Manifest::open(keys, &bytes).map_err(|e| anyhow::anyhow!("the manifest the vault folder reflects does not open with this device's keys ({e:?})"))?;
     let mut emptied = Vec::new();
     let classes: [(Class, Option<&std::path::PathBuf>, Option<arca_core::scan::ScanFilter>); 2] =
-        [(Class::Vault, roots.vault.as_ref(), None), (Class::Secret, roots.secret.as_ref(), Some(is_login_file_name))];
+        [(Class::Vault, roots.vault.as_ref(), None), (Class::Secret, roots.secret.as_ref(), None)];
     for (class, root, filter) in classes {
         let Some(root) = root else { continue };
         if allow_empty.contains(&class) {
