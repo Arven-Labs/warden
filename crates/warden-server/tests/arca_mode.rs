@@ -1259,6 +1259,225 @@ async fn a_vault_left_out_of_a_cycle_does_not_let_old_files_overwrite_what_anoth
     assert!(still_there, "v2 was lost without a trace: A {notes_a:?} copies of A {copies_a:?}; B {notes_b:?} copies of B {copies_b:?}");
 }
 
+/// P208: a cycle that stops after the pull and before the apply leaves the tip ahead of the folder, and the next cycle takes no
+/// snapshot, so the arca's floor never looks at the vault. If the person emptied the vault meanwhile, the apply (which only plays
+/// the difference folder -> tip) would bring the one new file, the vault would no longer be an emptied class, and the following
+/// snapshot would publish the removal of every old file with no warning. The cycle holds back instead (as in P206), and B keeps its notes.
+#[tokio::test]
+async fn a_tip_ahead_of_the_folder_does_not_let_an_emptied_vault_publish_the_removal_of_its_files() {
+    let (_hub, a, b, store_a, store_b) = stopped_before_the_apply("emptied", &[("a.md", "old a"), ("b.md", "old b")]).await;
+    std::fs::remove_dir(a.vault.join("nova.md")).unwrap();
+    std::fs::remove_file(a.vault.join("a.md")).unwrap();
+    std::fs::remove_file(a.vault.join("b.md")).unwrap();
+
+    let held = a.engine.arca_sync(&store_a, 7).await.expect("the cycle that holds back does not fail");
+    assert_eq!((held.vault_emptied, held.secret_emptied, held.cycle_skipped), (true, false, true), "the cycle says only the vault is emptied and never reached the hub: {held:?}");
+    assert_eq!((held.pulled, held.pushed, held.files_changed), (0, 0, 0), "nothing pulled, applied or sent");
+    assert!(files(&a.vault).is_empty(), "the vault of A stays as the person left it");
+    // however many cycles go by, B keeps its notes
+    a.engine.arca_sync(&store_a, 8).await.unwrap();
+    b.engine.arca_sync(&store_b, 9).await.unwrap();
+    assert_eq!(files(&b.vault), map(&[("a.md", "old a"), ("b.md", "old b"), ("nova.md", "new by b")]), "B lost nothing");
+}
+
+/// Two devices that start with `vault_files`; B then adds `nova.md` and A's cycle stops right after the pull, because a folder sits where
+/// `nova.md` should go (the apply refuses it): the tip of A's store is ahead of its folder. Returns with `nova.md` still a folder in A.
+async fn stopped_before_the_apply(tag: &str, vault_files: &[(&str, &str)]) -> (Hub, Device, Device, HubStore, HubStore) {
+    let hub = hub().await;
+    let (a, key) = first_device(&format!("a-p208-{tag}"));
+    for (path, contents) in vault_files {
+        write(&a, path, contents);
+    }
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let (store_a, store_b) = (hub.store(&format!("dev-a-p208-{tag}")), hub.store(&format!("dev-b-p208-{tag}")));
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    let b = paired_device(&format!("b-p208-{tag}"), key);
+    b.engine.arca_enable(false, 3).await.unwrap();
+    b.engine.arca_sync(&store_b, 4).await.unwrap();
+    assert_eq!(files(&b.vault), map(vault_files), "premise: both devices start with the same notes");
+
+    write(&b, "nova.md", "new by b");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+
+    std::fs::create_dir(a.vault.join("nova.md")).unwrap();
+    let stopped = a.engine.arca_sync(&store_a, 6).await;
+    let error = stopped.as_ref().err().map(|e| format!("{e:?}")).unwrap_or_default();
+    assert!(error.contains("applying what other devices changed"), "premise: the cycle of A stopped at the apply, after the pull (the tip is ahead of the folder): {error}");
+    (hub, a, b, store_a, store_b)
+}
+
+/// Control: the same stop, the vault is NOT emptied. The cycle runs in full and brings the new note.
+#[tokio::test]
+async fn a_tip_ahead_of_the_folder_with_the_vault_still_full_runs_the_cycle_in_full() {
+    let (_hub, a, _b, store_a, _store_b) = stopped_before_the_apply("full", &[("a.md", "old a")]).await;
+    std::fs::remove_dir(a.vault.join("nova.md")).unwrap();
+
+    let report = a.engine.arca_sync(&store_a, 7).await.unwrap();
+    assert!(!report.vault_emptied && !report.cycle_skipped, "{report:?}");
+    assert_eq!(files(&a.vault), map(&[("a.md", "old a"), ("nova.md", "new by b")]));
+}
+
+/// A vault that was empty when the folder was taken is not "emptied": there was nothing to remove, so the new note is applied.
+#[tokio::test]
+async fn a_tip_ahead_of_a_folder_that_had_no_notes_applies_the_new_note() {
+    let (_hub, a, _b, store_a, _store_b) = stopped_before_the_apply("nothing-before", &[]).await;
+    std::fs::remove_dir(a.vault.join("nova.md")).unwrap();
+    assert!(files(&a.vault).is_empty(), "premise: the vault of A is empty, as it was in the folder");
+
+    let report = a.engine.arca_sync(&store_a, 7).await.unwrap();
+    assert!(!report.vault_emptied && !report.cycle_skipped, "{report:?}");
+    assert_eq!(files(&a.vault), map(&[("nova.md", "new by b")]));
+}
+
+/// The person confirmed the removal of the vault's files (`allow_empty`): the cycle goes on and applies the new note.
+#[tokio::test]
+async fn a_tip_ahead_of_the_folder_with_the_vault_emptied_goes_on_when_the_person_confirmed() {
+    let (_hub, a, _b, store_a, _store_b) = stopped_before_the_apply("confirmed", &[("a.md", "old a")]).await;
+    std::fs::remove_dir(a.vault.join("nova.md")).unwrap();
+    std::fs::remove_file(a.vault.join("a.md")).unwrap();
+
+    let report = a.engine.arca_sync_allowing_empty(&store_a, 7, &[Class::Vault]).await.unwrap();
+    assert!(!report.vault_emptied && !report.cycle_skipped, "{report:?}");
+    assert_eq!(files(&a.vault), map(&[("nova.md", "new by b")]));
+}
+
+/// Characterization, NOT a proof of the new check: a vault folder the device cannot read is an error of the cycle. The error comes from
+/// the `recover` that opens every cycle (the arca opens each root and walks it), before the code of P208 runs, so the scan error
+/// inside `classes_emptied_since` has no test (it is reachable only by a race, the folder turning unreadable between the two).
+#[tokio::test]
+async fn a_tip_ahead_of_the_folder_with_an_unreadable_vault_folder_is_refused_before_the_floor() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_hub, a, _b, store_a, _store_b) = stopped_before_the_apply("unreadable", &[("a.md", "old a")]).await;
+    std::fs::remove_dir(a.vault.join("nova.md")).unwrap();
+    std::fs::set_permissions(&a.vault, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::read_dir(&a.vault).is_ok();
+
+    let result = a.engine.arca_sync(&store_a, 7).await;
+    std::fs::set_permissions(&a.vault, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!readable, "premise: the folder cannot be read (not running as root)");
+    let report = result.as_ref().map(|r| (r.vault_emptied, r.cycle_skipped)).map_err(|e| format!("{e:?}"));
+    assert!(result.is_err(), "an unreadable folder stops the cycle with an error: {report:?}");
+    assert_eq!(files(&a.vault), map(&[("a.md", "old a")]), "nothing was changed");
+}
+
+/// The same hole for the logins: the stop happens at the apply of a new login, then the person removes the only login.
+#[tokio::test]
+async fn a_tip_ahead_of_the_folder_with_the_logins_emptied_holds_the_cycle_back() {
+    let hub = hub().await;
+    let (a, key) = first_device("a-p208-logins");
+    write_login(&a, "github.json", "token a");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let (store_a, store_b) = (hub.store("dev-a-p208-logins"), hub.store("dev-b-p208-logins"));
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    let b = paired_device("b-p208-logins", key);
+    b.engine.arca_enable(false, 3).await.unwrap();
+    b.engine.arca_sync(&store_b, 4).await.unwrap();
+    assert_eq!(logins(&b), map(&[("github.json", "token a")]), "premise: B has the login of A");
+
+    write_login(&b, "gitlab.json", "token b");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+    std::fs::create_dir(a.oauth.join("gitlab.json")).unwrap();
+    let stopped = a.engine.arca_sync(&store_a, 6).await;
+    let error = stopped.as_ref().err().map(|e| format!("{e:?}")).unwrap_or_default();
+    assert!(error.contains("applying what other devices changed"), "premise: the cycle of A stopped at the apply: {error}");
+
+    std::fs::remove_dir(a.oauth.join("gitlab.json")).unwrap();
+    std::fs::remove_file(a.oauth.join("github.json")).unwrap();
+    // A file that is not a login does not count as a login left (the scan of the logins leaves it out).
+    write_login(&a, "notes.txt", "not a login");
+    let held = a.engine.arca_sync(&store_a, 7).await.expect("the cycle that holds back does not fail");
+    assert_eq!((held.vault_emptied, held.secret_emptied, held.cycle_skipped), (false, true, true), "only the logins are emptied: {held:?}");
+    assert_eq!((held.pulled, held.pushed, held.files_changed), (0, 0, 0));
+    assert_eq!(logins(&a), map(&[("notes.txt", "not a login")]), "the logins folder of A stays as the person left it");
+}
+
+/// The same stop as above, but the person confirmed the removal of the logins: only that class is released.
+#[tokio::test]
+async fn a_tip_ahead_of_the_folder_with_the_logins_emptied_goes_on_when_the_person_confirmed() {
+    let hub = hub().await;
+    let (a, key) = first_device("a-p208-logins-ok");
+    write_login(&a, "github.json", "token a");
+    write(&a, "a.md", "old a");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let (store_a, store_b) = (hub.store("dev-a-p208-logins-ok"), hub.store("dev-b-p208-logins-ok"));
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    let b = paired_device("b-p208-logins-ok", key);
+    b.engine.arca_enable(false, 3).await.unwrap();
+    b.engine.arca_sync(&store_b, 4).await.unwrap();
+    write_login(&b, "gitlab.json", "token b");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+    std::fs::create_dir(a.oauth.join("gitlab.json")).unwrap();
+    let stopped = a.engine.arca_sync(&store_a, 6).await;
+    let error = stopped.as_ref().err().map(|e| format!("{e:?}")).unwrap_or_default();
+    assert!(error.contains("applying what other devices changed"), "premise: the cycle of A stopped at the apply: {error}");
+    std::fs::remove_dir(a.oauth.join("gitlab.json")).unwrap();
+    std::fs::remove_file(a.oauth.join("github.json")).unwrap();
+    std::fs::remove_file(a.vault.join("a.md")).unwrap();
+
+    // The confirmation is per class: with only the logins confirmed, the emptied vault still holds the cycle back.
+    let held = a.engine.arca_sync_allowing_empty(&store_a, 7, &[Class::Secret]).await.unwrap();
+    assert_eq!((held.vault_emptied, held.secret_emptied, held.cycle_skipped), (true, false, true), "{held:?}");
+    assert!(logins(&a).is_empty(), "nothing was applied");
+
+    let report = a.engine.arca_sync_allowing_empty(&store_a, 8, &[Class::Vault, Class::Secret]).await.unwrap();
+    assert_eq!((report.vault_emptied, report.secret_emptied, report.cycle_skipped, report.snapshot_created), (false, false, false, false), "{report:?}");
+    assert_eq!(report.files_changed, 1, "the cycle applied what came from B: {report:?}");
+    assert_eq!(logins(&a), map(&[("gitlab.json", "token b")]));
+}
+
+/// A vault whose only file the scan leaves out (a link) counts as emptied, as in the arca's floor, and the report says what was left out.
+#[tokio::test]
+async fn a_tip_ahead_of_the_folder_with_only_a_link_left_in_the_vault_holds_the_cycle_back_and_names_it() {
+    let (_hub, a, _b, store_a, _store_b) = stopped_before_the_apply("link", &[("a.md", "old a")]).await;
+    std::fs::remove_dir(a.vault.join("nova.md")).unwrap();
+    std::fs::remove_file(a.vault.join("a.md")).unwrap();
+    let outside = support::unique_temp_dir("warden-arca-p208-link-target");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("target.md"), "elsewhere").unwrap();
+    std::os::unix::fs::symlink(outside.join("target.md"), a.vault.join("a.md")).unwrap();
+
+    let held = a.engine.arca_sync(&store_a, 7).await.expect("the cycle that holds back does not fail");
+    assert_eq!((held.vault_emptied, held.cycle_skipped), (true, true), "{held:?}");
+    assert!(held.vault_skipped.iter().any(|s| s.path == "a.md"), "the report names the link the scan left out: {held:?}");
+}
+
+/// With two tips at the start of the cycle (the cycle before stopped between the pull and the merge) the snapshot is not taken
+/// either, and the same hole opens: the merge keeps the old notes, the apply brings only the new one, and the next snapshot
+/// would publish the removal of the rest. The merge is stopped here by a file where the folder of the conflicts should be.
+#[tokio::test]
+async fn two_tips_at_the_start_of_the_cycle_with_the_vault_emptied_hold_the_cycle_back() {
+    let hub = hub().await;
+    let (a, key) = first_device("a-p208-two-tips");
+    write(&a, "a.md", "old a");
+    write(&a, "b.md", "old b");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let (store_a, store_b) = (hub.store("dev-a-p208-two"), hub.store("dev-b-p208-two"));
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    let b = paired_device("b-p208-two-tips", key);
+    b.engine.arca_enable(false, 3).await.unwrap();
+    b.engine.arca_sync(&store_b, 4).await.unwrap();
+
+    write(&a, "c.md", "new by a");
+    write(&b, "nova.md", "new by b");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+    let conflicts = warden_sync::arca_mode::conflicts_dir_for(&a.manifest);
+    if conflicts.exists() {
+        std::fs::remove_dir_all(&conflicts).unwrap();
+    }
+    std::fs::write(&conflicts, "a file where the folder of the conflicts goes").unwrap();
+    assert!(a.engine.arca_sync(&store_a, 6).await.is_err(), "premise: the cycle of A stopped after the pull and before the merge");
+    let tips = arca_view(&a, key).heads().await.unwrap().tips.len();
+    assert_eq!(tips, 2, "premise: the store of A holds two tips");
+
+    std::fs::remove_file(&conflicts).unwrap();
+    for name in ["a.md", "b.md", "c.md"] {
+        std::fs::remove_file(a.vault.join(name)).unwrap();
+    }
+    let held = a.engine.arca_sync(&store_a, 7).await.expect("the cycle that holds back does not fail");
+    assert_eq!((held.vault_emptied, held.secret_emptied, held.cycle_skipped), (true, false, true), "{held:?}");
+    assert_eq!((held.pulled, held.merges, held.pushed, held.files_changed), (0, 0, 0, 0), "nothing moved");
+}
+
 #[tokio::test]
 async fn a_login_named_like_a_windows_device_is_not_sent_and_is_reported() {
     let hub = hub().await;
