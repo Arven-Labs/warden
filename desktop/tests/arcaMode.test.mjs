@@ -25,6 +25,7 @@ const report = (over) => ({
   secretFolderMissing: false,
   vaultEmptied: false,
   secretEmptied: false,
+  cycleSkipped: false,
   ...over,
 });
 
@@ -171,6 +172,28 @@ describe("what a cycle says about the logins (the secret class)", () => {
     assert.deepEqual([noticesOf(logins).vaultEmptied, noticesOf(logins).loginsEmptied], [false, true]);
     assert.deepEqual(noticesOf(logins).counts, []);
     assert.equal(summaryOf(logins).key, "arca.syncNothing");
+  });
+
+  test("a cycle that never reached the hub (P210) has its own sentence, whatever else the report holds", () => {
+    assert.deepEqual(summaryOf(report({ cycleSkipped: true, vaultEmptied: true })), { key: "arca.syncSkipped", conflicts: 0 });
+    assert.equal(summaryOf(report({ cycleSkipped: true, snapshotCreated: true, pushed: 2 })).key, "arca.syncSkipped", "the snapshot of a skipped cycle is not 'synced'");
+    assert.equal(summaryOf(report({ cycleSkipped: false, vaultEmptied: true })).key, "arca.syncNothing", "a cycle that ran keeps the old sentence");
+  });
+
+  test("the warnings of an emptied class say that NOTHING syncs, in both languages (P210)", () => {
+    const say = (table, key) => table[key] ?? assert.fail(`${key} is missing`);
+    for (const key of ["arca.noticeVaultEmptied", "arca.noticeLoginsEmptied"]) {
+      assert.match(say(en, key), /so nothing is syncing\. This cycle sent, received and removed nothing on your other devices\./, key);
+      assert.match(say(ptBR, key), /então nada está sincronizando\. Este ciclo não enviou, não recebeu e não removeu nada nos seus outros dispositivos\./, key);
+    }
+    assert.equal(say(en, "arca.syncSkipped"), "This cycle did not run: nothing is syncing (see the warning below).");
+    assert.equal(say(ptBR, "arca.syncSkipped"), "Este ciclo não rodou: nada está sincronizando (veja o aviso abaixo).");
+  });
+
+  test("a rotation whose sync was skipped says the key was changed here but NOT sent (P210)", () => {
+    assert.match(en["arca.rotationDoneSkipped"] ?? "", /^The key was changed on this computer, but it was not sent to the hub: a class of files is emptied, so nothing is syncing\./);
+    assert.match(ptBR["arca.rotationDoneSkipped"] ?? "", /^A chave foi trocada neste computador, mas não foi enviada ao hub: uma classe de arquivos está esvaziada, então nada está sincronizando\./);
+    assert.equal(en["arca.rotationDone"], "The key was changed and sent to the hub.", "the normal sentence is untouched");
   });
 
   test("a logins folder that is gone is told apart: the logins are not syncing and nothing was removed", () => {
