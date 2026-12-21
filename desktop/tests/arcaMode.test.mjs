@@ -201,8 +201,8 @@ describe("what a cycle says about the logins (the secret class)", () => {
     assert.equal(noticesOf(r).folderMissing, true);
     assert.deepEqual(noticesOf(r).counts, [], "it is not a counter");
     assert.equal(summaryOf(r).key, "arca.syncSkipped");
-    assert.match(en["arca.noticeFolderMissing"] ?? "", /so nothing is syncing\. .*stop syncing MCP logins on this screen and then sync them again.*Do not restore an old backup/);
-    assert.match(ptBR["arca.noticeFolderMissing"] ?? "", /então nada está sincronizando\. .*pare de sincronizar os logins MCP nesta tela e sincronize-os de novo.*Não restaure um backup antigo/);
+    assert.match(en["arca.noticeFolderMissing"] ?? "", /so nothing is syncing\. .*stop syncing MCP logins on this screen, use Sync now, and then sync the logins again.*Do not restore an old backup/);
+    assert.match(ptBR["arca.noticeFolderMissing"] ?? "", /então nada está sincronizando\. .*pare de sincronizar os logins MCP nesta tela, use Sincronizar agora e depois sincronize os logins de novo.*Não restaure um backup antigo/);
   });
 
   test("a cycle that only has notices is still 'nothing new' for the sentence, so the notices are told apart", () => {
@@ -367,7 +367,7 @@ describe("what the section says about the last automatic cycle", () => {
   });
 
   test("every kind of notice counts as something to say: a folder gone, logins emptied, a counter, a file left out", () => {
-    for (const over of [{ secretFolderMissing: true }, { secretEmptied: true }, { secretLosersSaved: 1 }, { secretSkipped: [{ path: "a.bak", reason: "not accepted by this device" }] }, { vaultSkipped: [{ path: "a.md", reason: "symlink" }] }]) {
+    for (const over of [{ secretFolderMissing: true, cycleSkipped: true }, { secretEmptied: true }, { secretLosersSaved: 1 }, { secretSkipped: [{ path: "a.bak", reason: "not accepted by this device" }] }, { vaultSkipped: [{ path: "a.md", reason: "symlink" }] }]) {
       assert.notEqual(loopView(loop({ report: report(over) })).notices, null, JSON.stringify(over));
     }
   });

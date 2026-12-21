@@ -443,7 +443,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("arca.sync_forged", "the hub holds {count} object(s) this vault cannot open (from another vault, an old version, or forged). They are ignored and nothing was lost. There is nothing to fix here"),
     ("arca.sync_vault_emptied", "No file of the vault was accepted on this computer (each one is gone or was left out; see the list above, if any), so nothing is syncing. This cycle sent, received and removed nothing on your other devices. Restore or fix the files, or confirm the removal on the desktop"),
     ("arca.sync_secret_emptied", "no login left to send, so nothing is syncing: this cycle sent, received and removed nothing"),
-    ("arca.sync_folder_missing", "the logins folder is gone, so nothing is syncing: this cycle sent, received and removed nothing on your other devices. In the desktop app, stop syncing MCP logins and sync them again; do not restore an old backup"),
+    ("arca.sync_folder_missing", "the logins folder is gone, so nothing is syncing: this cycle sent, received and removed nothing on your other devices. In the desktop app, stop syncing MCP logins, use Sync now, then sync the logins again; do not restore an old backup"),
     ("folder.title", "folder"),
     ("folder.working_in", "working in {folder} (the shell starts there and asks for your yes on each command)"),
     ("folder.none", "no working folder — /folder <path> picks one, before the first message"),

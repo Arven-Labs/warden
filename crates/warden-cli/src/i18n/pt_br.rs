@@ -443,7 +443,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("arca.sync_forged", "o hub guarda {count} objeto(s) que este cofre não abre (de outro cofre, de uma versão antiga ou forjados). Eles são ignorados e nada se perdeu. Não há o que consertar aqui"),
     ("arca.sync_vault_emptied", "Nenhum arquivo do cofre foi aceito neste computador (cada um sumiu ou ficou de fora; veja a lista acima, se houver), então nada está sincronizando. Este ciclo não enviou, não recebeu e não removeu nada nos seus outros dispositivos. Restaure ou corrija os arquivos, ou confirme a remoção no desktop"),
     ("arca.sync_secret_emptied", "nenhum login sobrou para enviar, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada"),
-    ("arca.sync_folder_missing", "a pasta dos logins sumiu, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada nos seus outros dispositivos. No desktop, pare de sincronizar os logins MCP e sincronize-os de novo; não restaure um backup antigo"),
+    ("arca.sync_folder_missing", "a pasta dos logins sumiu, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada nos seus outros dispositivos. No desktop, pare de sincronizar os logins MCP, use Sincronizar agora e depois sincronize os logins de novo; não restaure um backup antigo"),
     ("folder.title", "pasta"),
     ("folder.working_in", "trabalhando em {folder} (o shell começa lá e pede o seu sim a cada comando)"),
     ("folder.none", "sem pasta de trabalho — /folder <caminho> escolhe uma, antes da primeira mensagem"),
