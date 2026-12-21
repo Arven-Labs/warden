@@ -3231,8 +3231,11 @@ async fn a_hub_that_hides_a_manifest_in_the_middle_stops_the_swap_and_the_remove
     assert!(matches!(result, Err(KeySwapError::HistoryGap)), "{result:?}");
     assert_eq!(disk_of(&g.b).pair, before.pair, "the old key stays");
     assert_eq!(files(&g.b.vault), b_files, "the vault is not touched");
-    assert_ne!(disk_of(&g.b).state.map(|state| state.last_accepted), Some(Hash32(head.hash)), "the head is not seeded");
-    g.b.engine.arca_sync(&g.b_store, 21).await.expect_err("still on the old key, the cycle stops on the newer epoch");
+    let left = disk_of(&g.b).state.expect("the snapshot of the swap left a state");
+    assert_eq!(left.key_epoch, epoch, "of the new epoch");
+    assert_ne!(left.last_accepted, Hash32(head.hash), "the head is not seeded");
+    let stopped = g.b.engine.arca_sync(&g.b_store, 21).await.expect_err("still on the old key");
+    assert!(format!("{stopped:#}").contains("switched this vault to a newer key"), "the cycle stops on the newer epoch: {stopped:#}");
     assert_eq!(files(&g.b.vault), b_files, "and the vault is still as it was");
 
     std::fs::write(&hidden, bytes).unwrap();
@@ -3256,7 +3259,8 @@ async fn a_gap_after_the_head_the_person_typed_stops_the_swap_too() {
     assert_eq!(disk_of(&g.b).pair, before.pair, "the old key stays");
 }
 
-/// The hub lists the manifest and hands out other bytes: not a hidden manifest, so the swap says what is wrong with the hub.
+/// The bytes of the manifest on the hub's disk no longer match its id. This hub checks and answers an error, so the client sees it as
+/// unreadable; a hub that hands out the wrong bytes as they are (`corrupt`) is not covered by a test.
 #[tokio::test]
 async fn a_damaged_manifest_in_the_middle_stops_the_swap_and_is_not_told_as_a_missing_one() {
     let hub = hub().await;
@@ -3270,6 +3274,26 @@ async fn a_damaged_manifest_in_the_middle_stops_the_swap_and_is_not_told_as_a_mi
 
     assert!(matches!(&result, Err(KeySwapError::Failed(why)) if why.contains("damaged or could not be read")), "{result:?}");
     assert_eq!(disk_of(&g.b).pair, before.pair, "the old key stays");
+}
+
+/// A hidden manifest plus an unrelated damaged one: the damaged one is not what is missing, so the warning about the hub stays.
+#[tokio::test]
+async fn an_unrelated_damaged_manifest_does_not_hide_that_one_is_missing() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-gap-bait").await;
+    let [_, removed, head] = three_steps_on_a(&g).await;
+    let (key, epoch, _) = handed_over(&g.a).await;
+    let hidden = hub_manifest_file(&hub, &removed);
+    let name = hidden.file_name().unwrap().to_string_lossy().into_owned();
+    let hex: String = removed.hash.iter().map(|b| format!("{b:02x}")).collect();
+    let bait = ObjectId { kind: ObjectKind::Manifest, hash: [0xaau8; 32] };
+    std::fs::write(hidden.with_file_name(name.replace(&hex, &"aa".repeat(32))), b"junk").unwrap();
+    std::fs::remove_file(&hidden).unwrap();
+    assert!(g.b_store.list(ObjectKind::Manifest).await.unwrap().contains(&bait), "premise: the hub lists the bait");
+
+    let result = g.b.engine.arca_replace_key(&g.b_store, key, epoch, head, 20).await;
+
+    assert!(matches!(result, Err(KeySwapError::HistoryGap)), "{result:?}");
 }
 
 // ---- the conversation between the two devices ----

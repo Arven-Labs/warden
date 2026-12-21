@@ -741,11 +741,13 @@ impl SyncEngine {
         }
         // Before the state and the key: a history with a manifest missing is refused (T15).
         let keys = EpochKeys::derive(&VaultKey::from_bytes(vault_key), key_epoch);
-        if has_history_gap(&local, &keys).await.map_err(|error| failed(error.into()))? {
-            // A manifest the hub lists and cannot give whole is not one it hides: syncing another device does not put it back.
-            let damaged = pulled.corrupt.iter().chain(&pulled.unreadable).filter(|id| id.kind == ObjectKind::Manifest).count();
-            if damaged > 0 {
-                return Err(KeySwapError::Failed(format!("the history is incomplete: {damaged} manifest(s) on the hub are damaged or could not be read")));
+        let missing = missing_parents(&local, &keys).await.map_err(|error| failed(error.into()))?;
+        if !missing.is_empty() {
+            // Only when every missing manifest is one the hub lists and could not give whole: syncing another device does not put
+            // those back. A damaged manifest that nothing misses must not take the place of the warning about a hidden one.
+            let damaged: std::collections::HashSet<[u8; 32]> = pulled.corrupt.iter().chain(&pulled.unreadable).map(|id| id.hash).collect();
+            if missing.iter().all(|parent| damaged.contains(parent)) {
+                return Err(KeySwapError::Failed("the history is incomplete: manifests on the hub are damaged or could not be read".into()));
             }
             return Err(KeySwapError::HistoryGap);
         }
@@ -1548,21 +1550,20 @@ fn holds_the_manifests_back(report: &ReplicateReport) -> bool {
     report.missing.iter().chain(&report.corrupt).any(|id| id.kind == ObjectKind::Blob)
 }
 
-/// Whether `store` holds a manifest that `keys` open and that names, in `base_version` or `merged_from`, one the store does not
-/// have (T15). A hub that hides a manifest in the middle leaves an old one that nothing present cites: it counts as a tip and the
+/// The manifests that one in `store` opened by `keys` names, in `base_version` or `merged_from`, and that the store does not have
+/// (T15). Empty is a whole history. A hub that hides a manifest in the middle leaves an old one that nothing present cites: it counts as a tip and the
 /// next merge brings back what had been removed. Only presence counts. The pull never stores a manifest of another epoch, so this
 /// relies on the first manifest of a new epoch naming no parent (arca `begin_epoch`): if it did, every swap would be refused.
-async fn has_history_gap(store: &DiskStore, keys: &EpochKeys) -> Result<bool, StoreError> {
+async fn missing_parents(store: &DiskStore, keys: &EpochKeys) -> Result<Vec<[u8; 32]>, StoreError> {
     let listed = store.list(ObjectKind::Manifest).await?;
     let present: std::collections::HashSet<[u8; 32]> = listed.iter().map(|id| id.hash).collect();
+    let mut missing = Vec::new();
     for id in &listed {
         let Some(bytes) = verified_get(store, id).await? else { continue };
         let Ok(manifest) = Manifest::open(keys, &bytes) else { continue };
-        if manifest.base_version.iter().chain(&manifest.merged_from).any(|parent| !present.contains(&parent.0)) {
-            return Ok(true);
-        }
+        missing.extend(manifest.base_version.iter().chain(&manifest.merged_from).map(|parent| parent.0).filter(|parent| !present.contains(parent)));
     }
-    Ok(false)
+    Ok(missing)
 }
 
 /// An engine call that failed, as an error the person can read: `what` is what the cycle was doing.
@@ -1869,7 +1870,7 @@ mod tests {
         format!("{:#}", engine_failure(error, what))
     }
 
-    // ---------- `has_history_gap` (T15) ----------
+    // ---------- `missing_parents` (T15) ----------
 
     /// Seals a manifest with these parents at `epoch`, puts it in `store` when `keep`, and returns its hash.
     async fn sealed_child(store: &DiskStore, epoch: u32, base: Option<Hash32>, merged: &[Hash32], counter: u64, keep: bool) -> Hash32 {
@@ -1891,7 +1892,7 @@ mod tests {
     }
 
     async fn gap_of(store: &DiskStore) -> bool {
-        has_history_gap(store, &EpochKeys::derive(&VaultKey::from_bytes([3u8; 32]), 1)).await.unwrap()
+        !missing_parents(store, &EpochKeys::derive(&VaultKey::from_bytes([3u8; 32]), 1)).await.unwrap().is_empty()
     }
 
     fn gap_store(name: &str) -> DiskStore {
