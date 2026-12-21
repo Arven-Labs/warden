@@ -1049,7 +1049,7 @@ impl SyncEngine {
             let keys = epoch_keys(&self.load_secrets()?);
             for class in classes_emptied_since(&store, &keys, &folder, &roots).await? {
                 // The person confirmed this class: the cycle goes on with its root, and takes the snapshot after the apply (P213).
-                if allow_empty.contains(&class) {
+                if allow_empty.contains(&class) && class == Class::Config {
                     confirmed_emptied = true;
                     continue;
                 }
