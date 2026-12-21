@@ -1079,7 +1079,7 @@ impl SyncEngine {
         // `folder`, and old files put back later would undo what another device changed. Nothing moves until the folder is back or the
         // person stops syncing the logins.
         if report.vault_emptied || report.secret_emptied || report.secret_folder_missing {
-            report.cycle_skipped = true;
+            report.cycle_skipped = !report.secret_folder_missing;
             return Ok(report);
         }
 
