@@ -7862,6 +7862,7 @@ mod tests {
             assert!(lines.iter().any(|l| l == emptied_line), "{lines:#?}");
             let lines = arca_report_lines(&missing);
             assert!(lines.iter().any(|l| l == missing_line), "{lines:#?}");
+            assert!(!lines.contains(&tr!("arca.sync_done", pulled = 0, pushed = 0, files = 0)), "a skipped cycle is not 'done': {lines:#?}");
         }
     }
 

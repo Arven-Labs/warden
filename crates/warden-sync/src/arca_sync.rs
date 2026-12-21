@@ -974,7 +974,7 @@ impl SyncEngine {
 
     /// `arca_sync`, where the person confirmed that the classes in `allow_empty` may end up with no file: for those the snapshot
     /// does not refuse an emptied class (arca#80), so the removal reaches the group (unless ANOTHER class is still emptied and not
-    /// confirmed: that ends the whole cycle before the push, P206). When the tip is ahead of the folder or there are several tips no
+    /// confirmed, or the accepted logins folder is missing: either ends the whole cycle before the push, P206/P209). When the tip is ahead of the folder or there are several tips no
     /// snapshot is taken before the pull (P208), so when a confirmed class was emptied the snapshot is taken after the apply, in
     /// the same cycle (P213): without it the removal would wait for a cycle that runs without the confirmation and the floor
     /// would ask again. Only the caller that asked the person passes a class here; the automatic loop never does, and the

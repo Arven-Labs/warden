@@ -118,7 +118,7 @@ describe("the arca mode of the vault on the desktop", () => {
     try {
       await page.getByText(/MCP logins are not being synced/).waitFor();
       await page.getByRole("button", { name: "Sync MCP logins", exact: true }).click();
-      await page.getByText(/You can stop at any time, on this screen/).waitFor();
+      await page.getByText(/You can stop at any time, on this screen; what was already sent stays on the hub and on your other devices/).waitFor();
       assert.equal(asked(calls, "arca_mode_accept_logins").length, 0, "one click does not accept");
 
       await page.getByRole("button", { name: "Cancel", exact: true }).click();

@@ -116,7 +116,7 @@ export const syncPt: Record<keyof typeof sync, string> = {
   "arca.loginsOffHint": "Os logins MCP não estão sendo sincronizados. Ficam só neste computador até você aceitar.",
   "arca.loginsOnHint": "Os logins MCP estão sendo sincronizados.",
   "arca.loginsAccept": "Sincronizar logins MCP",
-  "arca.loginsConfirm": "Os tokens OAuth da pasta mcp_oauth serão cifrados com a chave do vault e enviados ao seu hub, e os logins que seus outros dispositivos sincronizam serão gravados aqui. Você pode parar quando quiser, nesta tela. Continuar?",
+  "arca.loginsConfirm": "Os tokens OAuth da pasta mcp_oauth serão cifrados com a chave do vault e enviados ao seu hub, e os logins que seus outros dispositivos sincronizam serão gravados aqui. Você pode parar quando quiser, nesta tela; o que já foi enviado continua no hub e nos outros dispositivos. Continuar?",
   "arca.loginsConfirmYes": "Sim, sincronizar",
   "arca.loginsFailed": "Não foi possível começar a sincronizar os logins: {message}",
   "arca.loginsStop": "Parar de sincronizar logins MCP",

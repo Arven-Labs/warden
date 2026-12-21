@@ -115,7 +115,7 @@ export const sync = {
   "arca.loginsOffHint": "MCP logins are not being synced. They stay on this computer until you accept.",
   "arca.loginsOnHint": "MCP logins are being synced.",
   "arca.loginsAccept": "Sync MCP logins",
-  "arca.loginsConfirm": "The OAuth tokens in the mcp_oauth folder will be encrypted with the vault key and sent to your hub, and the logins your other devices sync will be written here. You can stop at any time, on this screen. Go ahead?",
+  "arca.loginsConfirm": "The OAuth tokens in the mcp_oauth folder will be encrypted with the vault key and sent to your hub, and the logins your other devices sync will be written here. You can stop at any time, on this screen; what was already sent stays on the hub and on your other devices. Go ahead?",
   "arca.loginsConfirmYes": "Yes, sync them",
   "arca.loginsFailed": "Could not start syncing the logins: {message}",
   "arca.loginsStop": "Stop syncing MCP logins",
