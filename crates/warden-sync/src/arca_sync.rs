@@ -1139,7 +1139,6 @@ impl SyncEngine {
                 Snapshot::Created { id, skipped, .. } => {
                     folder = id;
                     save_folder(&folder_path, &folder)?;
-                    report.snapshot_created = true;
                     skipped
                 }
                 Snapshot::Unchanged { skipped, .. } => skipped,
