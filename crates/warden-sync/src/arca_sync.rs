@@ -1134,7 +1134,7 @@ impl SyncEngine {
         // remove). What it can refuse here is a class that was not confirmed and got emptied on disk between the scan above and this
         // snapshot (a race): the cycle ends with that error and the next one takes the snapshot with its own floor (P206).
         if confirmed_emptied {
-            let snapshot = engine.snapshot_allowing_empty(&roots, now_ms, allow_empty).await.map_err(|e| engine_failure(e, "taking a snapshot of the vault after applying what other devices changed"))?;
+            let snapshot = engine.snapshot_allowing_empty(&roots, now_ms, &[]).await.map_err(|e| engine_failure(e, "taking a snapshot of the vault after applying what other devices changed"))?;
             let skipped = match snapshot {
                 Snapshot::Created { id, skipped, .. } => {
                     folder = id;
