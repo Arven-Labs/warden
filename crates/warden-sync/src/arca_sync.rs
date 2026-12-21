@@ -746,7 +746,7 @@ impl SyncEngine {
             // Only when every missing manifest is one the hub lists and could not give whole: syncing another device does not put
             // those back. A damaged manifest that nothing misses must not take the place of the warning about a hidden one.
             let damaged: std::collections::HashSet<[u8; 32]> = pulled.corrupt.iter().chain(&pulled.unreadable).map(|id| id.hash).collect();
-            if missing.iter().all(|parent| damaged.contains(parent)) {
+            if !damaged.is_empty() {
                 return Err(KeySwapError::Failed("the history is incomplete: manifests on the hub are damaged or could not be read".into()));
             }
             return Err(KeySwapError::HistoryGap);
