@@ -35,6 +35,7 @@ use warden_sync::SyncEngine;
 struct Hub {
     addr: SocketAddr,
     devices: PairingStore,
+    dir: PathBuf,
 }
 
 async fn hub() -> Hub {
@@ -47,7 +48,7 @@ async fn hub() -> Hub {
         .with_arca_limits(dir.join("arca"), ArcaLimits::default());
     let addr = server.local_addr().unwrap();
     tokio::spawn(server.serve());
-    Hub { addr, devices: PairingStore::new(devices_path) }
+    Hub { addr, devices: PairingStore::new(devices_path), dir }
 }
 
 impl Hub {
@@ -3402,4 +3403,57 @@ async fn a_cycle_whose_merge_goes_over_the_file_count_says_the_merge_text_and_se
     for tip in &tips {
         assert!(!on_the_hub.has(tip).await.unwrap(), "the cycle failed before the push, so the hub has no tip of the merge");
     }
+}
+
+// ---------- MEASUREMENT (T15, finding A1): not for merge ----------
+
+/// The hub's file of a manifest, under `<dir>/arca/`.
+fn hub_manifest_file(hub: &Hub, id: &ObjectId) -> PathBuf {
+    fn walk(dir: &Path, hex: &str, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, hex, out);
+            } else if path.to_string_lossy().contains("manifest") && path.to_string_lossy().contains(hex) {
+                out.push(path);
+            }
+        }
+    }
+    let hex: String = id.hash.iter().map(|b| format!("{b:02x}")).collect();
+    let mut found = Vec::new();
+    walk(&hub.dir.join("arca"), &hex, &mut found);
+    assert_eq!(found.len(), 1, "premise: the hub holds that manifest once: {found:?}");
+    found.remove(0)
+}
+
+#[tokio::test]
+async fn measurement_a_hub_that_hides_a_manifest_in_the_middle() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "t15-gap").await;
+    write(&g.a, "gone.md", "to be removed");
+    g.a.engine.arca_sync(&g.a_store, 11).await.unwrap();
+    let with_the_file = g.a.engine.arca_head_id().await.unwrap();
+    std::fs::remove_file(g.a.vault.join("gone.md")).unwrap();
+    g.a.engine.arca_sync(&g.a_store, 12).await.unwrap();
+    let removal = g.a.engine.arca_head_id().await.unwrap();
+    write(&g.a, "later.md", "later");
+    g.a.engine.arca_sync(&g.a_store, 13).await.unwrap();
+    let (key, epoch, seed) = handed_over(&g.a).await;
+    assert!(with_the_file != removal && removal != seed, "premise: three different manifests");
+
+    std::fs::remove_file(hub_manifest_file(&hub, &removal)).unwrap();
+
+    let swap = g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 20).await;
+    let cycle = match &swap {
+        Ok(()) => Some(g.b.engine.arca_sync(&g.b_store, 21).await),
+        Err(_) => None,
+    };
+    let b_files: Vec<String> = files(&g.b.vault).into_keys().collect();
+    let pushed = g.a.engine.arca_sync(&g.a_store, 22).await;
+    let a_files: Vec<String> = files(&g.a.vault).into_keys().collect();
+    panic!(
+        "MEASUREMENT swap={swap:?} cycle={:?} b_files={b_files:?} a_cycle_ok={} a_files={a_files:?}",
+        cycle.map(|r| r.map(|report| format!("{report:?}")).map_err(|e| format!("{e:#}"))),
+        pushed.is_ok()
+    );
 }
