@@ -1041,7 +1041,7 @@ impl SyncEngine {
             // them here, against what the folder reflected, before anything moves. (No tip at all: nothing was ever stored, nothing to check.)
             let store = DiskStore::open(store_path_for(&self.manifest_path))?;
             let keys = epoch_keys(&self.load_secrets()?);
-            for class in classes_emptied_since(&store, &keys, &folder, &roots, allow_empty).await? {
+            for class in classes_emptied_since(&store, &keys, &heads.tips[0].id, &roots, allow_empty).await? {
                 match class {
                     Class::Secret => {
                         report.secret_emptied = true;
