@@ -1029,6 +1029,25 @@ impl SyncEngine {
                 save_folder(&folder_path, &folder)?;
                 report.snapshot_created = true;
             }
+        } else if heads.tips.len() == 1 {
+            // P208: the tip is ahead of the folder (a cycle stopped between the pull and the apply), so no snapshot was taken and the
+            // arca's floor did not look at the folders. Look at them here, against what the folder reflected, before anything moves.
+            let store = DiskStore::open(store_path_for(&self.manifest_path))?;
+            let keys = epoch_keys(&self.load_secrets()?);
+            for class in classes_emptied_since(&store, &keys, &folder, &roots, allow_empty).await? {
+                match class {
+                    Class::Secret => {
+                        report.secret_emptied = true;
+                        roots.secret = None;
+                    }
+                    _ => {
+                        report.vault_emptied = true;
+                        if let Some(root) = roots.vault.take() {
+                            report.vault_skipped = skipped_in_vault_folder(root).await;
+                        }
+                    }
+                }
+            }
         }
 
         // P206: a class the arca's floor left out ends the WHOLE cycle here (no pull, merge, apply or push). Pulling a new tip and
@@ -1329,6 +1348,45 @@ fn skipped_vault_files(skipped: &[Skipped]) -> Vec<SkippedVaultFile> {
         .filter(|s| !arca_core::is_reserved_name(s.path.rsplit('/').next().unwrap_or(&s.path)))
         .map(|s| SkippedVaultFile { path: display_name(&s.path), reason: s.reason })
         .collect()
+}
+
+/// P208: the classes whose folder has no file left although the manifest the folder reflects (`folder`) had some, and the person did
+/// not confirm the removal (`allow_empty`). The arca's floor (`ClassEmptied`) only runs inside a snapshot, and a cycle whose tip is
+/// ahead of the folder takes none, so this repeats its test for that cycle. It reads the manifest of the FOLDER, not the tip: a vault
+/// that was empty in the folder is not emptied by anyone, and the new files of another device must still be applied to it.
+///
+/// Fail-closed: a manifest that is not in the local storage or does not open with this device's keys (the apply that follows needs
+/// it too), or a folder the scan cannot read, is an error of the cycle, never "nothing emptied". The count is wider than the arca's
+/// (it does not leave out the old names with a misleading character that the arca skips), so it can refuse where the arca would not,
+/// never the contrary.
+async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &ObjectId, roots: &Roots, allow_empty: &[Class]) -> anyhow::Result<Vec<Class>> {
+    let bytes = verified_get(store, folder)
+        .await
+        .context("reading the manifest the vault folder reflects")?
+        .ok_or_else(|| anyhow::anyhow!("the manifest the vault folder reflects is not in the local storage"))?;
+    let manifest = Manifest::open(keys, &bytes).map_err(|e| anyhow::anyhow!("the manifest the vault folder reflects does not open with this device's keys ({e:?})"))?;
+    let mut emptied = Vec::new();
+    let classes: [(Class, Option<&std::path::PathBuf>, Option<arca_core::scan::ScanFilter>); 2] =
+        [(Class::Vault, roots.vault.as_ref(), None), (Class::Secret, roots.secret.as_ref(), Some(is_login_file_name))];
+    for (class, root, filter) in classes {
+        let Some(root) = root else { continue };
+        if allow_empty.contains(&class) {
+            continue;
+        }
+        let had = manifest.files.iter().filter(|f| f.class == class && (class != Class::Secret || is_login_entry(f))).count();
+        if had == 0 {
+            continue;
+        }
+        let scan_root = root.clone();
+        let scanned = tokio::task::spawn_blocking(move || arca_core::scan::scan_class_with(class, &scan_root, filter))
+            .await
+            .context("looking at the vault folder")?
+            .with_context(|| format!("looking at {}", root.display()))?;
+        if scanned.candidates.is_empty() {
+            emptied.push(class);
+        }
+    }
+    Ok(emptied)
 }
 
 /// What the arca's scan leaves out of the vault folder, for the report when the vault left the cycle as "emptied". Best effort: a
