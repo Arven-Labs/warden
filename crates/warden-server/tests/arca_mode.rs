@@ -1311,10 +1311,13 @@ async fn stopped_before_the_apply(tag: &str, vault_files: &[(&str, &str)]) -> (H
 async fn a_tip_ahead_of_the_folder_with_the_vault_still_full_runs_the_cycle_in_full() {
     let (_hub, a, _b, store_a, _store_b) = stopped_before_the_apply("full", &[("a.md", "old a")]).await;
     std::fs::remove_dir(a.vault.join("nova.md")).unwrap();
+    // A note of A that is not in the tip: a snapshot taken after the apply would publish it (and say so), so the assertion below
+    // sees a snapshot that no confirmation asked for.
+    write(&a, "local.md", "only here");
 
     let report = a.engine.arca_sync(&store_a, 7).await.unwrap();
     assert!(!report.vault_emptied && !report.cycle_skipped, "{report:?}");
-    assert_eq!(files(&a.vault), map(&[("a.md", "old a"), ("nova.md", "new by b")]));
+    assert_eq!(files(&a.vault), map(&[("a.md", "old a"), ("local.md", "only here"), ("nova.md", "new by b")]));
     // P213: with no confirmation the cycle takes no snapshot after the apply (the automatic cycle is unchanged)
     assert!(!report.snapshot_created, "no snapshot after the apply without a confirmation: {report:?}");
 }
@@ -1414,6 +1417,53 @@ async fn a_click_with_the_tip_ahead_and_a_new_note_publishes_the_removal_in_the_
     assert_eq!(files(&b.vault), map(&[("nova.md", "new by b")]), "B lost a.md in the very next cycle of B, without A running another one");
 }
 
+/// P213, the logins: only they were emptied and the person clicks `[Secret]` (what the desktop sends: one class per click). The cycle
+/// applies what B added and takes the snapshot that sends the removal of A's login, so B loses it in B's next cycle.
+#[tokio::test]
+async fn a_click_with_the_tip_ahead_and_the_logins_emptied_publishes_the_removal_in_the_same_cycle() {
+    let hub = hub().await;
+    let (a, key) = first_device("a-p213-logins");
+    write_login(&a, "github.json", "token a");
+    write(&a, "a.md", "old a");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let (store_a, store_b) = (hub.store("dev-a-p213-logins"), hub.store("dev-b-p213-logins"));
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    let b = paired_device("b-p213-logins", key);
+    b.engine.arca_enable(false, 3).await.unwrap();
+    b.engine.arca_sync(&store_b, 4).await.unwrap();
+    assert_eq!(logins(&b), map(&[("github.json", "token a")]), "premise: both devices start with the same login");
+    write_login(&b, "gitlab.json", "token b");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+    pull_without_applying(&a, key, &store_a).await;
+    std::fs::remove_file(a.oauth.join("github.json")).unwrap();
+
+    let held = a.engine.arca_sync(&store_a, 6).await.unwrap();
+    assert_eq!((held.vault_emptied, held.secret_emptied, held.cycle_skipped), (false, true, true), "without the click the logins hold the cycle back: {held:?}");
+
+    let click = a.engine.arca_sync_allowing_empty(&store_a, 7, &[Class::Secret]).await.unwrap();
+    assert!(!click.secret_emptied && !click.cycle_skipped, "the click lets the cycle go on: {click:?}");
+    assert!(click.snapshot_created, "the cycle of the click takes the snapshot that sends the removal of the login: {click:?}");
+    assert_eq!(logins(&a), map(&[("gitlab.json", "token b")]), "A applied the login of B and kept its own removed");
+    b.engine.arca_sync(&store_b, 8).await.unwrap();
+    assert_eq!(logins(&b), map(&[("gitlab.json", "token b")]), "B lost github.json in its next cycle");
+}
+
+/// P213: a click for a class that is NOT emptied (the person kept a note) changes nothing: no snapshot after the apply, so a note of
+/// A that is not in the tip is not published by a cycle that no confirmation was needed for.
+#[tokio::test]
+async fn a_click_with_the_tip_ahead_and_the_vault_not_emptied_takes_no_snapshot() {
+    let (_hub, a, key, b, store_a, store_b) = pair_with("not-emptied", &[("a.md", "old a")]).await;
+    write(&b, "nova.md", "new by b");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+    pull_without_applying(&a, key, &store_a).await;
+    write(&a, "local.md", "only here");
+
+    let click = a.engine.arca_sync_allowing_empty(&store_a, 7, &[Class::Vault]).await.unwrap();
+    assert!(!click.vault_emptied && !click.cycle_skipped, "{click:?}");
+    assert!(!click.snapshot_created, "the vault was not emptied, so the click takes no snapshot: {click:?}");
+    assert_eq!(files(&a.vault), map(&[("a.md", "old a"), ("local.md", "only here"), ("nova.md", "new by b")]));
+}
+
 /// P213 (a), characterization (green on the code of before): the tip UPDATES a file the person removed. The arca's `apply` refuses it
 /// (`LocalChanges`, `apply.rs:209` at `f00dbee`), so the click is an error and the vault stays as the person left it. The exit is the
 /// one the text already gives: put the file back. Mutating this would be a decision about the arca's policy, which is not Warden's.
@@ -1428,6 +1478,7 @@ async fn a_click_with_the_tip_updating_a_removed_file_stays_an_error_and_keeps_t
 
     let error = a.engine.arca_sync_allowing_empty(&store_a, 7, &[Class::Vault]).await.expect_err("the apply refuses a file the person removed");
     let text = format!("{error:#}");
+    assert!(text.starts_with("applying what other devices changed to the vault: "), "the step of the cycle that stopped: {text}");
     assert!(text.contains("differs from what the sync expected"), "the text of the LocalChanges the person already reads: {text}");
     assert!(files(&a.vault).is_empty(), "the vault of A stays as the person left it");
     b.engine.arca_sync(&store_b, 8).await.unwrap();
