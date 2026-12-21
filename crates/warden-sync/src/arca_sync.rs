@@ -280,8 +280,8 @@ pub struct ArcaSyncReport {
     /// whole cycle ended after the snapshot (nothing pulled, applied or sent, for any class: P206) until the files are back or the
     /// person confirms the removal (`arca_sync_allowing_empty`), which sends it to the group. When the cycle took no snapshot because
     /// the tip is ahead of the folder or there are several tips (P208), the same test is made against the manifest the folder
-    /// reflected, and the confirmation lets that cycle apply what came from the other devices; it does not publish the removal
-    /// (there is no snapshot), which is sent by the snapshot of a later cycle, and that one may ask again.
+    /// reflected, and the confirmation lets that cycle apply what came from the other devices and then take the snapshot that sends the
+    /// removal (P213), so one confirmation is enough.
     pub vault_emptied: bool,
     /// Same for the logins: the folder exists but has no login left that this device would apply (the arca counts only those).
     pub secret_emptied: bool,
@@ -971,9 +971,11 @@ impl SyncEngine {
 
     /// `arca_sync`, where the person confirmed that the classes in `allow_empty` may end up with no file: for those the snapshot
     /// does not refuse an emptied class (arca#80), so the removal reaches the group (unless ANOTHER class is still emptied and not
-    /// confirmed: that ends the whole cycle before the push, P206; and when the tip is ahead of the folder or there are several tips
-    /// no snapshot is taken, so the removal is sent by a later cycle, P208). Only the caller that asked the person passes
-    /// a class here; the automatic loop never does, and the permission is for this one cycle (nothing is saved).
+    /// confirmed: that ends the whole cycle before the push, P206). When the tip is ahead of the folder or there are several tips no
+    /// snapshot is taken before the pull (P208), so when a confirmed class was emptied the snapshot is taken after the apply, in
+    /// the same cycle (P213): without it the removal would wait for a cycle that runs without the confirmation and the floor
+    /// would ask again. Only the caller that asked the person passes a class here; the automatic loop never does, and the
+    /// permission is for this one cycle (nothing is saved).
     pub async fn arca_sync_allowing_empty(&self, hub: &HubStore, now_ms: u64, allow_empty: &[Class]) -> anyhow::Result<ArcaSyncReport> {
         let _one_sync_at_a_time = self.sync_lock().await?;
         let Some(mode) = load_mode(&mode_path_for(&self.manifest_path))? else {
@@ -993,6 +995,8 @@ impl SyncEngine {
         report.orphans_swept = self.sweep_store_orphans().await;
         report.conflict_orphans_swept = self.sweep_conflict_temporaries(&engine, &roots).await;
         let mut folder = load_folder(&folder_path)?;
+        // P213: a class the person confirmed was emptied while the tip was ahead of the folder (no snapshot before the pull).
+        let mut confirmed_emptied = false;
 
         // A snapshot builds on the tip. Only take one when the tip is what the folder reflects.
         let heads = engine.heads().await?;
@@ -1041,7 +1045,12 @@ impl SyncEngine {
             // them here, against what the folder reflected, before anything moves. (No tip at all: nothing was ever stored, nothing to check.)
             let store = DiskStore::open(store_path_for(&self.manifest_path))?;
             let keys = epoch_keys(&self.load_secrets()?);
-            for class in classes_emptied_since(&store, &keys, &folder, &roots, allow_empty).await? {
+            for class in classes_emptied_since(&store, &keys, &folder, &roots).await? {
+                // The person confirmed this class: the cycle goes on with its root, and takes the snapshot after the apply (P213).
+                if allow_empty.contains(&class) {
+                    confirmed_emptied = true;
+                    continue;
+                }
                 match class {
                     Class::Secret => {
                         report.secret_emptied = true;
@@ -1114,6 +1123,26 @@ impl SyncEngine {
             save_folder(&folder_path, &folder)?;
             report.files_changed = applied.created + applied.updated + applied.removed;
             report.entries_skipped = applied.skipped;
+        }
+
+        // P213: the person confirmed the removal of a class that was emptied while the tip was ahead of the folder. No snapshot was
+        // taken before the pull, and the apply only plays folder -> tip, so without this one the removal would wait for the next cycle,
+        // which runs without the confirmation and trips the arca's floor again. The tip is what the folder reflects now. If the apply
+        // emptied ANOTHER class (another device removed every login) the arca refuses here and the cycle ends with that error: the
+        // next one takes the snapshot with its own floor (P206).
+        if confirmed_emptied {
+            let snapshot = engine.snapshot_allowing_empty(&roots, now_ms, allow_empty).await.map_err(|e| engine_failure(e, "taking a snapshot of the vault after applying what other devices changed"))?;
+            let skipped = match snapshot {
+                Snapshot::Created { id, skipped, .. } => {
+                    folder = id;
+                    save_folder(&folder_path, &folder)?;
+                    report.snapshot_created = true;
+                    skipped
+                }
+                Snapshot::Unchanged { skipped, .. } => skipped,
+            };
+            report.vault_skipped = skipped_vault_files(&skipped);
+            report.secret_skipped = skipped_logins(skipped);
         }
 
         let pushed = engine.push(hub).await.context("pushing to the hub")?;
@@ -1359,8 +1388,9 @@ fn skipped_vault_files(skipped: &[Skipped]) -> Vec<SkippedVaultFile> {
         .collect()
 }
 
-/// P208: the classes whose folder has no file left although the manifest the folder reflects (`folder`) had some, and the person did
-/// not confirm the removal (`allow_empty`). The arca's floor (`ClassEmptied`) only runs inside a snapshot, and a cycle whose tip is
+/// P208: the classes whose folder has no file left although the manifest the folder reflects (`folder`) had some. The caller decides
+/// which of them the person confirmed (`allow_empty`, P213): the ones that were not hold the cycle back. The arca's floor (`ClassEmptied`)
+/// only runs inside a snapshot, and a cycle whose tip is
 /// ahead of the folder takes none, so this repeats its test for that cycle. It reads the manifest of the FOLDER, not the tip: a vault
 /// that was empty in the folder is not emptied by anyone, and the new files of another device must still be applied to it.
 ///
@@ -1368,7 +1398,7 @@ fn skipped_vault_files(skipped: &[Skipped]) -> Vec<SkippedVaultFile> {
 /// it too), or a folder the scan cannot read, is an error of the cycle, never "nothing emptied". The count is wider than the arca's
 /// (it does not leave out the old names with a misleading character that the arca skips), so it can refuse where the arca would not,
 /// never the contrary.
-async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &ObjectId, roots: &Roots, allow_empty: &[Class]) -> anyhow::Result<Vec<Class>> {
+async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &ObjectId, roots: &Roots) -> anyhow::Result<Vec<Class>> {
     let bytes = verified_get(store, folder)
         .await
         .context("reading the manifest the vault folder reflects")?
@@ -1379,9 +1409,6 @@ async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &Obj
         [(Class::Vault, roots.vault.as_ref(), None), (Class::Secret, roots.secret.as_ref(), Some(is_login_file_name))];
     for (class, root, filter) in classes {
         let Some(root) = root else { continue };
-        if allow_empty.contains(&class) {
-            continue;
-        }
         let had = manifest.files.iter().filter(|f| f.class == class && (class != Class::Secret || is_login_entry(f))).count();
         if had == 0 {
             continue;

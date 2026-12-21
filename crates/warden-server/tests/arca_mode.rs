@@ -1513,7 +1513,9 @@ async fn a_tip_ahead_of_the_folder_with_the_logins_emptied_goes_on_when_the_pers
     assert!(logins(&a).is_empty(), "nothing was applied");
 
     let report = a.engine.arca_sync_allowing_empty(&store_a, 8, &[Class::Vault, Class::Secret]).await.unwrap();
-    assert_eq!((report.vault_emptied, report.secret_emptied, report.cycle_skipped, report.snapshot_created), (false, false, false, false), "{report:?}");
+    // P213: both classes were emptied and confirmed, so the cycle takes the snapshot after the apply that sends the removal
+    // (before P213 this was `false` and the removal waited for the next cycle).
+    assert_eq!((report.vault_emptied, report.secret_emptied, report.cycle_skipped, report.snapshot_created), (false, false, false, true), "{report:?}");
     assert_eq!(report.files_changed, 1, "the cycle applied what came from B: {report:?}");
     assert_eq!(logins(&a), map(&[("gitlab.json", "token b")]));
 }
