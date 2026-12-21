@@ -6,6 +6,16 @@
 
 ---
 
+### 2026-12-21 (3) — T15: a troca de chave recusa um histórico com manifest faltando (warden#674, este PR)
+
+- **Pedido**: levantamento e plano do P215; o `security-auditor`, lendo o plano, achou que a troca de chave aceitava um hub que esconde um manifest do meio. O dono escolheu consertar já, num PR próprio.
+- **Medição** (warden#669, fechado, run `50917174725`): a troca devolveu `Ok` e o arquivo apagado voltou nos dois aparelhos.
+- **Feito**: `has_history_gap` (`arca_sync.rs`) depois do `pull` e antes do estado e da chave; `KeySwapError::HistoryGap` (CLI e desktop com texto próprio; celular no tipo `SwapIncomplete`); manifest corrompido ou ilegível no hub vira `Failed` com a causa.
+- **Rodada vermelha** (run `50920839555`, `e8278ee`): 4 testes por asserção; o de histórico inteiro passou de primeira (caracterização). O teste do manifest corrompido entrou depois da correção, sem rodada vermelha própria.
+- **Não verificado**: hub e aparelhos reais, Windows. O ciclo comum continua com o mesmo furo (P218). Limites no P219.
+
+---
+
 ### 2026-12-21 (2) — P213: o clique em "remover de propósito" com a ponta adiante publica a remoção no mesmo ciclo (warden#656, este PR)
 
 - **Pedido**: "vamos de 1" (P213, depois do fechamento do P208). Plano em plan mode, aprovado pelo ExitPlanMode; decisões do dono por pergunta: (b) snapshot depois do `apply` (recomendada) e (a) manter o texto e registrar o limite (recomendada).

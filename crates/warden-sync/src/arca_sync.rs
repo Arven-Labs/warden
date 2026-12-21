@@ -691,7 +691,8 @@ impl SyncEngine {
     /// Then, in this order: the local replica (`arca-store`, `arca_state.json`) is wiped; a first manifest of the new epoch is made
     /// from the folder as it is (the base of the next merge, as `arca_enable` does); the hub is pulled; the state is seeded with
     /// `seed`; and **last** the key and the epoch are saved together. A stop before the last step leaves the old pair, and running
-    /// the swap again after a cycle (which notes the newer epoch again) finishes it. The hub is pulled in as many rounds as the arca's
+    /// the swap again after a cycle (which notes the newer epoch again) finishes it. A history with a manifest missing is refused
+    /// before the state is seeded (`HistoryGap`, T15): only here, the ordinary cycle does not check it. The hub is pulled in as many rounds as the arca's
     /// per-round limit needs, up to `MAX_SWAP_PULL_ROUNDS` (`pull_to_the_end`), but only inside this call: the wipe means a second
     /// call starts from nothing, and a failure in the middle throws away what the rounds before it copied.
     pub async fn arca_replace_key(&self, hub: &HubStore, vault_key: [u8; 32], key_epoch: u32, seed: ObjectId, now_ms: u64) -> Result<(), KeySwapError> {
@@ -741,6 +742,11 @@ impl SyncEngine {
         // Before the state and the key: a history with a manifest missing is refused (T15).
         let keys = EpochKeys::derive(&VaultKey::from_bytes(vault_key), key_epoch);
         if has_history_gap(&local, &keys).await.map_err(|error| failed(error.into()))? {
+            // A manifest the hub lists and cannot give whole is not one it hides: syncing another device does not put it back.
+            let damaged = pulled.corrupt.iter().chain(&pulled.unreadable).filter(|id| id.kind == ObjectKind::Manifest).count();
+            if damaged > 0 {
+                return Err(KeySwapError::Failed(format!("the history is incomplete: {damaged} manifest(s) on the hub are damaged or could not be read")));
+            }
             return Err(KeySwapError::HistoryGap);
         }
         // Seeded after the pull, so the manifests the hub holds can satisfy it; a hub that hides the head leaves the device refusing
@@ -1544,7 +1550,8 @@ fn holds_the_manifests_back(report: &ReplicateReport) -> bool {
 
 /// Whether `store` holds a manifest that `keys` open and that names, in `base_version` or `merged_from`, one the store does not
 /// have (T15). A hub that hides a manifest in the middle leaves an old one that nothing present cites: it counts as a tip and the
-/// next merge brings back what had been removed. Parents that are present but of another epoch are fine: only presence counts.
+/// next merge brings back what had been removed. Only presence counts. The pull never stores a manifest of another epoch, so this
+/// relies on the first manifest of a new epoch naming no parent (arca `begin_epoch`): if it did, every swap would be refused.
 async fn has_history_gap(store: &DiskStore, keys: &EpochKeys) -> Result<bool, StoreError> {
     let listed = store.list(ObjectKind::Manifest).await?;
     let present: std::collections::HashSet<[u8; 32]> = listed.iter().map(|id| id.hash).collect();

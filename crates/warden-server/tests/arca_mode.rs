@@ -3231,6 +3231,9 @@ async fn a_hub_that_hides_a_manifest_in_the_middle_stops_the_swap_and_the_remove
     assert!(matches!(result, Err(KeySwapError::HistoryGap)), "{result:?}");
     assert_eq!(disk_of(&g.b).pair, before.pair, "the old key stays");
     assert_eq!(files(&g.b.vault), b_files, "the vault is not touched");
+    assert_ne!(disk_of(&g.b).state.map(|state| state.last_accepted), Some(Hash32(head.hash)), "the head is not seeded");
+    g.b.engine.arca_sync(&g.b_store, 21).await.expect_err("still on the old key, the cycle stops on the newer epoch");
+    assert_eq!(files(&g.b.vault), b_files, "and the vault is still as it was");
 
     std::fs::write(&hidden, bytes).unwrap();
     g.b.engine.arca_replace_key(&g.b_store, key, epoch, head, 21).await.expect("with the history whole, the same swap goes through");
@@ -3250,6 +3253,22 @@ async fn a_gap_after_the_head_the_person_typed_stops_the_swap_too() {
     let result = g.b.engine.arca_replace_key(&g.b_store, key, epoch, added, 20).await;
 
     assert!(matches!(result, Err(KeySwapError::HistoryGap)), "{result:?}");
+    assert_eq!(disk_of(&g.b).pair, before.pair, "the old key stays");
+}
+
+/// The hub lists the manifest and hands out other bytes: not a hidden manifest, so the swap says what is wrong with the hub.
+#[tokio::test]
+async fn a_damaged_manifest_in_the_middle_stops_the_swap_and_is_not_told_as_a_missing_one() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-gap-damaged").await;
+    let [_, removed, head] = three_steps_on_a(&g).await;
+    let (key, epoch, _) = handed_over(&g.a).await;
+    let before = disk_of(&g.b);
+    std::fs::write(hub_manifest_file(&hub, &removed), b"not what the id says").unwrap();
+
+    let result = g.b.engine.arca_replace_key(&g.b_store, key, epoch, head, 20).await;
+
+    assert!(matches!(&result, Err(KeySwapError::Failed(why)) if why.contains("damaged or could not be read")), "{result:?}");
     assert_eq!(disk_of(&g.b).pair, before.pair, "the old key stays");
 }
 
