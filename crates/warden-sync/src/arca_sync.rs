@@ -260,8 +260,8 @@ pub struct ArcaSyncReport {
     /// the whole vault leaves the cycle, the list comes from a separate scan, and the tip keeps the previous version of those files
     /// (the arca carries the classes that are off), so nothing is removed from the other devices in that case (read in `engine.rs`
     /// `build_snapshot`, `carried`; not measured). It is empty when the cycle took no snapshot (the tip differs from the folder), so
-    /// empty is not "nothing skipped" (P184); the one exception is the vault held back by P208 (below), which lists what a scan leaves out. The list is complete: the screens show the first `VAULT_SKIPPED_SHOWN`
-    /// (`vault_skipped_shown`). The separate scan only repeats the arca's `scan` phase, not the skips of the later read (a file that
+    /// empty is not "nothing skipped" (P184); the one exception is the vault held back by P208 (below), which lists what a scan
+    /// leaves out. The list is complete: the screens show the first `VAULT_SKIPPED_SHOWN` (`vault_skipped_shown`). The separate scan only repeats the arca's `scan` phase, not the skips of the later read (a file that
     /// disappears or changes between the scan and the read).
     pub vault_skipped: Vec<SkippedVaultFile>,
     /// Files the recovery of an interrupted apply left alone because the disk no longer matched its journal: the person decides
@@ -280,12 +280,12 @@ pub struct ArcaSyncReport {
     /// whole cycle ended after the snapshot (nothing pulled, applied or sent, for any class: P206) until the files are back or the
     /// person confirms the removal (`arca_sync_allowing_empty`), which sends it to the group. When the cycle took no snapshot because
     /// the tip is ahead of the folder or there are several tips (P208), the same test is made against the manifest the folder
-    /// reflected, and the confirmation lets that cycle apply what came from the other devices; it publishes nothing then, and the
-    /// removal is sent by the snapshot of a later cycle, which may ask again.
+    /// reflected, and the confirmation lets that cycle apply what came from the other devices; it does not publish the removal
+    /// (there is no snapshot), which is sent by the snapshot of a later cycle, and that one may ask again.
     pub vault_emptied: bool,
     /// Same for the logins: the folder exists but has no login left that this device would apply (the arca counts only those).
     pub secret_emptied: bool,
-    /// The cycle ended right after the snapshot because a class was emptied (P206): the hub was not contacted at all, so this `Ok`
+    /// The cycle ended before the pull (right after the snapshot, or without one: P208) because a class was emptied (P206): the hub was not contacted at all, so this `Ok`
     /// proves nothing about the hub, the token or the address. A caller that adopts the hub after "a sync that worked" must not.
     pub cycle_skipped: bool,
     /// Files the vault got from other devices: created, updated and removed.
@@ -970,7 +970,9 @@ impl SyncEngine {
     }
 
     /// `arca_sync`, where the person confirmed that the classes in `allow_empty` may end up with no file: for those the snapshot
-    /// does not refuse an emptied class (arca#80), so the removal reaches the group (unless ANOTHER class is still emptied and not confirmed: that ends the whole cycle before the push, P206). Only the caller that asked the person passes
+    /// does not refuse an emptied class (arca#80), so the removal reaches the group (unless ANOTHER class is still emptied and not
+    /// confirmed: that ends the whole cycle before the push, P206; and when the tip is ahead of the folder or there are several tips
+    /// no snapshot is taken, so the removal is sent by a later cycle, P208). Only the caller that asked the person passes
     /// a class here; the automatic loop never does, and the permission is for this one cycle (nothing is saved).
     pub async fn arca_sync_allowing_empty(&self, hub: &HubStore, now_ms: u64, allow_empty: &[Class]) -> anyhow::Result<ArcaSyncReport> {
         let _one_sync_at_a_time = self.sync_lock().await?;
@@ -1045,8 +1047,8 @@ impl SyncEngine {
                         report.secret_emptied = true;
                         roots.secret = None;
                     }
-                    // `config` has no root in this cycle, so `classes_emptied_since` never returns it.
-                    Class::Config => {}
+                    // `config` has no root in this cycle, so `classes_emptied_since` never returns it: if it ever does, stop, never ignore it.
+                    Class::Config => anyhow::bail!("the check of the emptied classes reported the config class, which this cycle does not sync"),
                     Class::Vault => {
                         report.vault_emptied = true;
                         if let Some(root) = roots.vault.take() {

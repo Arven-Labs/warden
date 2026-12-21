@@ -1383,10 +1383,12 @@ async fn a_tip_ahead_of_the_folder_with_the_logins_emptied_holds_the_cycle_back(
 
     std::fs::remove_dir(a.oauth.join("gitlab.json")).unwrap();
     std::fs::remove_file(a.oauth.join("github.json")).unwrap();
+    // A file that is not a login does not count as a login left (the scan of the logins leaves it out).
+    write_login(&a, "notes.txt", "not a login");
     let held = a.engine.arca_sync(&store_a, 7).await.expect("the cycle that holds back does not fail");
     assert_eq!((held.vault_emptied, held.secret_emptied, held.cycle_skipped), (false, true, true), "only the logins are emptied: {held:?}");
     assert_eq!((held.pulled, held.pushed, held.files_changed), (0, 0, 0));
-    assert!(logins(&a).is_empty(), "the logins folder of A stays as the person left it");
+    assert_eq!(logins(&a), map(&[("notes.txt", "not a login")]), "the logins folder of A stays as the person left it");
 }
 
 /// The same stop as above, but the person confirmed the removal of the logins: only that class is released.
@@ -1395,6 +1397,7 @@ async fn a_tip_ahead_of_the_folder_with_the_logins_emptied_goes_on_when_the_pers
     let hub = hub().await;
     let (a, key) = first_device("a-p208-logins-ok");
     write_login(&a, "github.json", "token a");
+    write(&a, "a.md", "old a");
     a.engine.arca_enable(false, 1).await.unwrap();
     let (store_a, store_b) = (hub.store("dev-a-p208-logins-ok"), hub.store("dev-b-p208-logins-ok"));
     a.engine.arca_sync(&store_a, 2).await.unwrap();
@@ -1404,12 +1407,21 @@ async fn a_tip_ahead_of_the_folder_with_the_logins_emptied_goes_on_when_the_pers
     write_login(&b, "gitlab.json", "token b");
     b.engine.arca_sync(&store_b, 5).await.unwrap();
     std::fs::create_dir(a.oauth.join("gitlab.json")).unwrap();
-    assert!(a.engine.arca_sync(&store_a, 6).await.is_err(), "premise: the cycle of A stopped at the apply");
+    let stopped = a.engine.arca_sync(&store_a, 6).await;
+    let error = stopped.as_ref().err().map(|e| format!("{e:?}")).unwrap_or_default();
+    assert!(error.contains("applying what other devices changed"), "premise: the cycle of A stopped at the apply: {error}");
     std::fs::remove_dir(a.oauth.join("gitlab.json")).unwrap();
     std::fs::remove_file(a.oauth.join("github.json")).unwrap();
+    std::fs::remove_file(a.vault.join("a.md")).unwrap();
 
-    let report = a.engine.arca_sync_allowing_empty(&store_a, 7, &[Class::Secret]).await.unwrap();
-    assert_eq!((report.vault_emptied, report.secret_emptied, report.cycle_skipped), (false, false, false), "{report:?}");
+    // The confirmation is per class: with only the logins confirmed, the emptied vault still holds the cycle back.
+    let held = a.engine.arca_sync_allowing_empty(&store_a, 7, &[Class::Secret]).await.unwrap();
+    assert_eq!((held.vault_emptied, held.secret_emptied, held.cycle_skipped), (true, false, true), "{held:?}");
+    assert!(logins(&a).is_empty(), "nothing was applied");
+
+    let report = a.engine.arca_sync_allowing_empty(&store_a, 8, &[Class::Vault, Class::Secret]).await.unwrap();
+    assert_eq!((report.vault_emptied, report.secret_emptied, report.cycle_skipped, report.snapshot_created), (false, false, false, false), "{report:?}");
+    assert_eq!(report.files_changed, 1, "the cycle applied what came from B: {report:?}");
     assert_eq!(logins(&a), map(&[("gitlab.json", "token b")]));
 }
 
