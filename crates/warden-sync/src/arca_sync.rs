@@ -1561,7 +1561,7 @@ async fn missing_parents(store: &DiskStore, keys: &EpochKeys) -> Result<Vec<[u8;
     for id in &listed {
         let Some(bytes) = verified_get(store, id).await? else { continue };
         let Ok(manifest) = Manifest::open(keys, &bytes) else { continue };
-        missing.extend(manifest.base_version.iter().chain(&manifest.merged_from).map(|parent| parent.0).filter(|parent| !present.contains(parent)));
+        missing.extend(manifest.merged_from.iter().map(|parent| parent.0).filter(|parent| !present.contains(parent)));
     }
     Ok(missing)
 }
