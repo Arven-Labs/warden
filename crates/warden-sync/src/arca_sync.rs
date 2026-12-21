@@ -1379,7 +1379,7 @@ async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &Obj
         [(Class::Vault, roots.vault.as_ref(), None), (Class::Secret, roots.secret.as_ref(), Some(is_login_file_name))];
     for (class, root, filter) in classes {
         let Some(root) = root else { continue };
-        if allow_empty.contains(&class) {
+        if !allow_empty.is_empty() {
             continue;
         }
         let had = manifest.files.iter().filter(|f| f.class == class && (class != Class::Secret || is_login_entry(f))).count();
