@@ -3235,7 +3235,7 @@ async fn a_hub_that_hides_a_manifest_in_the_middle_stops_the_swap_and_the_remove
     assert_eq!(left.key_epoch, epoch, "of the new epoch");
     assert_ne!(left.last_accepted, Hash32(head.hash), "the head is not seeded");
     let stopped = g.b.engine.arca_sync(&g.b_store, 21).await.expect_err("still on the old key");
-    assert!(format!("{stopped:#}").contains("switched this vault to a newer key"), "the cycle stops on the newer epoch: {stopped:#}");
+    assert!(format!("{stopped:#}").contains("newer key epoch"), "the cycle stops on the newer epoch: {stopped:#}");
     assert_eq!(files(&g.b.vault), b_files, "and the vault is still as it was");
 
     std::fs::write(&hidden, bytes).unwrap();
@@ -3290,6 +3290,23 @@ async fn an_unrelated_damaged_manifest_does_not_hide_that_one_is_missing() {
     std::fs::write(hidden.with_file_name(name.replace(&hex, &"aa".repeat(32))), b"junk").unwrap();
     std::fs::remove_file(&hidden).unwrap();
     assert!(g.b_store.list(ObjectKind::Manifest).await.unwrap().contains(&bait), "premise: the hub lists the bait");
+
+    let result = g.b.engine.arca_replace_key(&g.b_store, key, epoch, head, 20).await;
+
+    assert!(matches!(result, Err(KeySwapError::HistoryGap)), "{result:?}");
+}
+
+/// Two manifests missing, one damaged and one hidden: not every missing one is damaged, so it is told as a gap.
+#[tokio::test]
+async fn one_missing_manifest_hidden_among_damaged_ones_is_still_a_gap() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-gap-mixed").await;
+    let [added, _, later] = three_steps_on_a(&g).await;
+    write(&g.a, "fourth.md", "fourth");
+    g.a.engine.arca_sync(&g.a_store, 14).await.unwrap();
+    let (key, epoch, head) = handed_over(&g.a).await;
+    std::fs::write(hub_manifest_file(&hub, &added), b"not what the id says").unwrap();
+    std::fs::remove_file(hub_manifest_file(&hub, &later)).unwrap();
 
     let result = g.b.engine.arca_replace_key(&g.b_store, key, epoch, head, 20).await;
 

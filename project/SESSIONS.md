@@ -10,7 +10,7 @@
 
 - **Pedido**: levantamento e plano do P215; o `security-auditor`, lendo o plano, achou que a troca de chave aceitava um hub que esconde um manifest do meio. O dono escolheu consertar já, num PR próprio.
 - **Medição** (warden#669, fechado, run `50917174725`): a troca devolveu `Ok` e o arquivo apagado voltou nos dois aparelhos.
-- **Feito**: `missing_parents` (`arca_sync.rs`) depois do `pull` e antes do estado e da chave; `KeySwapError::HistoryGap` (CLI e desktop com texto próprio; celular no tipo `SwapIncomplete`); manifest corrompido ou ilegível no hub vira `Failed` com a causa.
+- **Feito**: `missing_parents` (`arca_sync.rs`) depois do `pull` e antes do estado e da chave; `KeySwapError::HistoryGap` (CLI e desktop com texto próprio; celular no tipo `SwapIncomplete`); quando todo manifest que falta está corrompido ou ilegível no hub, o erro é `Failed` com essa causa.
 - **Rodada vermelha** (run `50920839555`, `e8278ee`): 4 testes por asserção; o de histórico inteiro passou de primeira (caracterização). Os testes do manifest corrompido e do manifest-isca entraram depois da correção, sem rodada vermelha própria.
 - **Não verificado**: hub e aparelhos reais, Windows. O ciclo comum continua com o mesmo furo (P218). Limites no P219.
 
