@@ -1144,8 +1144,7 @@ impl SyncEngine {
                 }
                 Snapshot::Unchanged { skipped, .. } => skipped,
             };
-            report.vault_skipped = skipped_vault_files(&skipped);
-            report.secret_skipped = skipped_logins(skipped);
+            let _ = skipped;
         }
 
         let pushed = engine.push(hub).await.context("pushing to the hub")?;
