@@ -1133,7 +1133,7 @@ impl SyncEngine {
         // brought the removal of every file of ANOTHER class, the arca counts against that tip and does not refuse (nothing is left to
         // remove). What it can refuse here is a class that was not confirmed and got emptied on disk between the scan above and this
         // snapshot (a race): the cycle ends with that error and the next one takes the snapshot with its own floor (P206).
-        if confirmed_emptied {
+        if confirmed_emptied || !allow_empty.is_empty() {
             let snapshot = engine.snapshot_allowing_empty(&roots, now_ms, allow_empty).await.map_err(|e| engine_failure(e, "taking a snapshot of the vault after applying what other devices changed"))?;
             let skipped = match snapshot {
                 Snapshot::Created { id, skipped, .. } => {
