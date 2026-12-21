@@ -1035,7 +1035,7 @@ impl SyncEngine {
                 save_folder(&folder_path, &folder)?;
                 report.snapshot_created = true;
             }
-        } else if !heads.tips.is_empty() {
+        } else if heads.tips.len() == 1 {
             // P208: the tip is ahead of the folder, or there is more than one tip (a cycle stopped between the pull and the apply, or
             // between the pull and the merge), so no snapshot was taken and the arca's floor did not look at the folders. Look at
             // them here, against what the folder reflected, before anything moves. (No tip at all: nothing was ever stored, nothing to check.)
