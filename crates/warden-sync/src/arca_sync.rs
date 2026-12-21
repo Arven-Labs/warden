@@ -1078,7 +1078,7 @@ impl SyncEngine {
         // P209: a logins folder that is gone is the same hole. Its class has no root, so the apply would skip the logins and still move
         // `folder`, and old files put back later would undo what another device changed. Nothing moves until the folder is back or the
         // person stops syncing the logins.
-        if report.vault_emptied || report.secret_emptied || report.secret_folder_missing {
+        if report.vault_emptied || report.secret_emptied {
             report.cycle_skipped = true;
             return Ok(report);
         }
