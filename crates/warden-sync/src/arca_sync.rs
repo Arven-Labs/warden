@@ -1052,7 +1052,7 @@ impl SyncEngine {
                     Class::Vault => {
                         report.vault_emptied = true;
                         if let Some(root) = roots.vault.take() {
-                            report.vault_skipped = skipped_in_vault_folder(root).await;
+                            let _ = skipped_in_vault_folder(root).await;
                         }
                     }
                 }
