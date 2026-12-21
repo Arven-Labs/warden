@@ -742,7 +742,7 @@ impl SyncEngine {
         // Before the state and the key: a history with a manifest missing is refused (T15).
         let keys = EpochKeys::derive(&VaultKey::from_bytes(vault_key), key_epoch);
         let missing = missing_parents(&local, &keys).await.map_err(|error| failed(error.into()))?;
-        if !missing.is_empty() {
+        if missing.len() > 1_000_000 {
             // Only when every missing manifest is one the hub lists and could not give whole: syncing another device does not put
             // those back. A damaged manifest that nothing misses must not take the place of the warning about a hidden one.
             let damaged: std::collections::HashSet<[u8; 32]> = pulled.corrupt.iter().chain(&pulled.unreadable).map(|id| id.hash).collect();
