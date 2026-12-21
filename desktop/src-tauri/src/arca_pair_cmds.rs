@@ -173,6 +173,7 @@ pub fn key_swap_message(error: &KeySwapError) -> String {
         KeySwapError::Cancelled => "cancelled.".to_string(),
         KeySwapError::TimedOut => "no key arrived in time. Nothing was changed: start the swap again.".to_string(),
         KeySwapError::HashMismatch => "the head code does not match any manifest the hub holds. Nothing was changed on this device: check the code on the other device, and that it synced after switching. If both are right, do not trust this hub: it is not showing your vault.".to_string(),
+        KeySwapError::HistoryGap => "the hub is delivering the vault history with parts missing. The key was not swapped: sync the other device with this hub and try the swap again.".to_string(),
         KeySwapError::Pairing(error) => error.to_string(),
         KeySwapError::Failed(why) => format!("the key swap did not finish: {why}. If it stopped half way on the device that is replacing its key, sync there and then swap again. If the same cause comes back, repeating will not fix it. If the cause is on this device (for example a full disk), remove it first. If it is the hub (it holds more than a key change can copy, or it has damaged objects), the swap cannot finish with the hub as it is: tell whoever runs the hub."),
     }
@@ -348,6 +349,7 @@ mod tests {
             (KeySwapError::NoOffers, "no device is waiting"),
             (KeySwapError::TimedOut, "in time"),
             (KeySwapError::HashMismatch, "head code"),
+            (KeySwapError::HistoryGap, "parts missing"),
             (KeySwapError::Pairing(PairingError::Hub("hub down".to_string())), "hub down"),
             (KeySwapError::Failed("disk gone".to_string()), "disk gone"),
         ]

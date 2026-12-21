@@ -44,6 +44,8 @@ pub enum KeySwapError {
     TimedOut,
     /// The typed head code names no manifest the hub holds.
     HashMismatch,
+    /// The hub handed over a manifest without one of its parents (T15): the swap stopped before the state and the key were saved.
+    HistoryGap,
     Pairing(PairingError),
     /// Anything else (the hub, the disk). A swap that stopped half way is finished by running it again after a cycle.
     Failed(String),

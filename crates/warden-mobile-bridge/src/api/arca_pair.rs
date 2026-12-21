@@ -405,6 +405,8 @@ pub(crate) fn swap_failure_of(error: KeySwapError, has_key: bool) -> ArcaPairFai
         KeySwapError::NoOffers => simple(K::NoOffers, "no device is waiting for a key".into()),
         KeySwapError::TimedOut => simple(K::TimedOut, "no key arrived in time".into()),
         KeySwapError::HashMismatch => simple(K::HashMismatch, "the typed head code names no manifest the hub holds".into()),
+        // No kind of its own yet: a new one needs the Flutter bindings regenerated. `SwapIncomplete` also says to sync and swap again.
+        KeySwapError::HistoryGap => simple(K::SwapIncomplete, "the hub is delivering the vault history with parts missing".into()),
         // `Cancelled` is told apart before this is called (`last_of_swap`).
         KeySwapError::Cancelled => simple(K::Hub, "cancelled".into()),
         // The disk, the lock or a stop half way: the swap may have written something, so the screen says to sync and swap again

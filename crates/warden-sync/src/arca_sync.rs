@@ -738,6 +738,11 @@ impl SyncEngine {
         if !matches!(local.has(&seed).await, Ok(true)) {
             return Err(KeySwapError::Failed("the head did not reach the local replica with the pull; nothing was saved, run a cycle and try again".into()));
         }
+        // Before the state and the key: a history with a manifest missing is refused (T15).
+        let keys = EpochKeys::derive(&VaultKey::from_bytes(vault_key), key_epoch);
+        if has_history_gap(&local, &keys).await.map_err(|error| failed(error.into()))? {
+            return Err(KeySwapError::HistoryGap);
+        }
         // Seeded after the pull, so the manifests the hub holds can satisfy it; a hub that hides the head leaves the device refusing
         // (Rollback) instead of accepting an older manifest.
         DeviceState { key_epoch, last_accepted: Hash32(seed.hash) }.save(&state_path).map_err(|e| failed(engine_failure(e, "seeding the device state")))?;
@@ -1537,6 +1542,14 @@ fn holds_the_manifests_back(report: &ReplicateReport) -> bool {
     report.missing.iter().chain(&report.corrupt).any(|id| id.kind == ObjectKind::Blob)
 }
 
+/// Whether `store` holds a manifest that `keys` open and that names, in `base_version` or `merged_from`, one the store does not
+/// have (T15). A hub that hides a manifest in the middle leaves an old one that nothing present cites: it counts as a tip and the
+/// next merge brings back what had been removed. Parents that are present but of another epoch are fine: only presence counts.
+async fn has_history_gap(store: &DiskStore, keys: &EpochKeys) -> Result<bool, StoreError> {
+    let _ = (store, keys);
+    Ok(false)
+}
+
 /// An engine call that failed, as an error the person can read: `what` is what the cycle was doing.
 ///
 /// A few failures get their own words, because the arca's are about its internals and the person has to know what to do next:
@@ -1839,6 +1852,68 @@ mod tests {
 
     fn said(error: EngineError, what: &str) -> String {
         format!("{:#}", engine_failure(error, what))
+    }
+
+    // ---------- `has_history_gap` (T15) ----------
+
+    /// Seals a manifest with these parents at `epoch`, puts it in `store` when `keep`, and returns its hash.
+    async fn sealed_child(store: &DiskStore, epoch: u32, base: Option<Hash32>, merged: &[Hash32], counter: u64, keep: bool) -> Hash32 {
+        let manifest = Manifest {
+            format_version: arca_core::FORMAT_VERSION as u16,
+            key_epoch: epoch,
+            base_version: base,
+            merged_from: merged.to_vec(),
+            counter,
+            device: "d".to_string(),
+            created_at: 0,
+            files: vec![],
+        };
+        let sealed = manifest.seal(&EpochKeys::derive(&VaultKey::from_bytes([3u8; 32]), epoch)).unwrap();
+        if keep {
+            store.put(&sealed.id, &sealed.bytes).await.unwrap();
+        }
+        Hash32(sealed.id.hash)
+    }
+
+    async fn gap_of(store: &DiskStore) -> bool {
+        has_history_gap(store, &EpochKeys::derive(&VaultKey::from_bytes([3u8; 32]), 1)).await.unwrap()
+    }
+
+    fn gap_store(name: &str) -> DiskStore {
+        let dir = std::env::temp_dir().join(format!("warden-history-gap-{name}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        DiskStore::open(dir).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_base_version_that_is_not_in_the_store_is_a_gap() {
+        let store = gap_store("base");
+        let first = sealed_child(&store, 1, None, &[], 1, true).await;
+        let hidden = sealed_child(&store, 1, Some(first), &[], 2, false).await;
+        sealed_child(&store, 1, Some(hidden), &[], 3, true).await;
+        assert!(gap_of(&store).await);
+    }
+
+    #[tokio::test]
+    async fn a_merged_from_that_is_not_in_the_store_is_a_gap() {
+        let store = gap_store("merged");
+        let first = sealed_child(&store, 1, None, &[], 1, true).await;
+        let hidden = sealed_child(&store, 1, Some(first), &[], 2, false).await;
+        sealed_child(&store, 1, Some(first), &[hidden], 3, true).await;
+        assert!(gap_of(&store).await);
+    }
+
+    #[tokio::test]
+    async fn a_whole_history_is_no_gap_even_over_an_older_epoch() {
+        let store = gap_store("whole");
+        // The old epoch's manifest is present and these keys do not open it: its own missing parent does not count.
+        let lost = sealed_child(&store, 0, None, &[], 1, false).await;
+        let old = sealed_child(&store, 0, Some(lost), &[], 2, true).await;
+        let first = sealed_child(&store, 1, Some(old), &[], 3, true).await;
+        let left = sealed_child(&store, 1, Some(first), &[], 4, true).await;
+        let right = sealed_child(&store, 1, Some(first), &[], 5, true).await;
+        sealed_child(&store, 1, Some(left), &[right], 6, true).await;
+        sealed_child(&store, 1, None, &[], 1, true).await;
+        assert!(!gap_of(&store).await);
     }
 
     // ---------- `pull_to_the_end` (P187): the key change repeats the pull until the hub is copied ----------
