@@ -6,7 +6,8 @@
 //! stops between `merge` and `apply` (a refused apply, a crash) the tip is ahead of the folder, and a snapshot taken then would
 //! record the files the folder has not received yet as deleted, and push that deletion to every device. So the manifest the folder
 //! reflects is kept in `arca_folder.json`, and a cycle that finds the tip ahead of it (or more than one tip) finishes that apply
-//! first and takes no snapshot.
+//! first and takes no snapshot. Since no snapshot means no floor of the arca, that cycle checks by itself that a class is not emptied
+//! compared with what the folder reflected, and holds back like the P206 if it is (`classes_emptied_since`, P208).
 
 use std::path::Path;
 use std::time::Duration;
@@ -259,7 +260,7 @@ pub struct ArcaSyncReport {
     /// the whole vault leaves the cycle, the list comes from a separate scan, and the tip keeps the previous version of those files
     /// (the arca carries the classes that are off), so nothing is removed from the other devices in that case (read in `engine.rs`
     /// `build_snapshot`, `carried`; not measured). It is empty when the cycle took no snapshot (the tip differs from the folder), so
-    /// empty is not "nothing skipped" (P184). The list is complete: the screens show the first `VAULT_SKIPPED_SHOWN`
+    /// empty is not "nothing skipped" (P184); the one exception is the vault held back by P208 (below), which lists what a scan leaves out. The list is complete: the screens show the first `VAULT_SKIPPED_SHOWN`
     /// (`vault_skipped_shown`). The separate scan only repeats the arca's `scan` phase, not the skips of the later read (a file that
     /// disappears or changes between the scan and the read).
     pub vault_skipped: Vec<SkippedVaultFile>,
@@ -277,7 +278,10 @@ pub struct ArcaSyncReport {
     pub secret_folder_missing: bool,
     /// No file of the vault was accepted on this computer (each is gone or was skipped): the arca refuses a snapshot that empties a whole class (arca#80), so the
     /// whole cycle ended after the snapshot (nothing pulled, applied or sent, for any class: P206) until the files are back or the
-    /// person confirms the removal (`arca_sync_allowing_empty`), which sends it to the group.
+    /// person confirms the removal (`arca_sync_allowing_empty`), which sends it to the group. When the cycle took no snapshot because
+    /// the tip is ahead of the folder or there are several tips (P208), the same test is made against the manifest the folder
+    /// reflected, and the confirmation lets that cycle apply what came from the other devices; it publishes nothing then, and the
+    /// removal is sent by the snapshot of a later cycle, which may ask again.
     pub vault_emptied: bool,
     /// Same for the logins: the folder exists but has no login left that this device would apply (the arca counts only those).
     pub secret_emptied: bool,
@@ -1029,9 +1033,10 @@ impl SyncEngine {
                 save_folder(&folder_path, &folder)?;
                 report.snapshot_created = true;
             }
-        } else if heads.tips.len() == 1 {
-            // P208: the tip is ahead of the folder (a cycle stopped between the pull and the apply), so no snapshot was taken and the
-            // arca's floor did not look at the folders. Look at them here, against what the folder reflected, before anything moves.
+        } else if !heads.tips.is_empty() {
+            // P208: the tip is ahead of the folder, or there is more than one tip (a cycle stopped between the pull and the apply, or
+            // between the pull and the merge), so no snapshot was taken and the arca's floor did not look at the folders. Look at
+            // them here, against what the folder reflected, before anything moves. (No tip at all: nothing was ever stored, nothing to check.)
             let store = DiskStore::open(store_path_for(&self.manifest_path))?;
             let keys = epoch_keys(&self.load_secrets()?);
             for class in classes_emptied_since(&store, &keys, &folder, &roots, allow_empty).await? {
@@ -1040,7 +1045,9 @@ impl SyncEngine {
                         report.secret_emptied = true;
                         roots.secret = None;
                     }
-                    _ => {
+                    // `config` has no root in this cycle, so `classes_emptied_since` never returns it.
+                    Class::Config => {}
+                    Class::Vault => {
                         report.vault_emptied = true;
                         if let Some(root) = roots.vault.take() {
                             report.vault_skipped = skipped_in_vault_folder(root).await;
