@@ -1546,7 +1546,15 @@ fn holds_the_manifests_back(report: &ReplicateReport) -> bool {
 /// have (T15). A hub that hides a manifest in the middle leaves an old one that nothing present cites: it counts as a tip and the
 /// next merge brings back what had been removed. Parents that are present but of another epoch are fine: only presence counts.
 async fn has_history_gap(store: &DiskStore, keys: &EpochKeys) -> Result<bool, StoreError> {
-    let _ = (store, keys);
+    let listed = store.list(ObjectKind::Manifest).await?;
+    let present: std::collections::HashSet<[u8; 32]> = listed.iter().map(|id| id.hash).collect();
+    for id in &listed {
+        let Some(bytes) = verified_get(store, id).await? else { continue };
+        let Ok(manifest) = Manifest::open(keys, &bytes) else { continue };
+        if manifest.base_version.iter().chain(&manifest.merged_from).any(|parent| !present.contains(&parent.0)) {
+            return Ok(true);
+        }
+    }
     Ok(false)
 }
 
