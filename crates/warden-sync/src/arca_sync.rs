@@ -741,6 +741,9 @@ impl SyncEngine {
         }
         // Before the state and the key: a history with a manifest missing is refused (T15).
         let keys = EpochKeys::derive(&VaultKey::from_bytes(vault_key), key_epoch);
+        // Seeded after the pull, so the manifests the hub holds can satisfy it; a hub that hides the head leaves the device refusing
+        // (Rollback) instead of accepting an older manifest.
+        DeviceState { key_epoch, last_accepted: Hash32(seed.hash) }.save(&state_path).map_err(|e| failed(engine_failure(e, "seeding the device state")))?;
         let missing = missing_parents(&local, &keys).await.map_err(|error| failed(error.into()))?;
         if !missing.is_empty() {
             // Only when every missing manifest is one the hub lists and could not give whole: syncing another device does not put
@@ -751,9 +754,6 @@ impl SyncEngine {
             }
             return Err(KeySwapError::HistoryGap);
         }
-        // Seeded after the pull, so the manifests the hub holds can satisfy it; a hub that hides the head leaves the device refusing
-        // (Rollback) instead of accepting an older manifest.
-        DeviceState { key_epoch, last_accepted: Hash32(seed.hash) }.save(&state_path).map_err(|e| failed(engine_failure(e, "seeding the device state")))?;
         crate::manifest::save_secrets(&self.secrets_path, &new).map_err(failed)
     }
 
