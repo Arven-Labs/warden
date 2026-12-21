@@ -1050,7 +1050,9 @@ impl SyncEngine {
             for class in classes_emptied_since(&store, &keys, &folder, &roots).await? {
                 // The person confirmed this class: the cycle goes on with its root, and takes the snapshot after the apply (P213).
                 if allow_empty.contains(&class) {
-                    confirmed_emptied = true;
+                    if class == Class::Vault {
+                        confirmed_emptied = true;
+                    }
                     continue;
                 }
                 match class {
