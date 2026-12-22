@@ -871,7 +871,7 @@ impl SyncEngine {
         let bytes = verified_get(&store, tip).await?.context("the group's manifest is not in the local storage")?;
         let manifest = Manifest::open(&epoch_keys(&self.load_secrets()?), &bytes)?;
         let mut names = Vec::new();
-        for entry in manifest.files.iter().filter(|f| f.class == Class::Secret && is_login_entry(f)) {
+        for entry in manifest.files.iter().filter(|f| f.class != Class::Config && is_login_entry(f)) {
             let path = dir.join(&entry.path);
             let Ok(found) = std::fs::symlink_metadata(&path) else { continue };
             // The size first: only a file as small as the group's is read.
