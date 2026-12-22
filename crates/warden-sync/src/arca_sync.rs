@@ -1302,17 +1302,18 @@ impl SyncEngine {
         // P218: what the hub delivered with a parent missing is left out, and the cycle goes on with the rest. It ends in the error
         // below only after the push, so a gap never holds back what this device has to send.
         let absent = self.drop_incomplete_manifests(&keys).await?;
-        match anchored {
-            Some((_, Some(why))) => {
-                // A newer key is told first: it is what has to be done before anything else.
-                let heads = engine.heads().await;
-                return Err(match heads {
-                    Err(error @ EngineError::NeedsNewKey { .. }) => heads_failure(error),
-                    _ => why.into(),
-                });
+        if let Some((anchor, why)) = anchored {
+            if why.is_none() {
+                self.take_the_anchor(&store, &keys, anchor).await?;
             }
-            Some((anchor, None)) => self.take_the_anchor(&store, &keys, anchor).await?,
-            None => {}
+            // A newer key is told first: it is what has to be done before anything else. Told here, the merge below would word it
+            // as pairing again, which a device that has a key cannot do.
+            if let Err(error @ EngineError::NeedsNewKey { .. }) = engine.heads().await {
+                return Err(heads_failure(error));
+            }
+            if let Some(why) = why {
+                return Err(why.into());
+            }
         }
 
         // The folder has to exist (and be private) before the first merge: the arca saves the losers of config and secret conflicts
@@ -2136,7 +2137,7 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
     }
 }
 
-/// What a failed `heads` says (the start of a cycle and of `arca_accept_logins`). Its `NeedsNewKey` has two origins the error does not
+/// What a failed `heads` says (the start of a cycle and of `arca_accept_logins`, and the cycle that checks the pairing anchor). Its `NeedsNewKey` has two origins the error does not
 /// tell apart: a manifest of a newer key in this device's store (a change of key started here, or a key swap, that stopped before the
 /// key was saved), or only an epoch the pull noted when another device changed the key (`<state>.foreign`, the object is not stored),
 /// which is what a device left behind reads from its second cycle on. So the one text holds for both, and says the notice is not
