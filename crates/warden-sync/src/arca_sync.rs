@@ -1111,7 +1111,7 @@ impl SyncEngine {
         self.drop_incomplete_manifests(&keys).await?;
 
         // A snapshot builds on the tip. Only take one when the tip is what the folder reflects.
-        let heads = engine.heads().await.map_err(heads_failure)?;
+        let heads = engine.heads().await?;
         if !heads.rejected.is_empty() {
             anyhow::bail!("{} manifests in the local arca storage cannot be read; refusing to build on them", heads.rejected.len());
         }
