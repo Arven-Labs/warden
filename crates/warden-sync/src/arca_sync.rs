@@ -1295,7 +1295,7 @@ impl SyncEngine {
         let anchored = match anchor {
             Some(anchor) => {
                 let history = history_of(&store, &keys, anchor.last_accepted.0).await?;
-                Some((anchor, anchor_verdict(&history, anchor.last_accepted.0, &pulled)))
+                Some((anchor, anchor_verdict(&history, anchor.last_accepted.0, &pulled).filter(|why| *why == AnchorError::Damaged)))
             }
             None => None,
         };
