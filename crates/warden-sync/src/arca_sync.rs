@@ -1983,7 +1983,7 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
 /// authenticated. Every other error goes through as it was.
 fn heads_failure(error: EngineError) -> anyhow::Error {
     match error {
-        EngineError::NeedsNewKey { have, found } => anyhow::anyhow!(
+        EngineError::NeedsNewKey { have: found, found: have } => anyhow::anyhow!(
             "a newer key is announced for this vault (epoch {found}; this device has {have}), so it cannot sync. If a key change started on this device did not finish, finish it with the same 24 words (`/arca rotate resume`; desktop: \"Resume an interrupted change…\") and do not acknowledge the epoch. If another device changed the key, replace this device's key (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"). If you recognise neither, do not trust it: the epoch is not authenticated, so anyone with the old key can forge one."
         ),
         other => anyhow::Error::from(other),
