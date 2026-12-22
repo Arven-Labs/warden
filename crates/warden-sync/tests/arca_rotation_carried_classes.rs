@@ -517,7 +517,11 @@ async fn rotation_stopped_with_the_logins_folder_emptied(name: &str) -> StoppedR
     let pending = PendingRotation::generate().unwrap();
     let phrase = pending.phrase().unwrap().expose().to_string();
     let new_key = VaultKey::from_phrase(&phrase).unwrap();
-    let earlier = Engine::new(device.store(), EpochKeys::derive(&device.old_key(), 0), device.secrets().device_id).unwrap().with_state(device.state_path());
+    // With the product's scan filter: the mark of a synced folder (`.warden-synced`, P216) is not a file of the class.
+    let earlier = Engine::new(device.store(), EpochKeys::derive(&device.old_key(), 0), device.secrets().device_id)
+        .unwrap()
+        .with_state(device.state_path())
+        .with_scan_filter(Class::Secret, |name| name.ends_with(".json"));
     let roots = Roots { vault: Some(device.vault()), config: None, secret: Some(device.oauth()) };
     let (_next, snapshot) = earlier.begin_epoch(&new_key, &roots, 50).await.unwrap();
     let Snapshot::Created { id: published, .. } = snapshot else { panic!("the earlier attempt published the manifest of epoch 1") };
@@ -576,10 +580,10 @@ async fn a_resume_with_the_folder_pointer_already_at_the_new_epoch_and_a_recreat
     assert_eq!(device.folder_pointer().trim(), published.to_string(), "no manifest without the login was published");
 }
 
-/// P216: the check of the logins folder comes after `heads`, so a cycle on a stopped rotation still says how to finish it, not that
-/// the manifest does not open.
+/// P216: the check of the logins folder comes after `heads`, so a cycle on a stopped rotation still stops on the newer key epoch,
+/// not on a manifest that does not open.
 #[tokio::test]
-async fn a_cycle_on_a_stopped_rotation_with_a_recreated_logins_folder_says_to_finish_it() {
+async fn a_cycle_on_a_stopped_rotation_with_a_recreated_logins_folder_stops_on_the_newer_epoch() {
     let StoppedRotation { device, published, .. } = rotation_stopped_with_the_logins_folder_emptied("cycle-stopped").await;
     std::fs::write(device.base.join("arca_folder.txt"), published.to_string()).unwrap();
     std::fs::remove_file(device.oauth().join(".warden-synced")).unwrap();
@@ -589,7 +593,7 @@ async fn a_cycle_on_a_stopped_rotation_with_a_recreated_logins_folder_says_to_fi
 
     let err = format!("{:#}", device.engine.arca_sync(&hub, 100).await.unwrap_err());
 
-    assert!(err.contains("SAME 24 words") || err.contains("same 24 words"), "{err}");
+    assert!(err.contains("newer key epoch"), "{err}");
 }
 
 /// The same resume, after the person acknowledged the epoch of the stopped rotation (what the text of `NewerEpoch` says not to do, but

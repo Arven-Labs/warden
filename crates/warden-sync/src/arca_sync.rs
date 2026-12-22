@@ -1028,8 +1028,8 @@ impl SyncEngine {
         if !heads.rejected.is_empty() {
             anyhow::bail!("{} manifests in the local arca storage cannot be read; refusing to build on them", heads.rejected.len());
         }
-        // P216: after the recovery above, which may be what puts a login back, and after `heads`, whose refusals say what to do. With
-        // no tip at all nothing was ever stored here, so there is nothing to check, and the folder is not marked either.
+        // P216: after the recovery above, which may be what puts a login back, and after `heads`, so that a newer key epoch is what
+        // the cycle stops on. With no tip at all there is nothing to check against, and the folder is not marked either.
         let logins_checked = !heads.tips.is_empty();
         if let (true, Some(logins)) = (logins_checked, roots.secret.clone()) {
             let store = DiskStore::open(store_path_for(&self.manifest_path))?;
