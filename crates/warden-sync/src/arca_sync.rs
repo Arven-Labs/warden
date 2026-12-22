@@ -880,6 +880,7 @@ impl SyncEngine {
                 || std::fs::read(&path).is_ok_and(|bytes| sha2::Sha256::digest(bytes).as_slice() != entry.sha256.0);
             if differs {
                 names.push(display_name(entry.path.strip_suffix(".json").unwrap_or(&entry.path)));
+                break;
             }
         }
         Ok(names)
