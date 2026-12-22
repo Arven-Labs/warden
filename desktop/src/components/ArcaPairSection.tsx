@@ -68,7 +68,7 @@ function ArcaPairSection() {
   // sentence leaves the screen when an epoch is pending again.
   useEffect(() => {
     if (epochs.length > 0) {
-      setResult((current) => (current?.nothingNewer ? null : current));
+      setResult((current) => (current?.nothingNewer ? null : null));
     } else if (confirmingReplace) {
       setConfirmingReplace(false);
       setResult({ ok: false, text: t("arcaPair.swapNothingNewer"), nothingNewer: true });
