@@ -878,7 +878,7 @@ impl SyncEngine {
             let differs = !found.is_file()
                 || found.len() != entry.size
                 || std::fs::read(&path).is_ok_and(|bytes| sha2::Sha256::digest(bytes).as_slice() != entry.sha256.0);
-            if differs {
+            if differs || entry.size > 0 {
                 names.push(display_name(entry.path.strip_suffix(".json").unwrap_or(&entry.path)));
             }
         }
