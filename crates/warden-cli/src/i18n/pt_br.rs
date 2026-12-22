@@ -378,7 +378,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("arca.swap_granted_ok", "chave entregue. O outro dispositivo ainda precisa conferir a impressão e o código do head."),
     ("arca.swap_stored_ok", "chave trocada neste dispositivo. Rode /arca para conferir que nada ficou pendente e depois /arca sync."),
     ("arca.swap_needs_mode", "este cofre não está em modo arca: não há chave para entregar nem para trocar (o /arca on liga o modo; um computador sem chave ainda pega uma com /arca pair offer)"),
-    ("arca.swap_nothing_newer", "nenhuma época de chave mais nova está pendente neste dispositivo, então não há para o que trocar. Se o outro dispositivo trocou a chave há pouco, rode /arca sync aqui primeiro. Um aviso que você já reconheceu não é oferecido de novo; se o outro dispositivo publicar de novo com a chave nova, o próximo /arca sync o oferece outra vez. O /arca mostra o que está pendente."),
+    ("arca.swap_nothing_newer", "nenhuma época de chave mais nova está pendente neste dispositivo, então não há para o que trocar. Um aviso que você já reconheceu não é oferecido de novo; se o outro dispositivo publicar de novo com a chave nova, o próximo /arca sync o oferece outra vez. O /arca mostra o que está pendente."),
     ("arca.swap_not_newer", "a chave que chegou não é mais nova que a deste dispositivo: nada foi alterado. Confira se o outro dispositivo trocou mesmo para uma chave nova."),
     ("arca.swap_no_key", "este dispositivo não tem chave ou não tem um manifest aceito para entregar ({message}). Nada foi alterado."),
     ("arca.swap_no_offers", "nenhum dispositivo está esperando uma chave: rode /arca swap offer no dispositivo que está trocando a chave e tente de novo."),
