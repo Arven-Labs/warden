@@ -4477,7 +4477,7 @@ async fn a_newer_key_is_told_before_the_anchor_and_the_swap_ends_it() {
     hide(&hub, &g.removed);
 
     let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the key changed"));
-    assert!(why.contains("another device switched this vault to a newer key"), "{why}");
+    assert!(why.contains("a newer key is announced for this vault") && why.contains("/arca swap offer"), "{why}");
     assert!(files(&g.b.vault).is_empty(), "nothing was applied");
 
     let (key, epoch, seed) = handed_over(&g.a).await;

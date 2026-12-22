@@ -1307,7 +1307,7 @@ impl SyncEngine {
                 // A newer key is told first: it is what has to be done before anything else.
                 let heads = engine.heads().await;
                 return Err(match heads {
-                    Err(error @ EngineError::NeedsNewKey { .. }) => engine_failure(error, "checking the version from the pairing"),
+                    Err(error @ EngineError::NeedsNewKey { .. }) => heads_failure(error),
                     _ => why.into(),
                 });
             }
