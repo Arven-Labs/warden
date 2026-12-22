@@ -50,7 +50,7 @@ function ArcaPairSection() {
         return invoke<PendingEpoch[] | null>("arca_epochs_pending").then((items) => setEpochs(items ?? []));
       })
       // A failed question keeps what the screen had: an emptied list would claim there is nothing newer without having looked.
-      .catch(() => {});
+      .catch(() => setEpochs([]));
   }
 
   // The Arca mode section is who learns about a newer epoch (a cycle, a sync, the mode turned on, an acknowledgement), and hands over
