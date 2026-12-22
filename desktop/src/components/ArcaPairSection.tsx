@@ -57,7 +57,6 @@ function ArcaPairSection() {
   // the list it read: asking again here would queue behind a sync cycle and could show something else meanwhile.
   useEffect(() => {
     const onLoaded = (event: Event) => {
-      setModeOn(true);
       setEpochs((event as CustomEvent<PendingEpoch[]>).detail);
     };
     window.addEventListener("arca-epochs-loaded", onLoaded);
