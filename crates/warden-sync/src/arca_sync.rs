@@ -2003,7 +2003,7 @@ async fn history_of(store: &DiskStore, keys: &EpochKeys, from: [u8; 32]) -> Resu
 /// Why the anchored history cannot be taken, or `None` when it is whole. "Damaged" only when nothing is missing for another reason:
 /// the hub lists every absent one and could not give it whole.
 fn anchor_verdict(history: &History, anchor: [u8; 32], pulled: &ReplicateReport) -> Option<AnchorError> {
-    if history.absent.is_empty() && !history.unopened {
+    if history.absent.is_empty() && !(history.unopened && anchor == [0u8; 32]) {
         return None;
     }
     let damaged: HashSet<[u8; 32]> = [&pulled.missing, &pulled.corrupt, &pulled.unreadable, &pulled.malformed].into_iter().flatten().map(|id| id.hash).collect();
