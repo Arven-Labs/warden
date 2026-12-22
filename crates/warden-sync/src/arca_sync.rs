@@ -521,7 +521,7 @@ impl SyncEngine {
         save_folder(&folder_path_for(&self.manifest_path), &folder)?;
         save_mode(&mode_path_for(&self.manifest_path), &ArcaMode { version: 1, enabled_at_ms: now_ms, hub_id: None, secret_accepted: sync_logins })?;
         if let Some(logins) = &roots.secret {
-            mark_logins_synced(logins);
+            let _ = logins;
         }
         Ok(())
     }
