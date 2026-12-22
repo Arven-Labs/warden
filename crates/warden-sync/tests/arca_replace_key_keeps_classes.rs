@@ -255,8 +255,11 @@ impl Device {
         Device::files_in(self.vault())
     }
 
+    /// Without the mark of a synced folder (`.warden-synced`, P216), which is not a login.
     fn logins(&self) -> BTreeMap<String, String> {
-        Device::files_in(self.logins_dir())
+        let mut found = Device::files_in(self.logins_dir());
+        found.remove(".warden-synced");
+        found
     }
 
     /// The name of everything under `base` (folders end in `/`), sorted.

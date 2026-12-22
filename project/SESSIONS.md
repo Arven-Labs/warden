@@ -6,6 +6,19 @@
 
 ---
 
+### 2026-12-21 (5) — P216: pasta de logins recriada não remove os logins dos outros (warden#684, este PR)
+
+- **Pedido**: "pode seguir" (reproduzir o P216). Plano em plan mode, aprovado pelo ExitPlanMode (confirmação §4). Decisões do dono por pergunta: marca dentro da pasta; o aviso diz que "faltam nela logins que este computador já tinha sincronizado" e traz a saída quando o aceite recusa; a frase da recusa vale para qualquer login daqui diferente do do grupo (não só reconectado).
+- **Reprodução**: run `50931882710` (`c146c34`): os 7 testes previstos caíram. Os testes acrescentados depois não têm rodada vermelha (caracterização ou provados por mutação).
+- **Feito**: arquivo vazio `.warden-synced` na pasta. Sem ele, o ciclo e a troca de chave comparam a pasta com o manifest que ela reflete (`check_logins_folder`): com algum login e sem algum sincronizado, ela vale como ausente (ciclo) ou fica fora da troca (os logins do grupo são levados). Ligar o modo, aceitar e o ciclo gravam a marca; `secret_emptied` a apaga. Textos no desktop e no CLI.
+- **CI**: `68cdb9b` vermelho por 3 testes (a fixture de rotação não usava o filtro de nomes do produto; um texto esperado errado); `4878318` verde (`50941188608` CI, `50941188691` Desktop E2E). Depois disso entrou o merge da `main` com o #674, sem conflito; o CI do head final está no PR.
+- **Revisão**: `security-auditor` (plano, diff e dois deltas) e `adversarial-reviewer` (diff e dois deltas), relatórios literais em `scratchpad/p216/`; sem crítico.
+- **Mutações (9, #685 a #693, base `4878318`, antes do merge com a `main`; o #674 mexe na troca de chave do pareamento, não nas linhas mutadas)**: as 9 caíram nos testes previstos. M1 ciclo não segura a pasta recriada (7); M2 ligar não marca (os 2 previstos e mais 2, causa dos extras não lida); M3 aceitar não marca (1); M4 ciclo não marca (1; o job do APK também falhou, não li); M5 `secret_emptied` não apaga (1); M6 rotação sem a regra (2); M7 marca entra em `secret_skipped` (8); M8 rotação sem a 2ª chave (1); M9 marca sem checagem (1).
+- **Não verificado**: nada compilado na VM; a sequência parar, sincronizar e aceitar não foi vista na tela; os limites do P220 são leitura; Windows, macOS e celular.
+- **Próximo (fonte: P220, escrito nesta sessão)**: não li outro item; decidir pelo PENDING.
+
+---
+
 ### 2026-12-21 (4) — T15: a troca de chave recusa um histórico com manifest faltando (warden#674, este PR)
 
 - **Pedido**: levantamento e plano do P215; o `security-auditor`, lendo o plano, achou que a troca de chave aceitava um hub que esconde um manifest do meio. O dono escolheu consertar já, num PR próprio.
