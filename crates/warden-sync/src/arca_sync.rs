@@ -33,7 +33,7 @@ use arca_core::scan::Skipped;
 
 use crate::arca_key_swap::KeySwapError;
 use crate::arca_mode::{
-    conflicts_dir_for, folder_path_for, incomplete_path_for, load_mode, load_verify_state, mode_path_for, save_mode, save_verify_state, state_path_for, store_path_for, verify_state_path_for, ArcaMode, ArcaVerifyState,
+    anchor_path_for, conflicts_dir_for, folder_path_for, incomplete_path_for, load_mode, load_verify_state, mode_path_for, save_mode, save_verify_state, state_path_for, store_path_for, verify_state_path_for, AnchorError, ArcaMode, ArcaVerifyState,
 };
 use crate::manifest::{close_to_owner, create_private_dir, write_atomic};
 use crate::oauth::is_login_file_name;
@@ -555,6 +555,7 @@ impl SyncEngine {
         let Some(mode) = load_mode(&mode_path_for(&self.manifest_path)).map_err(open_refusal)? else {
             return Err(RotationError::NotInArcaMode.into());
         };
+        self.ensure_no_pending_anchor().map_err(|why| RotationFailure::refused(Remedy::SyncFirst, why.to_string()))?;
         // The engine is opened WITHOUT creating the vault folder: `arca_engine_with` would turn "folder gone" into "folder empty"
         // before the check below, and a refusal would leave a folder the person never had here.
         let secrets = self.load_secrets().map_err(open_refusal)?;
@@ -677,6 +678,7 @@ impl SyncEngine {
         if load_mode(&mode_path_for(&self.manifest_path)).map_err(failed)?.is_none() {
             return Err(KeySwapError::NotInArcaMode);
         }
+        self.ensure_no_pending_anchor().map_err(|why| KeySwapError::NoKey(why.to_string()))?;
         let secrets = self.load_secrets().map_err(failed)?;
         match DeviceState::load(&state_path_for(&self.manifest_path)) {
             // A head of an earlier epoch than the key being handed over would be refused by the device that takes it.
@@ -784,7 +786,11 @@ impl SyncEngine {
         // Seeded after the pull, so the manifests the hub holds can satisfy it; a hub that hides the head leaves the device refusing
         // (Rollback) instead of accepting an older manifest.
         DeviceState { key_epoch, last_accepted: Hash32(seed.hash) }.save(&state_path).map_err(|e| failed(engine_failure(e, "seeding the device state")))?;
-        crate::manifest::save_secrets(&self.secrets_path, &new).map_err(failed)
+        crate::manifest::save_secrets(&self.secrets_path, &new).map_err(failed)?;
+        // P215: the head the person just confirmed takes the place of the one from the pairing. The swap is done at this point, so a
+        // failure here is not one: an anchor of the old key is removed by the next cycle.
+        let _ = remove_if_there(&anchor_path_for(&self.manifest_path), false);
+        Ok(())
     }
 
     /// What every entry point does to turn the mode on (ADR 0012, step a): needs the vault key and no Send waiting for the phone,
@@ -828,6 +834,7 @@ impl SyncEngine {
             anyhow::bail!("this vault is not in arca mode: turn it on first");
         };
         anyhow::ensure!(self.oauth_dir.is_some(), "this computer has no MCP logins folder to sync");
+        self.ensure_no_pending_anchor()?;
         let (engine, roots) = self.arca_engine(true, true)?;
         // P218: before the tips are read, so a leftover without its parents is neither applied nor counted as a second version.
         self.drop_incomplete_manifests(&epoch_keys(&self.load_secrets()?)).await?;
@@ -1052,6 +1059,53 @@ impl SyncEngine {
         swept_or_zero(result)
     }
 
+    /// The pairing anchor still to be checked, if any (P215). One of an earlier key has nothing left to say and is removed; one of a
+    /// later key, or one that cannot be read, is refused.
+    fn pairing_anchor(&self, key_epoch: u32) -> anyhow::Result<Option<DeviceState>> {
+        let path = anchor_path_for(&self.manifest_path);
+        let anchor = match DeviceState::load(&path) {
+            Ok(Some(anchor)) => anchor,
+            Ok(None) => return Ok(None),
+            Err(EngineError::CorruptState) => return Err(AnchorError::BrokenRecord.into()),
+            // A read that fails now may work later: the cycle stops, but the person is not told to pair again.
+            Err(error) => return Err(engine_failure(error, "reading the pairing record")),
+        };
+        if anchor.key_epoch > key_epoch {
+            return Err(AnchorError::BrokenRecord.into());
+        }
+        if anchor.key_epoch < key_epoch {
+            remove_if_there(&path, false)?;
+            return Ok(None);
+        }
+        Ok(Some(anchor))
+    }
+
+    /// The anchored history is whole: it becomes this device's anti-rollback state, unless that is already past it, and the anchor
+    /// goes. Both before the merge, so that a failure here leaves nothing merged.
+    async fn take_the_anchor(&self, store: &DiskStore, keys: &EpochKeys, anchor: DeviceState) -> anyhow::Result<()> {
+        let path = state_path_for(&self.manifest_path);
+        let failed = |e| engine_failure(e, "keeping the version from the pairing");
+        let past = match DeviceState::load(&path).map_err(failed)? {
+            Some(state) if state.key_epoch == anchor.key_epoch => history_of(store, keys, state.last_accepted.0).await?.reached.contains(&anchor.last_accepted.0),
+            _ => false,
+        };
+        if !past {
+            anchor.save(&path).map_err(failed)?;
+        }
+        remove_if_there(&anchor_path_for(&self.manifest_path), false)
+    }
+
+    /// P215: moves out of the replica what is not under this device's own history (what the folder reflects and the anti-rollback
+    /// head), so that a snapshot can still be taken. Call it with the `sync_lock` held and only while the anchor is pending.
+    async fn keep_only_own_history(&self, keys: &EpochKeys, folder: &ObjectId) -> anyhow::Result<()> {
+        let mut own = vec![folder.hash];
+        if let Some(state) = DeviceState::load(&state_path_for(&self.manifest_path)).map_err(|e| engine_failure(e, "reading this device's sync state"))? {
+            own.push(state.last_accepted.0);
+        }
+        let store = DiskStore::open(store_path_for(&self.manifest_path))?;
+        set_aside_all_but(&store, &incomplete_path_for(&self.manifest_path), keys, &own).await.context("setting aside what the hub delivered")
+    }
+
     /// `drop_incomplete` on this device's replica, with what the folder reflects and the anti-rollback head as what was accepted. Call
     /// it with the `sync_lock` held. Without a readable folder pointer nothing is moved: what was accepted cannot be told.
     async fn drop_incomplete_manifests(&self, keys: &EpochKeys) -> anyhow::Result<Vec<[u8; 32]>> {
@@ -1089,6 +1143,8 @@ impl SyncEngine {
         let Some(mode) = load_mode(&mode_path_for(&self.manifest_path))? else {
             anyhow::bail!("this vault is not in arca mode: turn it on first");
         };
+        // P215: the version confirmed at pairing. Read before anything: a record that cannot be trusted stops the cycle.
+        let anchor = self.pairing_anchor(self.load_secrets()?.key_epoch)?;
         let (engine, mut roots) = self.arca_engine(mode.secret_accepted, false)?;
         let folder_path = folder_path_for(&self.manifest_path);
         let mut report = ArcaSyncReport { secret_folder_missing: mode.secret_accepted && self.oauth_dir.is_some() && roots.secret.is_none(), ..Default::default() };
@@ -1108,6 +1164,11 @@ impl SyncEngine {
         // P218: a pull that failed, or a cycle that stopped right after one, may have left a manifest without its parents. It is
         // removed before anything reads the tips.
         let keys = epoch_keys(&self.load_secrets()?);
+        // P215: a cycle held by the anchor leaves what the hub delivered in the replica. It is put away here, before the tips are
+        // read, or an edit made meanwhile would not be part of any snapshot.
+        if anchor.is_some() {
+            self.keep_only_own_history(&keys, &folder).await?;
+        }
         self.drop_incomplete_manifests(&keys).await?;
 
         // A snapshot builds on the tip. Only take one when the tip is what the folder reflects.
@@ -1229,9 +1290,31 @@ impl SyncEngine {
         let unserved = deferred_incompleteness(&pulled)?;
         report.pulled = pulled.copied;
         report.forged = pulled.forged.len();
+        // P215: the anchored history is judged on what the pull brought, before the cleanup moves anything, and acted on before any
+        // merge. A gap here stops the cycle: merging an older version with this device's files would bring back what was removed.
+        let anchored = match anchor {
+            Some(anchor) => {
+                let history = history_of(&store, &keys, anchor.last_accepted.0).await?;
+                Some((anchor, anchor_verdict(&history, anchor.last_accepted.0, &pulled)))
+            }
+            None => None,
+        };
         // P218: what the hub delivered with a parent missing is left out, and the cycle goes on with the rest. It ends in the error
         // below only after the push, so a gap never holds back what this device has to send.
         let absent = self.drop_incomplete_manifests(&keys).await?;
+        if let Some((anchor, why)) = anchored {
+            if why.is_none() {
+                self.take_the_anchor(&store, &keys, anchor).await?;
+            }
+            // A newer key is told first: it is what has to be done before anything else. If it were left to the merge below, it would
+            // be worded as pairing again, which a device that has a key cannot do.
+            if let Err(error @ EngineError::NeedsNewKey { .. }) = engine.heads().await {
+                return Err(heads_failure(error));
+            }
+            if let Some(why) = why {
+                return Err(why.into());
+            }
+        }
 
         // The folder has to exist (and be private) before the first merge: the arca saves the losers of config and secret conflicts
         // BEFORE it stores the merge manifest, so a refused folder stops the merge and the next cycle still sees the conflict (M-1).
@@ -1879,6 +1962,84 @@ async fn drop_incomplete(store: &DiskStore, aside: &Path, keys: &EpochKeys, acce
     Ok(absent)
 }
 
+/// What can be reached from one manifest in the store (P215).
+struct History {
+    reached: HashSet<[u8; 32]>,
+    /// Named, and not in the store.
+    absent: Vec<[u8; 32]>,
+    /// Some manifest is in the store and does not open: what is under it cannot be told.
+    unopened: bool,
+}
+
+/// Walks every parent from `from`. Unlike `missing_parents`, a manifest that is there and does not open is not skipped: it counts
+/// against the history, or a damaged one would pass for a whole one.
+async fn history_of(store: &DiskStore, keys: &EpochKeys, from: [u8; 32]) -> Result<History, StoreError> {
+    let mut history = History { reached: HashSet::new(), absent: Vec::new(), unopened: false };
+    let mut next = vec![from];
+    while let Some(hash) = next.pop() {
+        if !history.reached.insert(hash) {
+            continue;
+        }
+        let bytes = match verified_get(store, &ObjectId { kind: ObjectKind::Manifest, hash }).await {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                history.absent.push(hash);
+                continue;
+            }
+            Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => {
+                history.unopened = true;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        match Manifest::open(keys, &bytes) {
+            Ok(manifest) => next.extend(manifest.base_version.iter().chain(&manifest.merged_from).map(|parent| parent.0)),
+            Err(_) => history.unopened = true,
+        }
+    }
+    Ok(history)
+}
+
+/// Why the anchored history cannot be taken, or `None` when it is whole. "Damaged" only when nothing is missing for another reason:
+/// the hub lists every absent one and could not give it whole.
+fn anchor_verdict(history: &History, anchor: [u8; 32], pulled: &ReplicateReport) -> Option<AnchorError> {
+    if history.absent.is_empty() && !history.unopened {
+        return None;
+    }
+    let damaged: HashSet<[u8; 32]> = [&pulled.missing, &pulled.corrupt, &pulled.unreadable, &pulled.malformed].into_iter().flatten().map(|id| id.hash).collect();
+    Some(if history.absent.iter().all(|hash| damaged.contains(hash)) {
+        AnchorError::Damaged
+    } else if history.absent.contains(&anchor) {
+        AnchorError::VersionMissing
+    } else {
+        AnchorError::PartsMissing
+    })
+}
+
+/// P215: moves out of the replica what is not under any of `own` (this device's own history), so that this cycle can still take
+/// a snapshot of the folder. `restore_incomplete` brings it back before the next pull.
+async fn set_aside_all_but(store: &DiskStore, aside: &Path, keys: &EpochKeys, own: &[[u8; 32]]) -> Result<(), StoreError> {
+    let mut keep = HashSet::new();
+    for hash in own {
+        keep.extend(history_of(store, keys, *hash).await?.reached);
+    }
+    let aside = DiskStore::open(aside.to_path_buf())?;
+    for id in store.list(ObjectKind::Manifest).await? {
+        if keep.contains(&id.hash) {
+            continue;
+        }
+        match verified_get(store, &id).await {
+            Ok(Some(bytes)) => aside.put(&id, &bytes).await?,
+            // Damaged: the pull brings a good copy, if the hub has one.
+            Ok(None) | Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => {}
+            // Anything else may pass: nothing is deleted without its copy.
+            Err(error) => return Err(error),
+        }
+        store.delete(&id).await?;
+    }
+    Ok(())
+}
+
 /// P218: puts back into the store what `drop_incomplete` set aside. What cannot be read there is thrown away: the hub delivered it once.
 async fn restore_incomplete(store: &DiskStore, aside: &Path) -> Result<(), StoreError> {
     if !aside.exists() {
@@ -1976,11 +2137,12 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
     }
 }
 
-/// What a failed `heads` says (the start of a cycle and of `arca_accept_logins`). Its `NeedsNewKey` has two origins the error does not
-/// tell apart: a manifest of a newer key in this device's store (a change of key started here, or a key swap, that stopped before the
-/// key was saved), or only an epoch the pull noted when another device changed the key (`<state>.foreign`, the object is not stored),
-/// which is what a device left behind reads from its second cycle on. So the one text holds for both, and says the notice is not
-/// authenticated. Every other error goes through as it was.
+/// What a failed `heads` says (the start of a cycle and of `arca_accept_logins`, and the cycle that checks the pairing anchor).
+/// Its `NeedsNewKey` has two origins the error does not tell apart: a manifest of a newer key in this device's store (a change of
+/// key started here, or a key swap, that stopped before the key was saved), or only an epoch the pull noted when another device
+/// changed the key (`<state>.foreign`, the object is not stored), which is what a device left behind reads from its second cycle
+/// on (a newly paired one already at its first). So the one text holds for both, and says the notice is not authenticated. Every
+/// other error goes through as it was.
 fn heads_failure(error: EngineError) -> anyhow::Error {
     match error {
         EngineError::NeedsNewKey { have, found } => anyhow::anyhow!(
@@ -2214,6 +2376,40 @@ mod tests {
         format!("{:#}", engine_failure(error, what))
     }
 
+    // ---------- `anchor_verdict` (P215) ----------
+
+    #[test]
+    fn the_anchor_verdict_tells_the_four_cases_apart() {
+        const ANCHOR: [u8; 32] = [1; 32];
+        const UNDER: [u8; 32] = [2; 32];
+        const OTHER: [u8; 32] = [3; 32];
+        let id = |hash| ObjectId { kind: ObjectKind::Manifest, hash };
+        let history = |absent: &[[u8; 32]], unopened| History { reached: HashSet::new(), absent: absent.to_vec(), unopened };
+        let nothing = ReplicateReport::default();
+        let under = vec![id(UNDER)];
+        let cases = [
+            ("whole", history(&[], false), nothing.clone(), None),
+            ("one does not open", history(&[], true), nothing.clone(), Some(AnchorError::Damaged)),
+            ("the anchor is absent", history(&[ANCHOR], false), nothing.clone(), Some(AnchorError::VersionMissing)),
+            ("one under it is absent", history(&[UNDER], false), nothing.clone(), Some(AnchorError::PartsMissing)),
+            ("listed and not served", history(&[UNDER], false), ReplicateReport { missing: under.clone(), ..nothing.clone() }, Some(AnchorError::Damaged)),
+            ("served with other bytes", history(&[UNDER], false), ReplicateReport { corrupt: under.clone(), ..nothing.clone() }, Some(AnchorError::Damaged)),
+            ("could not be read", history(&[UNDER], false), ReplicateReport { unreadable: under.clone(), ..nothing.clone() }, Some(AnchorError::Damaged)),
+            ("not an envelope", history(&[UNDER], false), ReplicateReport { malformed: under.clone(), ..nothing.clone() }, Some(AnchorError::Damaged)),
+            ("one damaged, another absent", history(&[UNDER, OTHER], false), ReplicateReport { corrupt: under, ..nothing.clone() }, Some(AnchorError::PartsMissing)),
+            ("the anchor itself is damaged", history(&[ANCHOR], false), ReplicateReport { corrupt: vec![id(ANCHOR)], ..nothing }, Some(AnchorError::Damaged)),
+        ];
+
+        let wrong: Vec<String> = cases
+            .into_iter()
+            .filter_map(|(name, history, pulled, expected)| {
+                let got = anchor_verdict(&history, ANCHOR, &pulled);
+                (got != expected).then(|| format!("{name}: {got:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     /// P220 (9): `heads` fails with `NeedsNewKey` both when this device stopped its own change of key half way and when it only noted
     /// that another device changed the key, so one text serves both. The whole text is fixed here.
     #[test]
@@ -2257,6 +2453,54 @@ mod tests {
     fn gap_store(name: &str) -> DiskStore {
         let dir = std::env::temp_dir().join(format!("warden-history-gap-{name}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         DiskStore::open(dir).unwrap()
+    }
+
+    // ---------- `history_of` and `set_aside_all_but` (P215) ----------
+
+    #[tokio::test]
+    async fn a_manifest_that_is_there_and_does_not_open_counts_against_the_history() {
+        let keys = EpochKeys::derive(&VaultKey::from_bytes([3u8; 32]), 1);
+        let dir = scratch_dir("history-unopened");
+        let store = DiskStore::open(dir.clone()).unwrap();
+        // Sealed at another epoch: it is there, its hash is right and these keys do not open it.
+        let foreign = sealed_child(&store, 2, None, &[], 1, true).await;
+        let child = sealed_child(&store, 1, Some(foreign), &[], 2, true).await;
+
+        let history = history_of(&store, &keys, child.0).await.unwrap();
+        assert!(history.unopened && history.absent.is_empty(), "does not open");
+
+        std::fs::write(dir.join(ObjectId { kind: ObjectKind::Manifest, hash: child.0 }.to_string()), b"other bytes").unwrap();
+        let history = history_of(&store, &keys, child.0).await.unwrap();
+        assert!(history.unopened && history.absent.is_empty(), "other bytes than the id says");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn setting_aside_deletes_only_what_it_copied_or_found_damaged() {
+        use std::os::unix::fs::PermissionsExt;
+        let keys = EpochKeys::derive(&VaultKey::from_bytes([3u8; 32]), 1);
+        let dir = scratch_dir("set-aside");
+        let aside = dir.join("aside");
+        let store = DiskStore::open(dir.join("store")).unwrap();
+        let own = sealed_child(&store, 1, None, &[], 1, true).await;
+        let other = sealed_child(&store, 1, None, &[], 2, true).await;
+        let file = dir.join("store").join(ObjectId { kind: ObjectKind::Manifest, hash: other.0 }.to_string());
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(std::fs::read(&file).is_err(), "premise: not run as root");
+
+        let unread = set_aside_all_but(&store, &aside, &keys, &[own.0]).await;
+
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(unread.is_err() && file.is_file(), "not deleted without its copy");
+        let whole = std::fs::read(&file).unwrap();
+        set_aside_all_but(&store, &aside, &keys, &[own.0]).await.unwrap();
+        let copy = aside.join(ObjectId { kind: ObjectKind::Manifest, hash: other.0 }.to_string());
+        assert!(!file.exists() && std::fs::read(&copy).unwrap() == whole, "a sound one is kept aside");
+        restore_incomplete(&store, &aside).await.unwrap();
+        std::fs::write(&file, b"other bytes").unwrap();
+        set_aside_all_but(&store, &aside, &keys, &[own.0]).await.unwrap();
+        assert!(!file.exists(), "a damaged one is deleted");
+        assert!(dir.join("store").join(ObjectId { kind: ObjectKind::Manifest, hash: own.0 }.to_string()).is_file(), "this device's own stays");
     }
 
     #[tokio::test]

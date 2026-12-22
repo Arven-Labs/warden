@@ -6,6 +6,19 @@
 
 ---
 
+### 2026-12-22 (4) — P215, PR 1 de 3: o ciclo da arca confere a versão do pareamento antes de fundir (warden#719, este PR)
+
+- **Pedido**: "bora seguir ent". Plano em plan mode, aprovado pelo ExitPlanMode (confirmação §4: pareamento e criptografia). Decisões do dono: textos do registro pendente e do estragado; recusar `none` com histórico; texto próprio para dado danificado; no 1º ciclo com chave nova, o mesmo texto do 2º.
+- **Feito**: com `arca_anchor.json` presente, o ciclo exige o histórico inteiro da versão ancorada antes de qualquer fusão; troca, entrega de chave, logins e LAN recusam enquanto ela está pendente. Nada grava a âncora ainda: inerte até o PR 2.
+- **Rodadas vermelhas**: `51079546111` (10 testes), `51092116990` (4, achados da 1ª revisão: o ciclo retido tirava da réplica o manifest aceito, e uma queda do hub entre dois ciclos deixava uma edição presa) e `51112032472` (1, a chave nova com o histórico inteiro mandava parear de novo).
+- **Sem rodada vermelha**: os testes das releituras (manifest posto à parte, manifest que não abre) entraram com o código certo; a prova deles são as mutações.
+- **Revisão**: `security-auditor` (plano, diff e quatro releituras) e `adversarial-reviewer` (diff e quatro releituras); o último veredito dos dois, sem crítico nem importante. Um erro meu que a releitura achou: a decisão do texto da chave nova tinha sido aplicada só no ramo em que a âncora falha.
+- **CI**: `07c8d98` verde (`51118891378`). Android caiu algumas vezes por download de plugin do Gradle.
+- **Mutações (27, #725 a #751, fechadas; base `07c8d98`)**: as 27 caíram e os testes previstos caíram. Além do previsto caíram outros testes de âncora em m01, m11, m13 e m17, e em m19 `model::key_check::tests::nothing_listening_is_unreachable_and_the_address_stays_out_of_the_message` (`"rejected"` no lugar de `"unreachable"`), em crate que o PR não toca; causa não conhecida, visto uma vez.
+- **Não verificado**: aparelhos e hub reais, Windows, telas. Limites no P215; o P223 é o `#[cfg(unix)]` que falta em dois testes da `main`.
+
+---
+
 ### 2026-12-22 (3) — P220 (9): o erro da chave nova no começo do ciclo diz a saída (warden#720, este PR)
 
 - **Pedido**: "sim" ao item 9; plano aprovado pelo ExitPlanMode (confirmação §4).

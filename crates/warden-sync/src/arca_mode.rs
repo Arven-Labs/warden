@@ -52,6 +52,41 @@ pub fn state_path_for(manifest_path: &Path) -> PathBuf {
     manifest_path.with_file_name("arca_state.json")
 }
 
+/// The version this device confirmed when it was paired, until the first cycle has checked it (P215, T15). Same format as the
+/// anti-rollback state, but a file of its own: the mode is still off at pairing time, and turning it on rewrites the state.
+pub fn anchor_path_for(manifest_path: &Path) -> PathBuf {
+    manifest_path.with_file_name("arca_anchor.json")
+}
+
+/// Why something was refused while the pairing anchor is pending, or could not be honoured (P215).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnchorError {
+    /// The first cycle has not checked the anchored version yet.
+    Pending,
+    /// The anchor file is there and cannot be trusted.
+    BrokenRecord,
+    /// The hub does not show the anchored version.
+    VersionMissing,
+    /// The hub shows the anchored version, but not one under it.
+    PartsMissing,
+    /// What is missing under the anchored version is on the hub, damaged or unreadable.
+    Damaged,
+}
+
+impl std::fmt::Display for AnchorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            AnchorError::Pending => "this device has not checked the version from the pairing yet: sync first, then try again",
+            AnchorError::BrokenRecord => "the pairing record on this device is damaged; nothing was changed. Pair this device again",
+            AnchorError::VersionMissing => "the hub does not show the version you confirmed when pairing. Nothing was changed. Sync the other device with this hub and try again",
+            AnchorError::PartsMissing => "the hub is delivering the vault history with parts missing. Nothing was changed. Sync the other device with this hub and try again",
+            AnchorError::Damaged => "the vault data on the hub is damaged or could not be read. Nothing was changed. If it continues, tell whoever runs the hub",
+        })
+    }
+}
+
+impl std::error::Error for AnchorError {}
+
 /// Which arca manifest the vault folder reflects (see `arca_sync.rs` for why the arca's own state is not enough).
 pub fn folder_path_for(manifest_path: &Path) -> PathBuf {
     manifest_path.with_file_name("arca_folder.txt")

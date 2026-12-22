@@ -117,6 +117,7 @@ impl SyncEngine {
         if self.is_initialized() {
             anyhow::bail!("sync was already initialized on this device ({})", self.secrets_path.display());
         }
+        self.drop_leftover_anchor()?;
         manifest::save_secrets(&self.secrets_path, &manifest::generate_secrets())?;
         manifest::save_manifest(&self.manifest_path, &manifest::SyncManifest { version: 1, ..Default::default() })?;
         Ok(())
@@ -220,6 +221,7 @@ impl SyncEngine {
     /// Starts showing a pairing code and listening for another device to join — call on the
     /// device that already has a vault key (`is_initialized() == true`).
     pub async fn pairing_host(&self) -> anyhow::Result<pairing::PairingHost> {
+        self.ensure_no_pending_anchor()?;
         let secrets = self.load_secrets()?;
         let manifest = manifest::load_manifest(&self.manifest_path)?;
         pairing::PairingHost::start(&secrets, &manifest).await
@@ -230,12 +232,38 @@ impl SyncEngine {
     /// silently discard its existing key and orphan whatever it had already pushed.
     pub async fn pairing_join(&self, code: &str) -> anyhow::Result<()> {
         // The LAN pairing is the Arweave/git motors', which know no key epoch.
-        self.adopt_joined_material(pairing::join(code).await?, 0)
+        self.adopt_lan_material(pairing::join(code).await?)
     }
 
     /// Same as `pairing_join`, but sweeps only `hosts` — used by tests.
     pub async fn pairing_join_with_hosts(&self, code: &str, hosts: Vec<Ipv4Addr>) -> anyhow::Result<()> {
-        self.adopt_joined_material(pairing::join_with_hosts(code, hosts).await?, 0)
+        self.adopt_lan_material(pairing::join_with_hosts(code, hosts).await?)
+    }
+
+    fn adopt_lan_material(&self, material: pairing::JoinedKeyMaterial) -> anyhow::Result<()> {
+        // Only for a device without a key: the anchor of a device that has one is kept (`adopt_joined_material` refuses it).
+        if !self.is_initialized() {
+            self.drop_leftover_anchor()?;
+        }
+        self.adopt_joined_material(material, 0)
+    }
+
+    /// P215: an anchor left by an earlier key says nothing about the one this device is getting.
+    fn drop_leftover_anchor(&self) -> anyhow::Result<()> {
+        match std::fs::remove_file(arca_mode::anchor_path_for(&self.manifest_path)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// P215: while the version confirmed at pairing is not checked, this device may hold an old vault, so it neither changes the key
+    /// nor hands it over. A record that cannot be looked at counts as pending.
+    fn ensure_no_pending_anchor(&self) -> Result<(), arca_mode::AnchorError> {
+        match std::fs::symlink_metadata(arca_mode::anchor_path_for(&self.manifest_path)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            _ => Err(arca_mode::AnchorError::Pending),
+        }
     }
 
     /// Waits out any other process syncing this vault (`lock`).
