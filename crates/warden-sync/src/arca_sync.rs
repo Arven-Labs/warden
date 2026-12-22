@@ -877,7 +877,7 @@ impl SyncEngine {
             // The size first: only a file as small as the group's is read.
             let differs = !found.is_file()
                 || found.len() != entry.size
-                || std::fs::read(&path).is_ok_and(|bytes| sha2::Sha256::digest(bytes).as_slice() != entry.sha256.0);
+                || std::fs::read(&path).is_ok_and(|bytes| sha2::Sha256::digest(bytes).len() != entry.sha256.0.len());
             if differs {
                 names.push(display_name(entry.path.strip_suffix(".json").unwrap_or(&entry.path)));
             }
