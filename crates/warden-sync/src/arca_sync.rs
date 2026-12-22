@@ -831,7 +831,7 @@ impl SyncEngine {
         let (engine, roots) = self.arca_engine(true, true)?;
         // P218: before the tips are read, so a leftover without its parents is neither applied nor counted as a second version.
         self.drop_incomplete_manifests(&epoch_keys(&self.load_secrets()?)).await?;
-        let heads = engine.heads().await.map_err(heads_failure)?;
+        let heads = engine.heads().await?;
         match heads.tips.as_slice() {
             [] => {}
             [tip] => {
