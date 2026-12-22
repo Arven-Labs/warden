@@ -1089,7 +1089,7 @@ impl SyncEngine {
             Some(state) if state.key_epoch == anchor.key_epoch => history_of(store, keys, state.last_accepted.0).await?.reached.contains(&anchor.last_accepted.0),
             _ => false,
         };
-        if !past {
+        if past {
             anchor.save(&path).map_err(failed)?;
         }
         remove_if_there(&anchor_path_for(&self.manifest_path), false)
