@@ -4380,6 +4380,7 @@ async fn a_gap_above_the_anchored_version_takes_the_anchor_and_syncs_the_rest() 
     assert!(!anchor_path_for(&g.b.manifest).exists());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn an_anchor_that_cannot_be_read_right_now_is_not_called_damaged() {
     use std::os::unix::fs::PermissionsExt;
@@ -4396,6 +4397,7 @@ async fn an_anchor_that_cannot_be_read_right_now_is_not_called_damaged() {
     assert!(files(&g.b.vault).is_empty());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn an_anchor_record_that_cannot_be_trusted_stops_the_cycle() {
     let mut wrong: Vec<String> = Vec::new();

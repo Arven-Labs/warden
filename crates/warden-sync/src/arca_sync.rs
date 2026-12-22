@@ -1164,8 +1164,8 @@ impl SyncEngine {
         // P218: a pull that failed, or a cycle that stopped right after one, may have left a manifest without its parents. It is
         // removed before anything reads the tips.
         let keys = epoch_keys(&self.load_secrets()?);
-        // P215: a cycle held by the anchor may have stopped before putting away what the hub delivered. Before the tips are read,
-        // or an edit made meanwhile would not be part of any snapshot.
+        // P215: a cycle held by the anchor leaves what the hub delivered in the replica. It is put away here, before the tips are
+        // read, or an edit made meanwhile would not be part of any snapshot.
         if anchor.is_some() {
             self.keep_only_own_history(&keys, &folder).await?;
         }
@@ -2015,7 +2015,7 @@ fn anchor_verdict(history: &History, anchor: [u8; 32], pulled: &ReplicateReport)
     })
 }
 
-/// P215: moves out of the replica what is not under any of `own` (this device's own history), so that the next cycle can still take
+/// P215: moves out of the replica what is not under any of `own` (this device's own history), so that this cycle can still take
 /// a snapshot of the folder. `restore_incomplete` brings it back before the next pull.
 async fn set_aside_all_but(store: &DiskStore, aside: &Path, keys: &EpochKeys, own: &[[u8; 32]]) -> Result<(), StoreError> {
     let mut keep = HashSet::new();
@@ -2472,6 +2472,7 @@ mod tests {
         assert!(history.unopened && history.absent.is_empty(), "other bytes than the id says");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn setting_aside_deletes_only_what_it_copied_or_found_damaged() {
         use std::os::unix::fs::PermissionsExt;
@@ -2489,6 +2490,11 @@ mod tests {
 
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert!(unread.is_err() && file.is_file(), "not deleted without its copy");
+        let whole = std::fs::read(&file).unwrap();
+        set_aside_all_but(&store, &aside, &keys, &[own.0]).await.unwrap();
+        let copy = aside.join(ObjectId { kind: ObjectKind::Manifest, hash: other.0 }.to_string());
+        assert!(!file.exists() && std::fs::read(&copy).unwrap() == whole, "a sound one is kept aside");
+        restore_incomplete(&store, &aside).await.unwrap();
         std::fs::write(&file, b"other bytes").unwrap();
         set_aside_all_but(&store, &aside, &keys, &[own.0]).await.unwrap();
         assert!(!file.exists(), "a damaged one is deleted");
