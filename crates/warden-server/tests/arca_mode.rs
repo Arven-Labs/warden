@@ -2167,7 +2167,7 @@ async fn accepting_after_signing_into_a_synced_login_again_needs_that_login_disc
     a.engine.arca_sync(&store_a, 6).await.unwrap();
 
     let err = format!("{:#}", a.engine.arca_accept_logins().await.unwrap_err());
-    assert!(err.contains("differs from the one the group has"), "{err}");
+    assert_eq!(err, refusal_naming_one("github"));
 
     std::fs::remove_file(a.oauth.join("github.json")).unwrap();
     a.engine.arca_accept_logins().await.unwrap();
@@ -2766,7 +2766,7 @@ async fn accepting_with_a_local_login_that_differs_from_the_groups_is_refused_an
 }
 
 fn refusal_naming_one(name: &str) -> String {
-    format!("this login differs from the one the group has: {name}. Nothing was changed: disconnect it in Settings and sync the MCP logins again")
+    format!("this login differs from the one the group has: {name}. Nothing was changed: disconnect it in Settings, or delete its .json file from the mcp_oauth folder, and sync the MCP logins again")
 }
 
 /// A group with the `github` and `slack` logins, and a device that joined it with the mode on and the logins not accepted yet.
@@ -2775,6 +2775,8 @@ async fn group_and_newcomer(name: &str) -> (Hub, Device) {
     let (a, key) = first_device(&format!("{name}-a"));
     write_login(&a, "github.json", "from the group");
     write_login(&a, "slack.json", "s");
+    // A vault file with a login's name: it is not a login, whatever B has under that name.
+    write(&a, "notion.json", "a note");
     a.engine.arca_enable(false, 1).await.unwrap();
     a.engine.arca_sync(&hub.store("dev-a"), 2).await.unwrap();
 
@@ -2810,7 +2812,23 @@ async fn the_refusal_names_every_login_that_differs() {
 
     let err = accept_refusal(&b).await;
 
-    assert_eq!(err, "these logins differ from the ones the group has: github, slack. Nothing was changed: disconnect them in Settings and sync the MCP logins again");
+    assert_eq!(err, "these logins differ from the ones the group has: github, slack. Nothing was changed: disconnect them in Settings, or delete their .json files from the mcp_oauth folder, and sync the MCP logins again");
+}
+
+/// A login that cannot be read does not take the names already found with it, and is not said to differ.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unreadable_login_leaves_the_others_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_hub, b) = group_and_newcomer("p220-unreadable").await;
+    write_login(&b, "github.json", "mine, different");
+    write_login(&b, "slack.json", "x");
+    std::fs::set_permissions(b.oauth.join("slack.json"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(std::fs::read(b.oauth.join("slack.json")).is_err(), "premise: not running as root");
+
+    let err = accept_refusal(&b).await;
+
+    assert_eq!(err, refusal_naming_one("github"));
 }
 
 #[tokio::test]
@@ -2834,10 +2852,11 @@ async fn the_refusal_names_a_login_whose_place_holds_something_else() {
     #[cfg(unix)]
     {
         let (_hub, b) = group_and_newcomer("p220-link").await;
-        let target = b.oauth.with_file_name("elsewhere.json");
-        std::fs::write(&target, "from the group").unwrap();
+        // The link has the size of the group's login and leads to its very contents: only its type tells.
+        std::fs::write(b.oauth.with_file_name("elsewh.json"), "from the group").unwrap();
         std::fs::create_dir_all(&b.oauth).unwrap();
-        std::os::unix::fs::symlink(&target, b.oauth.join("github.json")).unwrap();
+        std::os::unix::fs::symlink("../elsewh.json", b.oauth.join("github.json")).unwrap();
+        assert_eq!(std::fs::symlink_metadata(b.oauth.join("github.json")).unwrap().len(), "from the group".len() as u64, "premise");
         wrong.push(("link", accept_refusal(&b).await));
     }
 

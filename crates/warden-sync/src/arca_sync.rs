@@ -852,18 +852,19 @@ impl SyncEngine {
                  move or delete the local one and accept again"
             ),
             [name] => anyhow::anyhow!(
-                "this login differs from the one the group has: {name}. Nothing was changed: disconnect it in Settings and sync \
-                 the MCP logins again"
+                "this login differs from the one the group has: {name}. Nothing was changed: disconnect it in Settings, or delete \
+                 its .json file from the mcp_oauth folder, and sync the MCP logins again"
             ),
             names => anyhow::anyhow!(
-                "these logins differ from the ones the group has: {}. Nothing was changed: disconnect them in Settings and sync \
-                 the MCP logins again",
+                "these logins differ from the ones the group has: {}. Nothing was changed: disconnect them in Settings, or delete \
+                 their .json files from the mcp_oauth folder, and sync the MCP logins again",
                 names.join(", ")
             ),
         }
     }
 
-    /// The server names of the logins of `tip` whose place in `dir` holds something else: not a plain file, or other contents.
+    /// The file names, without `.json`, of the logins of `tip` whose place in `dir` holds something else: not a plain file, or
+    /// other contents. A login that cannot be looked at is left out: nothing is known about it.
     async fn differing_logins(&self, tip: &ObjectId, dir: &Path) -> anyhow::Result<Vec<String>> {
         use sha2::Digest as _;
         let store = DiskStore::open(store_path_for(&self.manifest_path))?;
@@ -872,14 +873,12 @@ impl SyncEngine {
         let mut names = Vec::new();
         for entry in manifest.files.iter().filter(|f| f.class == Class::Secret && is_login_entry(f)) {
             let path = dir.join(&entry.path);
-            let found = match std::fs::symlink_metadata(&path) {
-                Ok(found) => found,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error.into()),
-            };
+            let Ok(found) = std::fs::symlink_metadata(&path) else { continue };
             // The size first: only a file as small as the group's is read.
-            let same = found.is_file() && found.len() == entry.size && sha2::Sha256::digest(std::fs::read(&path)?).as_slice() == entry.sha256.0;
-            if !same {
+            let differs = !found.is_file()
+                || found.len() != entry.size
+                || std::fs::read(&path).is_ok_and(|bytes| sha2::Sha256::digest(bytes).as_slice() != entry.sha256.0);
+            if differs {
                 names.push(display_name(entry.path.strip_suffix(".json").unwrap_or(&entry.path)));
             }
         }
