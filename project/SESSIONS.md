@@ -6,6 +6,18 @@
 
 ---
 
+### 2026-12-21 (4) — T15: a troca de chave recusa um histórico com manifest faltando (warden#674, este PR)
+
+- **Pedido**: levantamento e plano do P215; o `security-auditor`, lendo o plano, achou que a troca de chave aceitava um hub que esconde um manifest do meio. O dono escolheu consertar já, num PR próprio.
+- **Medição** (warden#669, fechado, run `50917174725`): a troca devolveu `Ok` e o arquivo apagado voltou nos dois aparelhos.
+- **Feito**: `missing_parents` (`arca_sync.rs`) depois do `pull` e antes do estado e da chave; `KeySwapError::HistoryGap` (CLI e desktop com texto próprio; celular no tipo `SwapIncomplete`); quando todo manifest que falta está corrompido ou ilegível no hub, o erro é `Failed` com essa causa.
+- **Rodada vermelha** (run `50920839555`, `e8278ee`): 4 testes por asserção; o de histórico inteiro passou de primeira (caracterização). Os testes do manifest corrompido e do manifest-isca entraram depois da correção, sem rodada vermelha própria.
+- **CI**: verde em `e7adb90` (todos os jobs). A versão final dos testes mudou depois da rodada vermelha; a prova dos testes novos são as mutações.
+- **Mutações** (warden#675 a #683, fechadas; base `e7adb90`): 9 de 9 caíram nos testes previstos: recusa desligada (5 testes), sem `merged_from` (1), sem `base_version` (6), `all`→`any` (1), qualquer dano esconde o alerta (2), nunca diz dano (1), tipo no celular (1), texto da CLI (1), conferência depois de gravar o estado (1). Em duas caiu também `a_site_that_is_down_gets_the_same_event_again_until_it_answers` (`warden-gateway`, que o PR não toca; passou em `e7adb90`; causa não conhecida). O texto do desktop não teve mutação.
+- **Não verificado**: hub e aparelhos reais, Windows. O ciclo comum continua com o mesmo furo (P218). Limites no P219.
+
+---
+
 ### 2026-12-21 (3) — P209: a pasta de logins ausente para o ciclo inteiro (warden#668, este PR)
 
 - **Pedido**: `/projeto warden` e "pode ser" (P209). Plano em plan mode, aprovado pelo ExitPlanMode. Decisões do dono por pergunta: parar o ciclo todo; texto com a saída pela tela; rotação cita as duas causas; o "Conectar" vira item novo (P216); depois da revisão, o aviso passa a incluir "use Sincronizar agora", e a confirmação dos logins troca "não há volta" por "pode parar; o que já foi enviado continua no hub e nos outros dispositivos".

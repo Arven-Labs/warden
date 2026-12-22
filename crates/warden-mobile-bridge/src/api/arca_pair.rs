@@ -405,6 +405,9 @@ pub(crate) fn swap_failure_of(error: KeySwapError, has_key: bool) -> ArcaPairFai
         KeySwapError::NoOffers => simple(K::NoOffers, "no device is waiting for a key".into()),
         KeySwapError::TimedOut => simple(K::TimedOut, "no key arrived in time".into()),
         KeySwapError::HashMismatch => simple(K::HashMismatch, "the typed head code names no manifest the hub holds".into()),
+        // No kind of its own yet: a new one needs the Flutter bindings regenerated. Known limit: the `SwapIncomplete` text says to
+        // sync THIS phone, and here it is another device that has to sync.
+        KeySwapError::HistoryGap => simple(K::SwapIncomplete, "the hub is delivering the vault history with parts missing".into()),
         // `Cancelled` is told apart before this is called (`last_of_swap`).
         KeySwapError::Cancelled => simple(K::Hub, "cancelled".into()),
         // The disk, the lock or a stop half way: the swap may have written something, so the screen says to sync and swap again
@@ -1087,6 +1090,7 @@ mod tests {
             (KeySwapError::Pairing(PairingError::Hub("boom".into())), ArcaPairErrorKind::Hub),
             // A swap that stopped half way (or could not even start for the disk or the lock) is not a network problem.
             (KeySwapError::Failed("disk gone".into()), ArcaPairErrorKind::SwapIncomplete),
+            (KeySwapError::HistoryGap, ArcaPairErrorKind::SwapIncomplete),
             // With a key, "no key" from the swap is "no accepted manifest of this key's epoch yet": sync first.
             (KeySwapError::NoKey("has not accepted any manifest yet".into()), ArcaPairErrorKind::NoAcceptedHead),
             // The key opens none of the hub's manifests: not "could not be saved", but the sign of a hub showing another vault.
