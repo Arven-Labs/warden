@@ -3268,6 +3268,25 @@ async fn acknowledging_the_epoch_the_person_saw_lets_the_cycle_go_on() {
     assert_eq!(a.engine.arca_pending_epochs().await.unwrap(), vec![]);
 }
 
+/// P220 (9): from the second cycle on, a device left behind by another one's change of key stops at `heads`, on the noted epoch
+/// alone (the object was never stored here). The text there holds for it, in the cycle and in "use the group's logins".
+#[tokio::test]
+async fn a_device_left_behind_reads_the_way_out_from_its_second_cycle_on() {
+    let hub = hub().await;
+    let (a, key) = synced_device(&hub, "a-behind").await;
+    let rotated = rotate_elsewhere(&hub, "rot-behind", key, NEW_KEY).await;
+    a.engine.arca_sync(&hub.store("dev-a-behind"), 3).await.expect_err("stopped");
+    let local = DiskStore::open(store_path_for(&a.manifest)).unwrap();
+    assert_eq!(local.has(&rotated).await, Ok(false), "premise: the object of the new key is not here");
+
+    let again = a.engine.arca_sync(&hub.store("dev-a-behind"), 4).await.expect_err("still stopped");
+    let accepting = a.engine.arca_accept_logins().await.expect_err("stopped too");
+
+    for why in [format!("{again:#}"), format!("{accepting:#}")] {
+        assert!(why.starts_with("a newer key is announced for this vault (epoch 1; this device has 0)"), "{why}");
+    }
+}
+
 #[tokio::test]
 async fn acknowledging_nothing_releases_nothing() {
     let hub = hub().await;
@@ -3576,7 +3595,9 @@ async fn a_hub_that_hides_a_manifest_in_the_middle_stops_the_swap_and_the_remove
     assert_eq!(left.key_epoch, epoch, "of the new epoch");
     assert_ne!(left.last_accepted, Hash32(head.hash), "the head is not seeded");
     let stopped = g.b.engine.arca_sync(&g.b_store, 21).await.expect_err("still on the old key");
-    assert!(format!("{stopped:#}").contains("newer key epoch"), "the cycle stops on the newer epoch: {stopped:#}");
+    let why = format!("{stopped:#}");
+    assert!(why.starts_with(&format!("a newer key is announced for this vault (epoch {epoch}; this device has ")), "{why}");
+    assert!(why.contains("replace this device's key (`/arca swap offer`"), "{why}");
     assert_eq!(files(&g.b.vault), b_files, "and the vault is still as it was");
 
     std::fs::write(&hidden, bytes).unwrap();

@@ -572,11 +572,11 @@ pub fn rotation_resume(engine: &SyncEngine, runner: &SyncRunner, slot: &Rotation
 ///
 /// # Known limits (not fixed here)
 /// - The cancel's win costs: the loop runs again with the OLD key while the manifest of the new epoch may be in the local store. What
-///   stops it is `heads()` of the arca (the cycle reads it first: `warden-sync` `arca_sync.rs`, `engine.heads().await?`), which only
-///   calls `load()` and answers `NeedsNewKey` there, before any write to the hub. The person then sees the arca's own text ("storage
-///   has a newer key epoch (N) than this device's keys (M)"), which does not say to resume with the same 24 words; `engine_failure`'s
-///   "pair this device again" is not on this path. (`Rollback` comes from the guard of `snapshot`/`merge`/`apply`, not read here.)
-///   Not tested end to end: no test runs a cycle after this stop.
+///   stops it is `heads()` of the arca (the cycle reads it first: `warden-sync` `arca_sync.rs`), which only
+///   calls `load()` and answers `NeedsNewKey` there, before any write to the hub. The person then sees `heads_failure`'s text,
+///   which says to finish the change with the same 24 words. (`Rollback` comes from the guard of `snapshot`/`merge`/`apply`, not
+///   read here.) A cycle over a stopped rotation is tested in `warden-sync` (`arca_rotation_carried_classes`), not one after this
+///   cancel.
 /// - The window that remains is the person ACKNOWLEDGING the pending epoch when the stop was between "manifest written" and "state
 ///   saved": the push would copy every manifest of the store (not verified by reading), so the one of the new epoch would reach
 ///   the hub with the old key.
