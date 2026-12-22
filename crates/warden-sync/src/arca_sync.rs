@@ -1309,7 +1309,7 @@ impl SyncEngine {
             // A newer key is told first: it is what has to be done before anything else. If it were left to the merge below, it would
             // be worded as pairing again, which a device that has a key cannot do.
             if let Err(error @ EngineError::NeedsNewKey { .. }) = engine.heads().await {
-                return Err(heads_failure(error));
+                return Err(engine_failure(error, "checking the version from the pairing"));
             }
             if let Some(why) = why {
                 return Err(why.into());
