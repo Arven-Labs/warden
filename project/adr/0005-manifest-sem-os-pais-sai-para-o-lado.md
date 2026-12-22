@@ -6,7 +6,7 @@
 Um hub que esconde um manifest do meio deixa o anterior sem nenhum filho presente. Ele vira ponta, a fusão fica sem ancestral comum e o que foi apagado volta (T15). Reproduzido no ciclo comum no run `50952091215`. A troca de chave já recusava isso (warden#674).
 
 ## Decisão
-Depois do `pull`, e antes de qualquer leitura das pontas, o manifest da chave atual com um pai ausente (e os descendentes) sai da réplica para `arca-incomplete/`. O ciclo junta, aplica e envia o resto e só então devolve o erro. Antes do `pull` seguinte o que esperava volta, e não é baixado de novo. Nunca sai o que se alcança do manifest da pasta ou do último aceito.
+Depois do `pull`, e antes de qualquer leitura das pontas, o manifest da chave atual com um pai ausente (e os descendentes) sai da réplica para `arca-incomplete/`. O ciclo junta, aplica e envia o resto e só então devolve o erro. Antes do `pull` seguinte o que esperava volta, e não é baixado de novo. Nunca sai o que se alcança do manifest da pasta ou do último aceito, e nada sai quando não dá para julgar (um manifest estragado na réplica, ou um desses dois ausente). O manifest que o hub lista e não entrega também só vira erro no fim do ciclo (decisão do dono).
 
 ## Alternativas
 - **Parar o ciclo com erro, sem juntar:** escolhida primeiro e trocada depois da auditoria do plano: o aparelho deixava de enviar as próprias edições e a troca de chave era recusada ou perdia dados.

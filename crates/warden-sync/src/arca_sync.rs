@@ -1637,7 +1637,7 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
     if !report.manifests_withheld && !report.byte_limit_reached {
         // A manifest the source listed and did not hand over (arca#405) is in `missing` with no flag: it holds nothing back, so the
         // round does not look incomplete by itself, but it is one: the key change would turn the key without seeing it, and the sync
-        // cycle goes on without it only to say so at its end. The cause is not known here: a race between the list and the read, or a source that
+        // cycle goes on without it and says so at its end. The cause is not known here: a race between the list and the read, or a source that
         // lists and never serves (for a push, the source is the local disk).
         let manifests = report.missing.iter().filter(|id| id.kind == ObjectKind::Manifest).count();
         if manifests > 0 {
@@ -1768,7 +1768,7 @@ async fn missing_parents(store: &DiskStore, keys: &EpochKeys) -> Result<Vec<[u8;
 /// What is reached from `accepted` (the manifests this device already took) is never moved, whatever it lacks: a gap inside it was
 /// accepted before. It cannot be judged, and nothing is moved, while one of `accepted` is not in the store or does not open with
 /// `keys`, or while a manifest of the store is damaged: what hangs from it cannot be told. A damaged one is then refused by `heads`
-/// and `merge`. An accepted one that is absent is refused by nobody: that is the limit of P218 recorded in `project/PENDING.md`.
+/// and `merge`. An absent ancestor of an accepted one is refused by nobody: that is the limit P221 (1) in `project/PENDING.md`.
 ///
 /// Why move and not only refuse: a hub that hides a manifest leaves its child citing nothing present, so the older one stays a tip
 /// and the next merge brings back what had been removed (T15). Keeping the child in the store, unmerged, would leave a second tip,

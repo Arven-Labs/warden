@@ -14,7 +14,7 @@
 - **Fora do plano (mudança minha, reversível)**: mover em vez de apagar, por achado da auditoria e da revisão.
 - **CI**: `d82badf` verde (`50954118162`). `d868504`: a tentativa 1 (`50956326611`) caiu em um teste, `code_engine::process::tests::a_server_that_died_is_started_again` ("Text file busy"), em arquivo que o PR não toca; a tentativa 2 passou, causa não conhecida. O estado do head final está no PR.
 - **Revisão**: `security-auditor` (plano, diff, delta) e `adversarial-reviewer` (diff, delta), relatórios literais em `scratchpad/p218/`; sem crítico. O revisor corrigiu a própria recomendação sobre o texto ("um aparelho em dia" não evita a volta do apagado) e o dono escolheu avisar o efeito.
-- **Sem rodada vermelha**: os testes das correções entraram junto com o código; a prova deles são as mutações.
+- **Sem rodada vermelha**: os testes das correções entraram junto com o código; a prova deles serão as mutações (ainda não rodadas).
 - **Não verificado**: nada compilado na VM; hub e aparelhos reais, telas, Windows; os limites do P221 são leitura.
 - **Próximo (fonte: P215, linha do PENDING)**: âncora do primeiro pareamento.
 

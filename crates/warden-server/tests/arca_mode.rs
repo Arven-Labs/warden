@@ -3627,6 +3627,7 @@ async fn a_cycle_leaves_out_what_a_hidden_manifest_holds_up_and_syncs_the_rest()
     assert!(!on_a.contains_key("gone.md"), "the removed note must not come back to A: {on_a:?}");
     let why = format!("{:#}", result.expect_err("B is told that the history has parts missing"));
     assert!(why.contains("parts missing"), "{why}");
+    assert!(why.contains("may come back"), "the way out it offers is told with its cost: {why}");
     assert!(on_a.contains_key("local.md"), "B's edit reached the hub: {on_a:?}");
     let on_b = files(&g.b.vault);
     assert!(on_b.contains_key("gone.md") && !on_b.contains_key("later.md") && !on_b.contains_key("fourth.md"), "{on_b:?}");
@@ -3774,6 +3775,7 @@ async fn a_hidden_manifest_that_is_only_damaged_on_the_hub_is_told_as_damage() {
     let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the cycle reports it"));
 
     assert!(why.contains("damaged or could not be read") && !why.contains("parts missing"), "{why}");
+    assert!(why.contains("may come back"), "the way out it offers is told with its cost: {why}");
     assert!(!replica(&g.b).has(&later).await.unwrap());
 }
 
