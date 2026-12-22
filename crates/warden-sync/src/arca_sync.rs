@@ -587,7 +587,7 @@ impl SyncEngine {
         }
         // P218: a leftover without its parents would be a second tip, and `begin_epoch` refuses that (`Diverged`). Only on a first
         // attempt: a resume does not look at the old tips, and an error here would be told as "nothing was written".
-        if first_attempt {
+        if !first_attempt {
             self.drop_incomplete_manifests(&EpochKeys::derive(&VaultKey::from_bytes(current_key), current_epoch)).await.map_err(open_refusal)?;
         }
         self.refuse_if_the_vault_was_emptied(&engine).await?;
