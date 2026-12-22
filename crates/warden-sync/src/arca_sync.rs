@@ -1306,8 +1306,8 @@ impl SyncEngine {
             if why.is_none() {
                 self.take_the_anchor(&store, &keys, anchor).await?;
             }
-            // A newer key is told first: it is what has to be done before anything else. Told here, the merge below would word it
-            // as pairing again, which a device that has a key cannot do.
+            // A newer key is told first: it is what has to be done before anything else. If it were left to the merge below, it would
+            // be worded as pairing again, which a device that has a key cannot do.
             if let Err(error @ EngineError::NeedsNewKey { .. }) = engine.heads().await {
                 return Err(heads_failure(error));
             }
@@ -2137,11 +2137,12 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
     }
 }
 
-/// What a failed `heads` says (the start of a cycle and of `arca_accept_logins`, and the cycle that checks the pairing anchor). Its `NeedsNewKey` has two origins the error does not
-/// tell apart: a manifest of a newer key in this device's store (a change of key started here, or a key swap, that stopped before the
-/// key was saved), or only an epoch the pull noted when another device changed the key (`<state>.foreign`, the object is not stored),
-/// which is what a device left behind reads from its second cycle on. So the one text holds for both, and says the notice is not
-/// authenticated. Every other error goes through as it was.
+/// What a failed `heads` says (the start of a cycle and of `arca_accept_logins`, and the cycle that checks the pairing anchor).
+/// Its `NeedsNewKey` has two origins the error does not tell apart: a manifest of a newer key in this device's store (a change of
+/// key started here, or a key swap, that stopped before the key was saved), or only an epoch the pull noted when another device
+/// changed the key (`<state>.foreign`, the object is not stored), which is what a device left behind reads from its second cycle
+/// on (a newly paired one already at its first). So the one text holds for both, and says the notice is not authenticated. Every
+/// other error goes through as it was.
 fn heads_failure(error: EngineError) -> anyhow::Error {
     match error {
         EngineError::NeedsNewKey { have, found } => anyhow::anyhow!(
