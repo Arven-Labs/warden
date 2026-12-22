@@ -140,7 +140,7 @@ function ArcaPairSection() {
       if (asked !== askedRef.current) return;
       setEpochs(fresh);
       if (fresh.length === 0) {
-        setResult({ ok: false, text: t("arcaPair.swapNothingNewer"), nothingNewer: true });
+        setResult({ ok: false, text: t("arcaPair.swapNothingNewer"), });
         return;
       }
       setConfirmingReplace(true);
