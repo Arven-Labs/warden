@@ -25,6 +25,16 @@ describe("the warning before changing the key", () => {
   });
 });
 
+describe("the hint of the key change block", () => {
+  test("names the two buttons and no longer says the hand-over is only in the command line", () => {
+    for (const [dict, here, there, stale] of [[en, "here", "there", /command line/], [ptBR, "aqui", "lá", /linha de comando/]]) {
+      const text = dict["arca.rotationHint"];
+      assert.ok(text.endsWith(`(“${dict["arcaPair.swapGrantStart"]}” ${here}, “${dict["arcaPair.swapReplaceStart"]}” ${there}).`), text);
+      assert.doesNotMatch(text, stale);
+    }
+  });
+});
+
 describe("the confirmation of an acknowledge", () => {
   test("says the swap is not offered for that epoch, only for a still newer one, and promises no pairing", () => {
     assert.ok(en["arca.epochsAckConfirm"].includes("this device stays behind, and replacing the key is not offered for this epoch; it is offered again only if a still newer one appears."), en["arca.epochsAckConfirm"]);

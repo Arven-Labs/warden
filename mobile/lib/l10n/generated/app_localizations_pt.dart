@@ -2486,11 +2486,11 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaRotationCauseNewerEpoch =>
-      'Já existe uma chave mais nova guardada e este dispositivo ainda não a aceitou. Se uma troca de chave neste dispositivo parou no meio com outra frase, use Retomar uma troca que parou no meio, digite as 24 palavras dela e não aceite a época dela. Se foi você ou um dispositivo de confiança que trocou a chave, pareie este dispositivo de novo. Se você não reconhece a troca, veja primeiro as trocas de chave pendentes e só então aceite-as: a época de um objeto guardado não é autenticada, então quem tem a chave antiga pode forjar uma.';
+      'Já existe uma chave mais nova guardada e este dispositivo ainda não a aceitou. Se uma troca de chave neste dispositivo parou no meio com outra frase, use Retomar uma troca que parou no meio, digite as 24 palavras dela e não aceite a época dela. Se foi você ou um dispositivo de confiança que trocou a chave, use “Trocar a chave deste dispositivo pela mais nova” neste dispositivo e, no dispositivo que trocou a chave, escolha “Entregar a chave nova a outro dispositivo”.Se você não reconhece a troca, veja primeiro as trocas de chave pendentes e só então aceite-as: a época de um objeto guardado não é autenticada, então quem tem a chave antiga pode forjar uma.';
 
   @override
   String get arcaRotationErrNewerEpochResume =>
-      'Nada foi gravado. Estas 24 palavras podem não ser as da troca que parou no meio (um objeto forjado de uma época mais nova causa o mesmo erro): confira as trocas de chave pendentes. Se uma troca neste dispositivo parou mesmo, digite as 24 palavras dela e não aceite a época dela. Se foi você ou um dispositivo de confiança que trocou a chave, pareie este dispositivo de novo. Se você não reconhece a troca, veja primeiro as trocas de chave pendentes e só então aceite-as: a época de um objeto guardado não é autenticada, então quem tem a chave antiga pode forjar uma.';
+      'Nada foi gravado. Estas 24 palavras podem não ser as da troca que parou no meio (um objeto forjado de uma época mais nova causa o mesmo erro): confira as trocas de chave pendentes. Se uma troca neste dispositivo parou mesmo, digite as 24 palavras dela e não aceite a época dela. Se foi você ou um dispositivo de confiança que trocou a chave, use “Trocar a chave deste dispositivo pela mais nova” neste dispositivo e, no dispositivo que trocou a chave, escolha “Entregar a chave nova a outro dispositivo”.Se você não reconhece a troca, veja primeiro as trocas de chave pendentes e só então aceite-as: a época de um objeto guardado não é autenticada, então quem tem a chave antiga pode forjar uma.';
 
   @override
   String get arcaRotationErrNothingToResume =>

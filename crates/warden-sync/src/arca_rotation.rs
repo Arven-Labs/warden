@@ -57,7 +57,7 @@ impl std::fmt::Display for RotationError {
             RotationError::NotInArcaMode => f.write_str("this vault is not in arca mode: turn it on first"),
             RotationError::Refused(why) => write!(f, "this attempt wrote nothing: {why}"),
             RotationError::NewerEpoch => f.write_str(
-                "a newer key epoch is already stored and this device has not accepted it, so this attempt wrote nothing. If an earlier change of key on this device stopped half way with another phrase, finish it with the 24 words of that one, and do not acknowledge its epoch. If it was you or a device you trust that changed the key, pair this device again to get the new key. If you do not recognise it, look at the pending epochs first and only then acknowledge them: the epoch of an object is not authenticated, so anyone who holds the old key can forge one",
+                "a newer key epoch is already stored and this device has not accepted it, so this attempt wrote nothing. If an earlier change of key on this device stopped half way with another phrase, finish it with the 24 words of that one, and do not acknowledge its epoch. If it was you or a device you trust that changed the key, replace this device's key to get the new one (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed the key hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you do not recognise it, look at the pending epochs first and only then acknowledge them: the epoch of an object is not authenticated, so anyone who holds the old key can forge one",
             ),
             RotationError::Failed(why) => write!(f, "the key was not rotated: {why}"),
         }
