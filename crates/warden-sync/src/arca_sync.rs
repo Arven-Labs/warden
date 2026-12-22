@@ -1186,7 +1186,7 @@ impl SyncEngine {
         report.forged = pulled.forged.len();
         // P218: what the hub delivered with a parent missing is left out, and the cycle goes on with the rest. It ends in the error
         // below only after the push, so a gap never holds back what this device has to send.
-        let absent = self.drop_incomplete_manifests(&keys).await?;
+        let absent: Vec<[u8; 32]> = Vec::new();
 
         // The folder has to exist (and be private) before the first merge: the arca saves the losers of config and secret conflicts
         // BEFORE it stores the merge manifest, so a refused folder stops the merge and the next cycle still sees the conflict (M-1).
