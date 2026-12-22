@@ -175,7 +175,7 @@ export const syncPt: Record<keyof typeof sync, string> = {
   "arca.rotationAsk": "Para mostrar que anotou, digite de volta estas palavras:",
   "arca.rotationRevoked": "Revoguei o token do dispositivo perdido no hub",
   "arca.rotationConfirm": "Trocar a chave",
-  "arca.rotationConfirmWarning": "Isto troca agora a chave deste cofre. Os outros dispositivos param de sincronizar até cada um receber a chave nova (“Entregar a chave nova a um dispositivo na chave velha” aqui, “Trocar a chave deste dispositivo pela mais nova” lá). Não dá para desfazer por aqui.",
+  "arca.rotationConfirmWarning": "Isto troca agora a chave deste cofre. Os outros dispositivos param de sincronizar até você parear de novo. Não dá para desfazer por aqui.",
   "arca.rotationConfirmYes": "Sim, trocar a chave",
   "arca.rotationResumeHint": "Digite as 24 palavras da chave nova que você anotou. Isto termina uma troca que parou no meio.",
   "arca.rotationResumePhrase": "As 24 palavras",
