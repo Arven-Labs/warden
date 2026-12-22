@@ -789,7 +789,6 @@ impl SyncEngine {
         crate::manifest::save_secrets(&self.secrets_path, &new).map_err(failed)?;
         // P215: the head the person just confirmed takes the place of the one from the pairing. The swap is done at this point, so a
         // failure here is not one: an anchor of the old key is removed by the next cycle.
-        let _ = remove_if_there(&anchor_path_for(&self.manifest_path), false);
         Ok(())
     }
 
