@@ -6,6 +6,19 @@
 
 ---
 
+### 2026-12-22 (6) — P224 (1): o botão de trocar a chave segue as épocas com a tela Sync aberta (warden#773, este PR)
+
+- **Pedido**: "segue a recomendação" (gates do #753 e plano do P224 (1)). Plano em plan mode, aprovado pelo ExitPlanMode (confirmação §4: a confirmação refaz a cópia do arca). Decisão do dono: confirmação aberta e lista que esvazia fecha e mostra o aviso que já existia.
+- **Feito**: a seção do modo arca manda a lista que leu no evento `arca-epochs-loaded`; a de pareamento a usa, fecha a confirmação sem época e descarta a resposta atrasada de "trocar". Sem texto novo, sem Rust.
+- **Fora do plano (mudança minha, reversível)**: o plano previa reler ao ser avisado e supunha a leitura local; `arca_pending_epochs` pega o `sync_lock` (`arca_sync.rs:942`), o mesmo do ciclo. A lista vai no evento. O contador de tentativa e a saída do aviso vieram da revisão.
+- **Rodada vermelha**: `51185266674` (os 5 testes daquela versão). Testes alterados e acrescentados depois: **a versão final não teve rodada vermelha**. O `51189072816` caiu por defeito de um teste.
+- **Revisores**: `adversarial-reviewer` e `security-auditor`, diff e dois deltas; o último veredito sem crítico nem importante.
+- **Mutações**: 15 (#775 a #789, fechadas; base `1d6ce33`), todas caíram nos testes previstos; a m09 derrubou também dois testes dados como possíveis, por tempo.
+- **CI**: verde no `1d6ce33`, com os testes de tela.
+- **Não verificado**: app Tauri real e dois aparelhos.
+- **Produto da vez**: não conta para o marco (anchor).
+- **Próximo**: o P224 (2) a (17) e o P222 (🔴, li só o registro desta sessão sobre ele, não o item de novo).
+
 ### 2026-12-22 (5) — P220 (9a): quem ficou na chave velha é mandado trocar a chave, não parear (warden#753, este PR)
 
 - **Pedido**: "sim" ao P220 (9a). Plano em plan mode, aprovado pelo ExitPlanMode. Decisões do dono: os três apps num PR; a redação diz o que fazer nos dois aparelhos; o "Reconhecer" explica que o aviso volta; o botão do desktop que não aparece fica para o PR seguinte.

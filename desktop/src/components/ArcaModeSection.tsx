@@ -127,7 +127,11 @@ function ArcaModeSection() {
   // Best effort: if the question fails the screen keeps what it had. Only asked with the mode on (see the effect below).
   function refreshEpochs() {
     invoke<PendingEpoch[] | null>("arca_epochs_pending")
-      .then((items) => setEpochs(items ?? []))
+      .then((items) => {
+        setEpochs(items ?? []);
+        // The pairing section has its own copy of this for the swap buttons. Not "arca-epochs-changed": this section listens to it.
+        window.dispatchEvent(new CustomEvent<PendingEpoch[]>("arca-epochs-loaded", { detail: items ?? [] }));
+      })
       .catch(() => {});
   }
 
