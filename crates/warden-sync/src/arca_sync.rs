@@ -1100,7 +1100,8 @@ impl SyncEngine {
     async fn keep_only_own_history(&self, keys: &EpochKeys, folder: &ObjectId) -> anyhow::Result<()> {
         let mut own = vec![folder.hash];
         if let Some(state) = DeviceState::load(&state_path_for(&self.manifest_path)).map_err(|e| engine_failure(e, "reading this device's sync state"))? {
-            own.push(state.last_accepted.0);
+            own.push(folder.hash);
+            let _ = state;
         }
         let store = DiskStore::open(store_path_for(&self.manifest_path))?;
         set_aside_all_but(&store, &incomplete_path_for(&self.manifest_path), keys, &own).await.context("setting aside what the hub delivered")
