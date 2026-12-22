@@ -430,6 +430,32 @@ async fn a_login_whose_manifest_declares_a_size_over_the_ceiling_is_refused_with
     a_spoiled_login_is_refused_with_needs_repair_and_nothing_is_written(Damage::DeclaredSizeOverTheCeiling, "declared size over the ceiling (Integrity)").await;
 }
 
+/// How many files of the logins folder are not the mark of a synced folder (`.warden-synced`, P216).
+fn login_files(device: &Device) -> usize {
+    std::fs::read_dir(device.oauth()).unwrap().filter(|entry| entry.as_ref().unwrap().file_name() != ".warden-synced").count()
+}
+
+/// P216: the logins folder was deleted and a sign-in put it back with that login alone. The rotation must not publish the others
+/// as removed.
+#[tokio::test]
+async fn a_rotation_with_a_recreated_logins_folder_removes_no_login() {
+    let device = device_in_arca_mode("recreated-logins", &[NOTE], Some(&[GITHUB, SLACK])).await;
+    std::fs::remove_dir_all(device.oauth()).unwrap();
+    std::fs::create_dir_all(device.oauth()).unwrap();
+    std::fs::write(device.oauth().join("notion.json"), "n").unwrap();
+    let old_key = device.old_key();
+
+    let (result, new_key) = rotate(&device).await;
+
+    let view = device.store_view(&old_key, &new_key).await;
+    for (_, listed) in view.iter().filter(|(epoch, _)| *epoch == 1) {
+        for login in ["Secret:github.json", "Secret:slack.json"] {
+            assert!(listed.contains(&login.to_string()), "{login} left the group in the new epoch: {listed:?} ({result:?})");
+        }
+    }
+    result.unwrap();
+}
+
 /// The class has a folder (the logins were accepted) and it is empty, while the head lists a login: publishing would send an empty
 /// class to every device. Not the case the fixture suggests: the device did NOT accept the head, and a `HeadNotAccepted` (which asks
 /// for a sync) would be the wrong answer here, so the remedy is none. The vault folder is empty too, so nothing is sent before the floor.
@@ -438,7 +464,7 @@ async fn an_emptied_logins_folder_on_a_first_attempt_is_a_refusal_with_no_remedy
     let device = device_in_arca_mode("emptied-logins", &[], Some(&[])).await;
     let published = publish_head_of_another_device(&device, &[(Class::Secret, GITHUB.0, GITHUB.1)], Damage::None).await;
     assert_ne!(accepted_head(&device), Some(Hash32(published.head.hash)), "premise: the device did not accept the head");
-    assert_eq!(std::fs::read_dir(device.oauth()).unwrap().count(), 0, "premise: the logins folder exists and is empty");
+    assert_eq!(login_files(&device), 0, "premise: the logins folder exists and holds no login");
     assert_eq!(std::fs::read_dir(device.vault()).unwrap().count(), 0, "premise: the vault folder is empty, so no blob is sent before the floor");
     let premise = premise(&device).await;
     assert_eq!(premise.view, vec![(0, Vec::<String>::new()), (0, vec!["Secret:github.json".to_string()])], "premise: the first manifest lists nothing and the head lists one login");
@@ -462,7 +488,7 @@ async fn an_emptied_logins_folder_with_a_new_vault_file_on_a_first_attempt_is_a_
     // A file that no manifest of the store lists, written after the device's first manifest: the engine would send it as a new blob.
     std::fs::write(device.vault().join(NOTE.0), NOTE.1).unwrap();
     assert_ne!(accepted_head(&device), Some(Hash32(published.head.hash)), "premise: the device did not accept the head");
-    assert_eq!(std::fs::read_dir(device.oauth()).unwrap().count(), 0, "premise: the logins folder exists and is empty");
+    assert_eq!(login_files(&device), 0, "premise: the logins folder exists and holds no login");
     assert_eq!(std::fs::read_dir(device.vault()).unwrap().count(), 1, "premise: the vault folder holds one file, a candidate to be sent");
     let premise = premise(&device).await;
     assert_eq!(premise.view, vec![(0, Vec::<String>::new()), (0, vec!["Secret:github.json".to_string()])], "premise: no manifest lists the vault file, and the head lists one login");
@@ -496,7 +522,7 @@ async fn rotation_stopped_with_the_logins_folder_emptied(name: &str) -> StoppedR
     let (_next, snapshot) = earlier.begin_epoch(&new_key, &roots, 50).await.unwrap();
     let Snapshot::Created { id: published, .. } = snapshot else { panic!("the earlier attempt published the manifest of epoch 1") };
     std::fs::remove_file(device.oauth().join(GITHUB.0)).unwrap();
-    assert_eq!(std::fs::read_dir(device.oauth()).unwrap().count(), 0, "premise: the logins folder exists and is empty");
+    assert_eq!(login_files(&device), 0, "premise: the logins folder exists and holds no login");
     assert_eq!(device.secrets().key_epoch, 0, "premise: the key was not saved yet");
     assert_eq!(DeviceState::load(&device.state_path()).unwrap().map(|state| state.key_epoch), Some(1), "premise: the state already moved to epoch 1");
     StoppedRotation { device, phrase, new_key, published }

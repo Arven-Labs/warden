@@ -589,10 +589,15 @@ fn write_login(device: &Device, name: &str, contents: &str) {
     std::fs::write(device.oauth.join(name), contents).unwrap();
 }
 
-/// The logins folder, name to contents; empty when the folder does not exist.
+/// The empty file that says the removals of a logins folder are real ones (P216). It is not a login.
+const SYNCED_MARK: &str = ".warden-synced";
+
+/// The logins folder, name to contents, without the mark; empty when the folder does not exist.
 fn logins(device: &Device) -> BTreeMap<String, String> {
     if device.oauth.exists() {
-        files(&device.oauth)
+        let mut found = files(&device.oauth);
+        found.remove(SYNCED_MARK);
+        found
     } else {
         BTreeMap::new()
     }
@@ -2089,6 +2094,112 @@ async fn a_logins_folder_that_was_deleted_holds_the_whole_cycle_back_and_nobody_
     b.engine.arca_sync(&store_b, 8).await.unwrap();
     assert_eq!(files(&b.vault), map(&[("note.md", "written while the logins folder is gone")]));
     assert_eq!(logins(&b), map(&[("github.json", r#"{"token":"a"}"#)]));
+}
+
+const TWO_LOGINS: [(&str, &str); 2] = [("github.json", "g"), ("slack.json", "s")];
+
+/// P216: what a sign-in does when the logins folder is gone (`write_login_atomically` creates it): the folder is back with that
+/// login alone.
+fn recreate_with_one_login(device: &Device, name: &str, contents: &str) {
+    std::fs::remove_dir_all(&device.oauth).unwrap();
+    write_login(device, name, contents);
+}
+
+#[tokio::test]
+async fn a_logins_folder_recreated_by_a_new_login_removes_nothing_from_the_other_devices() {
+    let (_hub, a, b, store_a, store_b) = two_synced_devices("p216-recreated", &[], &TWO_LOGINS).await;
+    recreate_with_one_login(&a, "notion.json", "n");
+
+    let report = a.engine.arca_sync(&store_a, 5).await.unwrap();
+    b.engine.arca_sync(&store_b, 6).await.unwrap();
+
+    let mut wrong = Vec::new();
+    if !(report.secret_folder_missing && report.cycle_skipped) {
+        wrong.push(format!("A did not hold the cycle back: {report:?}"));
+    }
+    if logins(&b) != map(&TWO_LOGINS) {
+        wrong.push(format!("B has {:?}", logins(&b)));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn stopping_and_accepting_again_merges_a_recreated_logins_folder_with_the_groups() {
+    let (_hub, a, b, store_a, store_b) = two_synced_devices("p216-way-out", &[], &TWO_LOGINS).await;
+    recreate_with_one_login(&a, "notion.json", "n");
+    a.engine.arca_sync(&store_a, 5).await.unwrap();
+
+    a.engine.arca_revoke_logins().await.unwrap();
+    a.engine.arca_sync(&store_a, 6).await.unwrap();
+    a.engine.arca_accept_logins().await.unwrap();
+    a.engine.arca_sync(&store_a, 7).await.unwrap();
+    b.engine.arca_sync(&store_b, 8).await.unwrap();
+
+    let expected = map(&[("github.json", "g"), ("notion.json", "n"), ("slack.json", "s")]);
+    assert_eq!((logins(&a), logins(&b)), (expected.clone(), expected));
+}
+
+#[tokio::test]
+async fn a_logins_folder_recreated_right_after_accepting_holds_the_cycle_back() {
+    let (_hub, a, _b, store_a, _store_b) = two_synced_devices("p216-accept", &[], &TWO_LOGINS).await;
+    a.engine.arca_revoke_logins().await.unwrap();
+    a.engine.arca_sync(&store_a, 5).await.unwrap();
+    a.engine.arca_accept_logins().await.unwrap();
+    recreate_with_one_login(&a, "notion.json", "n");
+
+    let report = a.engine.arca_sync(&store_a, 6).await.unwrap();
+    assert!(report.secret_folder_missing && report.cycle_skipped, "{report:?}");
+}
+
+/// Whoever had the logins accepted before the mark existed: the folder still holds everything it synced, so it is trusted.
+#[tokio::test]
+async fn an_intact_logins_folder_without_the_mark_syncs_and_gets_it() {
+    let (_hub, a, _b, store_a, _store_b) = two_synced_devices("p216-upgrade", &[], &TWO_LOGINS).await;
+    let mark = a.oauth.join(SYNCED_MARK);
+    let _ = std::fs::remove_file(&mark);
+
+    let report = a.engine.arca_sync(&store_a, 5).await.unwrap();
+    assert!(!report.secret_folder_missing && !report.cycle_skipped, "{report:?}");
+    assert!(mark.is_file(), "the folder is marked from now on");
+    assert!(report.secret_skipped.is_empty(), "the mark is not one of the person's files: {:?}", report.secret_skipped);
+}
+
+/// The logins are all deleted by name (the mark, a hidden file, stays), and then one is signed in again.
+#[tokio::test]
+async fn a_new_login_after_all_of_them_were_deleted_removes_nothing_from_the_other_devices() {
+    let (_hub, a, b, store_a, store_b) = two_synced_devices("p216-emptied", &[], &TWO_LOGINS).await;
+    for (name, _) in TWO_LOGINS {
+        std::fs::remove_file(a.oauth.join(name)).unwrap();
+    }
+    let emptied = a.engine.arca_sync(&store_a, 5).await.unwrap();
+    assert!(emptied.secret_emptied, "premise: {emptied:?}");
+
+    write_login(&a, "notion.json", "n");
+    let report = a.engine.arca_sync(&store_a, 6).await.unwrap();
+    b.engine.arca_sync(&store_b, 7).await.unwrap();
+
+    let mut wrong = Vec::new();
+    if !(report.secret_folder_missing && report.cycle_skipped) {
+        wrong.push(format!("A did not hold the cycle back: {report:?}"));
+    }
+    if logins(&b) != map(&TWO_LOGINS) {
+        wrong.push(format!("B has {:?}", logins(&b)));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn a_logins_folder_recreated_right_after_turning_the_mode_on_holds_the_cycle_back() {
+    let hub = hub().await;
+    let (a, _) = first_device("a-p216-enable");
+    for (name, contents) in TWO_LOGINS {
+        write_login(&a, name, contents);
+    }
+    a.engine.arca_enable(false, 1).await.unwrap();
+    recreate_with_one_login(&a, "notion.json", "n");
+
+    let report = a.engine.arca_sync(&hub.store("dev-a"), 2).await.unwrap();
+    assert!(report.secret_folder_missing && report.cycle_skipped, "{report:?}");
 }
 
 /// Two devices in sync on `logins` (written on A) and `vault` files (written on A); A enabled with the logins accepted.
