@@ -242,8 +242,8 @@ describe("the arca mode of the vault on the desktop", () => {
 
   test("a logins folder that is gone is warned about, in both languages, and nothing else changes", { timeout: TIMEOUT }, async () => {
     for (const [locale, button, warning] of [
-      ["en-US", "Sync now", /The MCP logins folder is missing, so nothing is syncing.*This cycle sent, received and removed nothing on your other devices.*stop syncing MCP logins on this screen, use Sync now, and then sync the logins again/],
-      ["pt-BR", "Sincronizar agora", /A pasta dos logins MCP não existe, então nada está sincronizando.*Este ciclo não enviou, não recebeu e não removeu nada nos seus outros dispositivos.*pare de sincronizar os logins MCP nesta tela, use Sincronizar agora e depois sincronize os logins de novo/],
+      ["en-US", "Sync now", /The MCP logins folder is missing or was recreated, so nothing is syncing.*This cycle sent, received and removed nothing on your other devices.*stop syncing MCP logins on this screen, use Sync now, and then sync the logins again/],
+      ["pt-BR", "Sincronizar agora", /A pasta dos logins MCP não existe ou foi recriada, então nada está sincronizando.*Este ciclo não enviou, não recebeu e não removeu nada nos seus outros dispositivos.*pare de sincronizar os logins MCP nesta tela, use Sincronizar agora e depois sincronize os logins de novo/],
     ]) {
       const { context, page, errors } = await openSync(() => ({ hasKey: true, on: true, pendingSend: false, hubId: HUB.id, loginsAccepted: true }), {
         arca_sync_run: () => ({ ...CLEAN_CYCLE, secretFolderMissing: true, cycleSkipped: true }),
@@ -1280,7 +1280,7 @@ describe("the arca mode of the vault on the desktop", () => {
         await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
         await page.getByRole("button", { name: "Change the key", exact: true }).click();
         await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
-        const outcome = page.getByText("The key was changed on this computer, but it was not sent to the hub: a class of files is emptied or the logins folder is missing, so nothing is syncing. Use Sync now to see the warning, resolve it there, and sync again to send the key.", { exact: true });
+        const outcome = page.getByText("The key was changed on this computer, but it was not sent to the hub: a class of files is emptied, or the logins folder is missing or was recreated, so nothing is syncing. Use Sync now to see the warning, resolve it there, and sync again to send the key.", { exact: true });
         await outcome.waitFor();
         assert.match(await outcome.getAttribute("class"), /settings-error-banner/, "not green: the key did not leave this computer");
         assert.equal(await page.getByText("The key was changed and sent to the hub.").count(), 0, "it does not claim it was sent");

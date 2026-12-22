@@ -6215,13 +6215,13 @@ mod tests {
         for (locale, line, warning, sent) in [
             (
                 i18n::Locale::En,
-                "the key was changed on this computer, but it was not sent to the hub: a class of files is emptied or the logins folder is missing, so nothing is syncing. Resolve it and run /arca sync to send.",
+                "the key was changed on this computer, but it was not sent to the hub: a class of files is emptied, or the logins folder is missing or was recreated, so nothing is syncing. Resolve it and run /arca sync to send.",
                 "No file of the vault was accepted",
                 "changed and sent",
             ),
             (
                 i18n::Locale::PtBr,
-                "a chave foi trocada neste computador, mas não foi enviada ao hub: uma classe de arquivos está esvaziada ou a pasta dos logins não existe, então nada está sincronizando. Resolva e rode /arca sync para enviar.",
+                "a chave foi trocada neste computador, mas não foi enviada ao hub: uma classe de arquivos está esvaziada, ou a pasta dos logins não existe ou foi recriada, então nada está sincronizando. Resolva e rode /arca sync para enviar.",
                 "Nenhum arquivo do cofre foi aceito",
                 "trocada e enviada",
             ),
@@ -7854,8 +7854,8 @@ mod tests {
         let emptied = ArcaSyncReport { secret_emptied: true, ..Default::default() };
         let missing = ArcaSyncReport { secret_folder_missing: true, cycle_skipped: true, ..Default::default() };
         for (locale, emptied_line, missing_line) in [
-            (i18n::Locale::En, "no login left to send, so nothing is syncing: this cycle sent, received and removed nothing", "the logins folder is gone, so nothing is syncing: this cycle sent, received and removed nothing on your other devices. In the desktop app, stop syncing MCP logins, use Sync now, then sync the logins again; do not restore an old backup"),
-            (i18n::Locale::PtBr, "nenhum login sobrou para enviar, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada", "a pasta dos logins sumiu, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada nos seus outros dispositivos. No desktop, pare de sincronizar os logins MCP, use Sincronizar agora e depois sincronize os logins de novo; não restaure um backup antigo"),
+            (i18n::Locale::En, "no login left to send, so nothing is syncing: this cycle sent, received and removed nothing", "the logins folder is gone or was recreated, so nothing is syncing: this cycle sent, received and removed nothing on your other devices. In the desktop app, stop syncing MCP logins, use Sync now, then sync the logins again; do not restore an old backup"),
+            (i18n::Locale::PtBr, "nenhum login sobrou para enviar, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada", "a pasta dos logins sumiu ou foi recriada, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada nos seus outros dispositivos. No desktop, pare de sincronizar os logins MCP, use Sincronizar agora e depois sincronize os logins de novo; não restaure um backup antigo"),
         ] {
             speak(locale);
             let lines = arca_report_lines(&emptied);

@@ -191,8 +191,8 @@ describe("what a cycle says about the logins (the secret class)", () => {
   });
 
   test("a rotation whose sync was skipped says the key was changed here but NOT sent (P210)", () => {
-    assert.match(en["arca.rotationDoneSkipped"] ?? "", /^The key was changed on this computer, but it was not sent to the hub: a class of files is emptied or the logins folder is missing, so nothing is syncing\./);
-    assert.match(ptBR["arca.rotationDoneSkipped"] ?? "", /^A chave foi trocada neste computador, mas não foi enviada ao hub: uma classe de arquivos está esvaziada ou a pasta dos logins não existe, então nada está sincronizando\./);
+    assert.match(en["arca.rotationDoneSkipped"] ?? "", /^The key was changed on this computer, but it was not sent to the hub: a class of files is emptied, or the logins folder is missing or was recreated, so nothing is syncing\./);
+    assert.match(ptBR["arca.rotationDoneSkipped"] ?? "", /^A chave foi trocada neste computador, mas não foi enviada ao hub: uma classe de arquivos está esvaziada, ou a pasta dos logins não existe ou foi recriada, então nada está sincronizando\./);
     assert.equal(en["arca.rotationDone"], "The key was changed and sent to the hub.", "the normal sentence is untouched");
   });
 
@@ -201,8 +201,8 @@ describe("what a cycle says about the logins (the secret class)", () => {
     assert.equal(noticesOf(r).folderMissing, true);
     assert.deepEqual(noticesOf(r).counts, [], "it is not a counter");
     assert.equal(summaryOf(r).key, "arca.syncSkipped");
-    assert.match(en["arca.noticeFolderMissing"] ?? "", /so nothing is syncing\. .*stop syncing MCP logins on this screen, use Sync now, and then sync the logins again.*Do not restore an old backup/);
-    assert.match(ptBR["arca.noticeFolderMissing"] ?? "", /então nada está sincronizando\. .*pare de sincronizar os logins MCP nesta tela, use Sincronizar agora e depois sincronize os logins de novo.*Não restaure um backup antigo/);
+    assert.match(en["arca.noticeFolderMissing"] ?? "", /missing or was recreated, so nothing is syncing\. .*stop syncing MCP logins on this screen, use Sync now, and then sync the logins again.*Do not restore an old backup/);
+    assert.match(ptBR["arca.noticeFolderMissing"] ?? "", /não existe ou foi recriada, então nada está sincronizando\. .*pare de sincronizar os logins MCP nesta tela, use Sincronizar agora e depois sincronize os logins de novo.*Não restaure um backup antigo/);
   });
 
   test("a cycle that only has notices is still 'nothing new' for the sentence, so the notices are told apart", () => {
