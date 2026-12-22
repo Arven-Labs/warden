@@ -45,11 +45,22 @@ function ArcaPairSection() {
         }
         return invoke<PendingEpoch[] | null>("arca_epochs_pending").then((items) => setEpochs(items ?? []));
       })
-      .catch(() => {
-        setModeOn(false);
-        setEpochs([]);
-      });
+      // A failed question keeps what the screen had: an emptied list would claim there is nothing newer without having looked.
+      .catch(() => {});
   }
+
+  // The Arca mode section is who learns about a newer epoch (a cycle, a sync, the mode turned on, an acknowledgement) and says so.
+  useEffect(() => {
+    window.addEventListener("arca-epochs-loaded", refreshSwapState);
+    return () => window.removeEventListener("arca-epochs-loaded", refreshSwapState);
+  }, []);
+
+  // What was to be replaced can go away under an open confirmation: it closes, and says the same as a click that finds nothing.
+  useEffect(() => {
+    if (!confirmingReplace || epochs.length > 0) return;
+    setConfirmingReplace(false);
+    setResult({ ok: false, text: t("arcaPair.swapNothingNewer") });
+  }, [confirmingReplace, epochs]);
 
   useEffect(() => {
     invoke<SavedHub[]>("list_hubs")
