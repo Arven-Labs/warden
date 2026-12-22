@@ -3779,7 +3779,7 @@ abstract class AppLocalizations {
   /// No description provided for @arcaModeEpochsIntro.
   ///
   /// In en, this message translates to:
-  /// **'Another device switched the vault to a newer key. Until you decide, this device keeps its old key and does not sync past it. If it was you or a device you trust, use “Replace this device\'s key with the newer one”. If you do not recognise the change, check before you acknowledge it.'**
+  /// **'Another device switched the vault to a newer key. Until you decide, this device keeps its old key and does not sync past it. If a key change on this phone stopped half way, use “Resume a change that stopped half way” and do not acknowledge it. If it was on another device of yours or one you trust, use “Replace this device\'s key with the newer one”. If you do not recognise the change, check before you acknowledge it.'**
   String get arcaModeEpochsIntro;
 
   /// No description provided for @arcaModeEpochItem.

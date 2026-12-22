@@ -44,6 +44,23 @@ describe("the confirmation of an acknowledge", () => {
   });
 });
 
+describe("\"nothing newer to swap to\" in the CLI and the desktop", () => {
+  const source = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+
+  test("says an acknowledged notice is not offered again, but that publishing again offers the swap again", () => {
+    const english = "notice you already acknowledged is not offered again; if the other device publishes again, the swap is offered again";
+    for (const [path, sentence] of [
+      ["desktop/src-tauri/src/arca_pair_cmds.rs", `a ${english}`],
+      ["crates/warden-cli/src/i18n/en.rs", `A ${english}.`],
+      ["crates/warden-cli/src/i18n/pt_br.rs", "Um aviso que você já reconheceu não é oferecido de novo; se o outro dispositivo publicar de novo, a troca volta a ser oferecida."],
+    ]) {
+      const text = source(path);
+      assert.equal(times(text, sentence), 1, path);
+      assert.doesNotMatch(text, /epoch you already acknowledged|Uma época que você já reconheceu/, path);
+    }
+  });
+});
+
 describe("the errors of the Rust core name the desktop buttons as they are written", () => {
   // `arca_sync.rs` has two (the cycle's and `heads`'), `arca_rotation.rs` one.
   for (const [file, count] of [["arca_sync.rs", 2], ["arca_rotation.rs", 1]]) {

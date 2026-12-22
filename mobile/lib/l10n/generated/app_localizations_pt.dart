@@ -2307,7 +2307,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaModeEpochsIntro =>
-      'Outro dispositivo passou o cofre para uma chave mais nova. Até você decidir, este dispositivo mantém a chave antiga e não sincroniza além dela. Se foi você ou um dispositivo de confiança, use “Trocar a chave deste dispositivo pela mais nova”. Se você não reconhece a troca, confira antes de reconhecer.';
+      'Outro dispositivo passou o cofre para uma chave mais nova. Até você decidir, este dispositivo mantém a chave antiga e não sincroniza além dela. Se uma troca de chave neste celular parou no meio, use “Retomar uma troca que parou no meio” e não a reconheça. Se foi em outro dispositivo seu ou de confiança, use “Trocar a chave deste dispositivo pela mais nova”. Se você não reconhece a troca, confira antes de reconhecer.';
 
   @override
   String arcaModeEpochItem(int epoch, String id) {

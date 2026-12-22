@@ -3298,7 +3298,9 @@ async fn after_an_acknowledge_a_new_manifest_of_the_same_epoch_is_offered_for_th
     rotate_elsewhere(&hub, "rot-ack-again", key, NEW_KEY).await;
     a.engine.arca_sync(&hub.store("dev-a-ack-again"), 3).await.expect_err("stopped");
     let seen = a.engine.arca_pending_epochs().await.unwrap();
+    assert_eq!(seen.len(), 1, "premise: one newer epoch is pending");
     a.engine.arca_acknowledge_epochs(&seen).await.unwrap();
+    assert_eq!(a.engine.arca_pending_epochs().await.unwrap(), vec![], "premise: the acknowledge took it off the list");
 
     rotate_elsewhere(&hub, "rot-ack-again-2", key, [8u8; 32]).await;
     a.engine.arca_sync(&hub.store("dev-a-ack-again"), 4).await.expect_err("stopped again");

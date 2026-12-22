@@ -427,6 +427,10 @@ void main() {
     testWidgets('a pending newer key is listed with its epoch and the short id', (tester) async {
       _savedHub();
       final backend = FakeBackend(on: true)..epochs = [_epoch(1, _hex1), _epoch(2, _hex2)];
+      // The warning is long: on the default 800x600 window the ack button below the list is not built.
+      tester.view.physicalSize = const Size(800, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await _show(tester, backend);
 
       expect(find.text(en.arcaModeEpochsTitle), findsOneWidget);
@@ -467,6 +471,9 @@ void main() {
       final backend = FakeBackend(on: true)
         ..epochs = [_epoch(1, _hex1)]
         ..acknowledgeReturns = 0;
+      tester.view.physicalSize = const Size(800, 3200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await _show(tester, backend);
       final before = backend.pendingCalls;
 
@@ -744,8 +751,9 @@ void main() {
     String advice(AppLocalizations l, String text) => text.replaceAll(l.arcaSwapGrantOpen, '').replaceAll(l.arcaSwapReplaceOpen, '').toLowerCase();
 
     test('the warning of a waiting key says to replace the key, and to check before acknowledging a change you do not recognise', () {
-      expect(en.arcaModeEpochsIntro, endsWith('If it was you or a device you trust, use “${en.arcaSwapReplaceOpen}”. If you do not recognise the change, check before you acknowledge it.'));
-      expect(pt.arcaModeEpochsIntro, endsWith('Se foi você ou um dispositivo de confiança, use “${pt.arcaSwapReplaceOpen}”. Se você não reconhece a troca, confira antes de reconhecer.'));
+      // A change of THIS phone that stopped half way is in the list too, and only its own 24 words finish it: that case comes first.
+      expect(en.arcaModeEpochsIntro, endsWith('If a key change on this phone stopped half way, use “${en.arcaRotationResumeOpen}” and do not acknowledge it. If it was on another device of yours or one you trust, use “${en.arcaSwapReplaceOpen}”. If you do not recognise the change, check before you acknowledge it.'));
+      expect(pt.arcaModeEpochsIntro, endsWith('Se uma troca de chave neste celular parou no meio, use “${pt.arcaRotationResumeOpen}” e não a reconheça. Se foi em outro dispositivo seu ou de confiança, use “${pt.arcaSwapReplaceOpen}”. Se você não reconhece a troca, confira antes de reconhecer.'));
     });
 
     test('only a key that is the one in use is told to get a new key: the other refusals are not cured by one', () {
