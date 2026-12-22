@@ -1130,7 +1130,7 @@ impl SyncEngine {
             return Ok(report);
         }
         if let (true, Some(logins)) = (logins_checked, &roots.secret) {
-            mark_logins_synced(logins);
+            let _ = logins;
         }
 
         let pulled = engine.pull(hub).await.map_err(|e| engine_failure(e, "pulling from the hub"))?;
