@@ -2760,10 +2760,89 @@ async fn accepting_with_a_local_login_that_differs_from_the_groups_is_refused_an
     write_login(&b, "github.json", "mine, different");
 
     let err = format!("{:#}", b.engine.arca_accept_logins().await.unwrap_err());
-    // the arca's `apply` says "local changes" without naming the file, so the message cannot name it (a later improvement)
-    assert!(err.contains("differs from the one the group has"), "the error says why: {err}");
+    assert_eq!(err, refusal_naming_one("github"));
     assert_eq!(logins(&b), map(&[("github.json", "mine, different")]), "nothing was written: slack.json was not brought either");
     assert!(!load_mode(&mode_path_for(&b.manifest)).unwrap().unwrap().secret_accepted, "the acceptance was not recorded");
+}
+
+fn refusal_naming_one(name: &str) -> String {
+    format!("this login differs from the one the group has: {name}. Nothing was changed: disconnect it in Settings and sync the MCP logins again")
+}
+
+/// A group with the `github` and `slack` logins, and a device that joined it with the mode on and the logins not accepted yet.
+async fn group_and_newcomer(name: &str) -> (Hub, Device) {
+    let hub = hub().await;
+    let (a, key) = first_device(&format!("{name}-a"));
+    write_login(&a, "github.json", "from the group");
+    write_login(&a, "slack.json", "s");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    a.engine.arca_sync(&hub.store("dev-a"), 2).await.unwrap();
+
+    let b = paired_device(&format!("{name}-b"), key);
+    b.engine.0.arca_enable(false, 3).await.unwrap();
+    b.engine.arca_sync(&hub.store("dev-b"), 4).await.unwrap();
+    (hub, b)
+}
+
+async fn accept_refusal(device: &Device) -> String {
+    format!("{:#}", device.engine.arca_accept_logins().await.unwrap_err())
+}
+
+/// P220 (8): only the login that differs is named; an equal one and one the group does not have are not, and no contents.
+#[tokio::test]
+async fn the_refusal_names_the_login_that_differs_and_no_other() {
+    let (_hub, b) = group_and_newcomer("p220-one").await;
+    write_login(&b, "github.json", "mine, different");
+    write_login(&b, "slack.json", "s");
+    write_login(&b, "notion.json", "only here");
+
+    let err = accept_refusal(&b).await;
+
+    assert_eq!(err, refusal_naming_one("github"));
+    assert_eq!(logins(&b), map(&[("github.json", "mine, different"), ("notion.json", "only here"), ("slack.json", "s")]));
+}
+
+#[tokio::test]
+async fn the_refusal_names_every_login_that_differs() {
+    let (_hub, b) = group_and_newcomer("p220-two").await;
+    write_login(&b, "github.json", "mine, different");
+    write_login(&b, "slack.json", "mine too");
+
+    let err = accept_refusal(&b).await;
+
+    assert_eq!(err, "these logins differ from the ones the group has: github, slack. Nothing was changed: disconnect them in Settings and sync the MCP logins again");
+}
+
+#[tokio::test]
+async fn the_refusal_names_a_login_that_differs_without_changing_size() {
+    let (_hub, b) = group_and_newcomer("p220-size").await;
+    write_login(&b, "github.json", "from the grouq");
+    assert_eq!("from the grouq".len(), "from the group".len(), "premise: same size");
+
+    let err = accept_refusal(&b).await;
+
+    assert_eq!(err, refusal_naming_one("github"));
+}
+
+/// Something that is not a plain file where a login goes refuses the acceptance too, and is named.
+#[tokio::test]
+async fn the_refusal_names_a_login_whose_place_holds_something_else() {
+    let mut wrong = Vec::new();
+    let (_hub, b) = group_and_newcomer("p220-folder").await;
+    std::fs::create_dir_all(b.oauth.join("github.json")).unwrap();
+    wrong.push(("folder", accept_refusal(&b).await));
+    #[cfg(unix)]
+    {
+        let (_hub, b) = group_and_newcomer("p220-link").await;
+        let target = b.oauth.with_file_name("elsewhere.json");
+        std::fs::write(&target, "from the group").unwrap();
+        std::fs::create_dir_all(&b.oauth).unwrap();
+        std::os::unix::fs::symlink(&target, b.oauth.join("github.json")).unwrap();
+        wrong.push(("link", accept_refusal(&b).await));
+    }
+
+    wrong.retain(|(_, err)| *err != refusal_naming_one("github"));
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[tokio::test]
