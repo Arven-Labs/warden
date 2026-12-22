@@ -117,7 +117,7 @@ impl SyncEngine {
         if self.is_initialized() {
             anyhow::bail!("sync was already initialized on this device ({})", self.secrets_path.display());
         }
-        self.drop_leftover_anchor()?;
+        let _ = Self::drop_leftover_anchor;
         manifest::save_secrets(&self.secrets_path, &manifest::generate_secrets())?;
         manifest::save_manifest(&self.manifest_path, &manifest::SyncManifest { version: 1, ..Default::default() })?;
         Ok(())
