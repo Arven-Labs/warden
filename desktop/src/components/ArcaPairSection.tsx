@@ -137,7 +137,6 @@ function ArcaPairSection() {
     try {
       const fresh = (await invoke<PendingEpoch[] | null>("arca_epochs_pending")) ?? [];
       // The answer waits behind a sync cycle: whatever the person started meanwhile, running or finished, owns the screen now.
-      if (asked !== askedRef.current) return;
       setEpochs(fresh);
       if (fresh.length === 0) {
         setResult({ ok: false, text: t("arcaPair.swapNothingNewer"), nothingNewer: true });
