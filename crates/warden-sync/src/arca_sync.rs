@@ -1073,7 +1073,7 @@ impl SyncEngine {
         if anchor.key_epoch > key_epoch {
             return Err(AnchorError::BrokenRecord.into());
         }
-        if anchor.key_epoch < key_epoch {
+        if anchor.key_epoch + 1 < key_epoch {
             remove_if_there(&path, false)?;
             return Ok(None);
         }
