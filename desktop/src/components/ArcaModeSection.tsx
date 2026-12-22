@@ -130,7 +130,7 @@ function ArcaModeSection() {
       .then((items) => {
         setEpochs(items ?? []);
         // The pairing section has its own copy of this for the swap buttons. Not "arca-epochs-changed": this section listens to it.
-        window.dispatchEvent(new CustomEvent<PendingEpoch[]>("arca-epochs-loaded", { detail: items ?? [] }));
+        window.dispatchEvent(new CustomEvent<PendingEpoch[]>("arca-epochs-changed", { detail: items ?? [] }));
       })
       .catch(() => {});
   }
