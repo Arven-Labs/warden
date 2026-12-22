@@ -1677,6 +1677,12 @@ async fn missing_parents(store: &DiskStore, keys: &EpochKeys) -> Result<Vec<[u8;
     Ok(missing)
 }
 
+#[allow(dead_code)]
+async fn drop_incomplete(store: &DiskStore, keys: &EpochKeys, accepted: &[[u8; 32]]) -> Result<Vec<[u8; 32]>, StoreError> {
+    let _ = (store, keys, accepted);
+    Ok(Vec::new())
+}
+
 /// An engine call that failed, as an error the person can read: `what` is what the cycle was doing.
 ///
 /// A few failures get their own words, because the arca's are about its internals and the person has to know what to do next:
@@ -2041,6 +2047,84 @@ mod tests {
         sealed_child(&store, 1, Some(left), &[right], 6, true).await;
         sealed_child(&store, 1, None, &[], 1, true).await;
         assert!(!gap_of(&store).await);
+    }
+
+    // ---------- `drop_incomplete` (P218) ----------
+
+    /// Runs the cleanup with `accepted` as the manifests this device already took, and returns what it named as missing.
+    async fn dropped_for(store: &DiskStore, accepted: &[Hash32]) -> Vec<[u8; 32]> {
+        let accepted: Vec<[u8; 32]> = accepted.iter().map(|hash| hash.0).collect();
+        drop_incomplete(store, &EpochKeys::derive(&VaultKey::from_bytes([3u8; 32]), 1), &accepted).await.unwrap()
+    }
+
+    async fn kept(store: &DiskStore, hash: Hash32) -> bool {
+        store.has(&ObjectId { kind: ObjectKind::Manifest, hash: hash.0 }).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_child_of_a_missing_manifest_and_its_descendants_are_dropped() {
+        let store = gap_store("drop-chain");
+        let first = sealed_child(&store, 1, None, &[], 1, true).await;
+        let hidden = sealed_child(&store, 1, Some(first), &[], 2, false).await;
+        let child = sealed_child(&store, 1, Some(hidden), &[], 3, true).await;
+        let grandchild = sealed_child(&store, 1, Some(child), &[], 4, true).await;
+
+        assert_eq!(dropped_for(&store, &[first]).await, vec![hidden.0]);
+
+        assert!(kept(&store, first).await);
+        assert!(!kept(&store, child).await && !kept(&store, grandchild).await);
+    }
+
+    #[tokio::test]
+    async fn a_missing_merged_from_drops_the_merge() {
+        let store = gap_store("drop-merged");
+        let first = sealed_child(&store, 1, None, &[], 1, true).await;
+        let hidden = sealed_child(&store, 1, Some(first), &[], 2, false).await;
+        let merge = sealed_child(&store, 1, Some(first), &[hidden], 3, true).await;
+
+        assert_eq!(dropped_for(&store, &[first]).await, vec![hidden.0]);
+
+        assert!(kept(&store, first).await && !kept(&store, merge).await);
+    }
+
+    #[tokio::test]
+    async fn what_was_accepted_stays_with_its_gap_and_a_new_child_of_the_same_missing_one_is_dropped() {
+        let store = gap_store("drop-accepted");
+        let hidden = sealed_child(&store, 1, None, &[], 1, false).await;
+        let old = sealed_child(&store, 1, Some(hidden), &[], 2, true).await;
+        let tip = sealed_child(&store, 1, Some(old), &[], 3, true).await;
+        let other = sealed_child(&store, 1, Some(hidden), &[], 4, true).await;
+
+        assert_eq!(dropped_for(&store, &[tip]).await, vec![hidden.0]);
+
+        assert!(kept(&store, old).await && kept(&store, tip).await, "what was accepted stays");
+        assert!(!kept(&store, other).await);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_dropped_while_an_accepted_manifest_is_not_in_the_store() {
+        let store = gap_store("drop-no-accepted");
+        let lost = sealed_child(&store, 1, None, &[], 1, false).await;
+        let child = sealed_child(&store, 1, Some(lost), &[], 2, true).await;
+
+        assert_eq!(dropped_for(&store, &[lost]).await, Vec::<[u8; 32]>::new());
+
+        assert!(kept(&store, child).await);
+    }
+
+    #[tokio::test]
+    async fn a_whole_history_has_nothing_dropped() {
+        let store = gap_store("drop-whole");
+        let first = sealed_child(&store, 1, None, &[], 1, true).await;
+        let left = sealed_child(&store, 1, Some(first), &[], 2, true).await;
+        let right = sealed_child(&store, 1, Some(first), &[], 3, true).await;
+        let merge = sealed_child(&store, 1, Some(left), &[right], 4, true).await;
+
+        assert_eq!(dropped_for(&store, &[first]).await, Vec::<[u8; 32]>::new());
+
+        for hash in [first, left, right, merge] {
+            assert!(kept(&store, hash).await);
+        }
     }
 
     // ---------- `pull_to_the_end` (P187): the key change repeats the pull until the hub is copied ----------
