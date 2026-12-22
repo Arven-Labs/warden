@@ -1166,7 +1166,7 @@ impl SyncEngine {
         let keys = epoch_keys(&self.load_secrets()?);
         // P215: a cycle held by the anchor leaves what the hub delivered in the replica. It is put away here, before the tips are
         // read, or an edit made meanwhile would not be part of any snapshot.
-        if anchor.is_some() {
+        if anchor.is_some() && folder.hash == [0u8; 32] {
             self.keep_only_own_history(&keys, &folder).await?;
         }
         self.drop_incomplete_manifests(&keys).await?;
