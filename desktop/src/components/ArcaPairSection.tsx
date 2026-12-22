@@ -20,7 +20,8 @@ function ArcaPairSection() {
   const [running, setRunning] = useState(false);
   const [view, setView] = useState<PairView>(emptyView);
   const [typed, setTyped] = useState("");
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  // `nothingNewer` marks the one result that stops being true by itself, when a newer epoch turns up again.
+  const [result, setResult] = useState<{ ok: boolean; text: string; nothingNewer?: boolean } | null>(null);
   // The key swap (P-49): which side is running, the newer epochs that make "replace" possible, and its confirmation (the offer sits
   // on the hub for 10 minutes, so the person is asked before it is published).
   const [swap, setSwap] = useState<SwapSide | null>(null);
@@ -32,7 +33,8 @@ function ArcaPairSection() {
   const runningRef = useRef(false);
 
   // The swap only exists with the arca mode on (the backend refuses it otherwise), and the epochs are only asked then, as the mode
-  // section does. Best effort: without the answers there are just no swap buttons (the ordinary pairing does not depend on them).
+  // section does. Best effort: a failed question keeps what the screen had, so before the first answer there are no swap buttons (the
+  // ordinary pairing does not depend on them).
   const [modeOn, setModeOn] = useState(false);
   function refreshSwapState() {
     invoke<{ on?: boolean } | null>("arca_mode_status")
@@ -49,17 +51,26 @@ function ArcaPairSection() {
       .catch(() => {});
   }
 
-  // The Arca mode section is who learns about a newer epoch (a cycle, a sync, the mode turned on, an acknowledgement) and says so.
+  // The Arca mode section is who learns about a newer epoch (a cycle, a sync, the mode turned on, an acknowledgement), and hands over
+  // the list it read: asking again here would queue behind a sync cycle and could show something else meanwhile.
   useEffect(() => {
-    window.addEventListener("arca-epochs-loaded", refreshSwapState);
-    return () => window.removeEventListener("arca-epochs-loaded", refreshSwapState);
+    const onLoaded = (event: Event) => {
+      setModeOn(true);
+      setEpochs((event as CustomEvent<PendingEpoch[]>).detail);
+    };
+    window.addEventListener("arca-epochs-loaded", onLoaded);
+    return () => window.removeEventListener("arca-epochs-loaded", onLoaded);
   }, []);
 
-  // What was to be replaced can go away under an open confirmation: it closes, and says the same as a click that finds nothing.
+  // What was to be replaced can go away under an open confirmation: it closes, and says the same as a click that finds nothing. That
+  // sentence leaves the screen when an epoch is pending again.
   useEffect(() => {
-    if (!confirmingReplace || epochs.length > 0) return;
-    setConfirmingReplace(false);
-    setResult({ ok: false, text: t("arcaPair.swapNothingNewer") });
+    if (epochs.length > 0) {
+      setResult((current) => (current?.nothingNewer ? null : current));
+    } else if (confirmingReplace) {
+      setConfirmingReplace(false);
+      setResult({ ok: false, text: t("arcaPair.swapNothingNewer"), nothingNewer: true });
+    }
   }, [confirmingReplace, epochs]);
 
   useEffect(() => {
@@ -121,13 +132,16 @@ function ArcaPairSection() {
     setResult(null);
     try {
       const fresh = (await invoke<PendingEpoch[] | null>("arca_epochs_pending")) ?? [];
+      // The answer waits behind a sync cycle: a pairing started meanwhile owns the screen now.
+      if (runningRef.current) return;
       setEpochs(fresh);
       if (fresh.length === 0) {
-        setResult({ ok: false, text: t("arcaPair.swapNothingNewer") });
+        setResult({ ok: false, text: t("arcaPair.swapNothingNewer"), nothingNewer: true });
         return;
       }
       setConfirmingReplace(true);
     } catch (e) {
+      if (runningRef.current) return;
       setResult({ ok: false, text: t("arcaPair.failed", { message: String(e) }) });
     }
   }
