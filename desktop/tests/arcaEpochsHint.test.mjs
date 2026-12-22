@@ -1,6 +1,6 @@
-// The hint above the list of pending key epochs ("Newer key found") tells a device that sees a newer epoch to pair again. That is wrong
+// The hint above the list of pending key epochs ("Newer key found") tells a device that sees a newer epoch to replace its key. That is wrong
 // for a person whose OWN key change stopped half way: the newer epoch is the one this device published, the 24 words they wrote down
-// finish it, and pairing again or acknowledging the epoch would throw the change away. So the same hint, for everyone, ends with one
+// finish it, and replacing the key or acknowledging the epoch would throw the change away. So the same hint, for everyone, ends with one
 // conditional sentence that sends that person to the resume of the key change block (the label is read from `arca.rotationResume`, so
 // the text cannot drift from the button). Run with `npm test`.
 

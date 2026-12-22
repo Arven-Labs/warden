@@ -1306,8 +1306,8 @@ impl SyncEngine {
             if why.is_none() {
                 self.take_the_anchor(&store, &keys, anchor).await?;
             }
-            // A newer key is told first: it is what has to be done before anything else. If it were left to the merge below, it would
-            // be worded as pairing again, which a device that has a key cannot do.
+            // A newer key is told first: it is what has to be done before anything else. Left to the merge below, it would get the
+            // wording of a failed cycle (`engine_failure`), not the one for a device that cannot sync at all.
             if let Err(error @ EngineError::NeedsNewKey { .. }) = engine.heads().await {
                 return Err(heads_failure(error));
             }

@@ -2299,7 +2299,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get arcaModeEpochsIntro =>
-      'Another device switched the vault to a newer key. Until you decide, this device keeps its old key and does not sync past it. Check that the change was yours before you acknowledge it.';
+      'Another device switched the vault to a newer key. Until you decide, this device keeps its old key and does not sync past it. If it was you or a device you trust, use “Replace this device\'s key with the newer one”. If you do not recognise the change, check before you acknowledge it.';
 
   @override
   String arcaModeEpochItem(int epoch, String id) {
@@ -2478,11 +2478,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get arcaRotationCauseNewerEpoch =>
-      'A newer key is already stored and this device has not accepted it. If a change of key on this device stopped half way with another phrase, use Resume a change that stopped half way, type the 24 words of that one and do not accept its epoch. If it was you or a device you trust that changed the key, use “Replace this device\'s key with the newer one” on this device, and on the device that changed the key choose “Hand the new key to another device”.If you do not recognise it, look at the pending key changes first and only then accept them: the epoch of a stored object is not authenticated, so anyone who holds the old key can forge one.';
+      'A newer key is already stored and this device has not accepted it. If a change of key on this device stopped half way with another phrase, use Resume a change that stopped half way, type the 24 words of that one and do not accept its epoch. If it was you or a device you trust that changed the key, use “Replace this device\'s key with the newer one” on this device, and on the device that changed the key choose “Hand the new key to another device”. Ifyou do not recognise it, look at the pending key changes first and only then accept them: the epoch of a stored object is not authenticated, so anyone who holds the old key can forge one.';
 
   @override
   String get arcaRotationErrNewerEpochResume =>
-      'Nothing was written. These 24 words may not be the ones of the change that stopped half way (a forged object of a newer epoch causes the same error): check the pending key changes. If a change on this device did stop, type the 24 words of that change and do not accept its epoch. If it was you or a device you trust that changed the key, use “Replace this device\'s key with the newer one” on this device, and on the device that changed the key choose “Hand the new key to another device”.If you do not recognise it, look at the pending key changes first and only then accept them: the epoch of a stored object is not authenticated, so anyone who holds the old key can forge one.';
+      'Nothing was written. These 24 words may not be the ones of the change that stopped half way (a forged object of a newer epoch causes the same error): check the pending key changes. If a change on this device did stop, type the 24 words of that change and do not accept its epoch. If it was you or a device you trust that changed the key, use “Replace this device\'s key with the newer one” on this device, and on the device that changed the key choose “Hand the new key to another device”. Ifyou do not recognise it, look at the pending key changes first and only then accept them: the epoch of a stored object is not authenticated, so anyone who holds the old key can forge one.';
 
   @override
   String get arcaRotationErrNothingToResume =>

@@ -40,7 +40,7 @@ pub enum RotationError {
     /// of the folders and some re-sealed ones were sent.
     Refused(String),
     /// A newer key epoch than this device's is already in the store and was not acknowledged. This attempt wrote nothing, but a new
-    /// key will hit the same wall: either another device rotated (pair again or look at the pending epochs), or an earlier rotation
+    /// key will hit the same wall: either another device rotated (replace the key or look at the pending epochs), or an earlier rotation
     /// of this device stopped half way with **another** phrase (type the 24 words of that one).
     NewerEpoch,
     /// It may have stopped half way: the new manifest can be out while the folder pointer or the secrets are not saved yet. Type
@@ -106,7 +106,7 @@ impl Remedy {
             Remedy::StorageChanged => "the storage no longer continues the history this device accepted: check the hub or folder it syncs with before trying again (a new key does not fix it). Do not delete state files to get around it: that turns off the protection against the storage going back in time",
             Remedy::NeedsRepair => "something this device needs cannot be used (the arca's state or journal file is damaged, a manifest in the local storage cannot be read, the logins folder is not usable, or no next key epoch exists): this screen cannot fix it, and a new key does not either. Do not delete state files to get around it: that turns off the protection against the storage going back in time",
             Remedy::ClassEmptied => "a class that the already published manifest has is empty in the folder (it can be the logins class, not only the vault): put back ALL the files of that class that you did not mean to delete, only files that were there when the change started (for example from the trash) and NEVER an old backup as a whole, because files deleted on purpose would come back and be published to every device, credentials included. One file is only the minimum the program demands: the rest would be published as removed on every device. Then finish with the SAME 24 words (a new key would meet the epoch already published). If you emptied it on purpose: put any one file back, finish the change with the same 24 words, and only then delete it and sync",
-            Remedy::NothingToResume => "no manifest of a new key is in this device's local storage, so there is nothing to finish here and these 24 words complete nothing. If they are the key another of your devices already uses, do not throw them away: pair this device with it instead. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (the phrase of an attempt that published nothing is not needed)",
+            Remedy::NothingToResume => "no manifest of a new key is in this device's local storage, so there is nothing to finish here and these 24 words complete nothing. If they are the key another of your devices already uses, do not throw them away: sync, and when the newer key shows up, replace this device's key with it instead. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (the phrase of an attempt that published nothing is not needed)",
         }
     }
 }
