@@ -1811,7 +1811,7 @@ async fn drop_incomplete(store: &DiskStore, aside: &Path, keys: &EpochKeys, acce
     }
     let mut dropped: HashSet<[u8; 32]> = HashSet::new();
     while let Some(hash) = waiting.pop() {
-        if !protected.contains(&hash) && dropped.insert(hash) {
+        if dropped.insert(hash) {
             waiting.extend(children.get(&hash).into_iter().flatten());
         }
     }
