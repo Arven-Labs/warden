@@ -99,7 +99,6 @@ function ArcaPairSection() {
   async function start(side: SwapSide | null = null) {
     // The backend refuses a second pairing too, but a second click must not hide the screen of the one that runs.
     if (runningRef.current) return;
-    askedRef.current += 1;
     setResult(null);
     setView(emptyView);
     setTyped("");
