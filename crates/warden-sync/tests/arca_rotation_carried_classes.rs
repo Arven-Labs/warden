@@ -561,6 +561,20 @@ async fn an_emptied_logins_folder_on_a_resume_stays_a_stop_and_the_same_phrase_f
     assert_eq!(device.store_view(&old_key, &new_key).await, premise.view, "no second manifest of epoch 1 was published");
 }
 
+/// P216: a rotation that stopped after moving the folder pointer and before saving the key, on a logins folder without the mark: the
+/// manifest the folder reflects only opens with the new key.
+#[tokio::test]
+async fn a_resume_with_the_folder_pointer_already_at_the_new_epoch_and_a_recreated_logins_folder_finishes() {
+    let StoppedRotation { device, phrase, new_key, published } = rotation_stopped_with_the_logins_folder_emptied("resume-recreated").await;
+    std::fs::write(device.base.join("arca_folder.txt"), published.to_string()).unwrap();
+    std::fs::remove_file(device.oauth().join(".warden-synced")).unwrap();
+    std::fs::write(device.oauth().join("notion.json"), "n").unwrap();
+
+    PendingRotation::from_phrase(&phrase).unwrap().confirm_detailed(&[], true, &device.engine, 100).await.unwrap();
+
+    assert_eq!(device.secrets().vault_key, *new_key.export_bytes(), "the key was saved");
+}
+
 /// The same resume, after the person acknowledged the epoch of the stopped rotation (what the text of `NewerEpoch` says not to do, but
 /// a person can). The engine of the current epoch then steps over that manifest (`heads` works again), so a sign taken from `heads`
 /// would read this resume as a first attempt and say "nothing was published" with the new epoch's manifest in the store. The sign is

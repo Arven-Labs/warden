@@ -1973,7 +1973,8 @@ async fn a_missing_logins_folder_is_created_empty_when_the_person_accepts() {
     engine.init_fresh().unwrap();
     engine.arca_enable_with(false, true, 1).await.unwrap();
     assert!(logins.is_dir());
-    assert_eq!(std::fs::read_dir(&logins).unwrap().count(), 0);
+    let held: Vec<_> = std::fs::read_dir(&logins).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(held, [SYNCED_MARK], "no login, only the mark of a folder that was turned on (P216)");
 }
 
 #[tokio::test]
@@ -2139,6 +2140,23 @@ async fn stopping_and_accepting_again_merges_a_recreated_logins_folder_with_the_
     assert_eq!((logins(&a), logins(&b)), (expected.clone(), expected));
 }
 
+/// The way out when a login of the group was signed into again: accepting refuses the new one until it is removed.
+#[tokio::test]
+async fn accepting_after_signing_into_a_synced_login_again_needs_that_login_disconnected_first() {
+    let (_hub, a, _b, store_a, _store_b) = two_synced_devices("p216-same-name", &[], &TWO_LOGINS).await;
+    recreate_with_one_login(&a, "github.json", "a new token");
+    assert!(a.engine.arca_sync(&store_a, 5).await.unwrap().secret_folder_missing, "premise");
+    a.engine.arca_revoke_logins().await.unwrap();
+    a.engine.arca_sync(&store_a, 6).await.unwrap();
+
+    let err = format!("{:#}", a.engine.arca_accept_logins().await.unwrap_err());
+    assert!(err.contains("differs from the one the group has"), "{err}");
+
+    std::fs::remove_file(a.oauth.join("github.json")).unwrap();
+    a.engine.arca_accept_logins().await.unwrap();
+    assert_eq!(logins(&a), map(&TWO_LOGINS));
+}
+
 #[tokio::test]
 async fn a_logins_folder_recreated_right_after_accepting_holds_the_cycle_back() {
     let (_hub, a, _b, store_a, _store_b) = two_synced_devices("p216-accept", &[], &TWO_LOGINS).await;
@@ -2161,6 +2179,8 @@ async fn an_intact_logins_folder_without_the_mark_syncs_and_gets_it() {
     let report = a.engine.arca_sync(&store_a, 5).await.unwrap();
     assert!(!report.secret_folder_missing && !report.cycle_skipped, "{report:?}");
     assert!(mark.is_file(), "the folder is marked from now on");
+    // The second cycle scans a folder that already has the mark.
+    let report = a.engine.arca_sync(&store_a, 6).await.unwrap();
     assert!(report.secret_skipped.is_empty(), "the mark is not one of the person's files: {:?}", report.secret_skipped);
 }
 
@@ -2168,6 +2188,7 @@ async fn an_intact_logins_folder_without_the_mark_syncs_and_gets_it() {
 #[tokio::test]
 async fn a_new_login_after_all_of_them_were_deleted_removes_nothing_from_the_other_devices() {
     let (_hub, a, b, store_a, store_b) = two_synced_devices("p216-emptied", &[], &TWO_LOGINS).await;
+    assert!(a.oauth.join(SYNCED_MARK).is_file(), "premise: the folder is marked");
     for (name, _) in TWO_LOGINS {
         std::fs::remove_file(a.oauth.join(name)).unwrap();
     }

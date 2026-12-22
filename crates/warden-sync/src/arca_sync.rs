@@ -274,8 +274,9 @@ pub struct ArcaSyncReport {
     /// Objects the hub holds that this vault cannot open (another vault's, an old version's, or forged): the pull ignores them and
     /// lists them again every cycle. A count, never the ids.
     pub forged: usize,
-    /// The person accepted the logins but their folder is gone: the whole cycle was left out, for every class (nothing pulled, applied
-    /// or sent: P209), and the folder was not recreated empty, which would have removed every login for the group (P-36, 9f).
+    /// The person accepted the logins but their folder is gone, or was recreated and lacks logins it had synced (P216): the whole
+    /// cycle was left out, for every class (nothing pulled, applied or sent: P209), and a folder that is gone was not recreated empty,
+    /// which would have removed every login for the group (P-36, 9f).
     pub secret_folder_missing: bool,
     /// No file of the vault was accepted on this computer (each is gone or was skipped): the arca refuses a snapshot that empties a whole class (arca#80), so the
     /// whole cycle ended after the snapshot (nothing pulled, applied or sent, for any class: P206) until the files are back or the
@@ -288,7 +289,7 @@ pub struct ArcaSyncReport {
     pub vault_emptied: bool,
     /// Same for the logins: the folder exists but has no login left that this device would apply (the arca counts only those).
     pub secret_emptied: bool,
-    /// The cycle ended before the pull (right after the snapshot, or without one: P208) because a class was emptied (P206) or the logins folder is gone (P209): the hub was not contacted at all, so this `Ok`
+    /// The cycle ended before the pull (right after the snapshot, or without one: P208) because a class was emptied (P206) or the logins folder is gone or lacks synced logins (P209, P216): the hub was not contacted at all, so this `Ok`
     /// proves nothing about the hub, the token or the address. A caller that adopts the hub after "a sync that worked" must not.
     pub cycle_skipped: bool,
     /// Files the vault got from other devices: created, updated and removed.
@@ -575,7 +576,8 @@ impl SyncEngine {
             ];
             let store = DiskStore::open(store_path_for(&self.manifest_path)).map_err(|e| open_refusal(e.into()))?;
             let folder = load_folder(&folder_path_for(&self.manifest_path)).map_err(open_refusal)?;
-            if logins_folder_was_recreated(&store, &keys, &folder, &logins).await.map_err(open_refusal)? {
+            // An emptied folder keeps its root: the arca's floor refuses it with its own text.
+            if let LoginsFolder::Recreated = check_logins_folder(&store, &keys, &folder, &logins).await.map_err(open_refusal)? {
                 roots.secret = None;
             }
         }
@@ -1018,15 +1020,6 @@ impl SyncEngine {
         report.orphans_swept = self.sweep_store_orphans().await;
         report.conflict_orphans_swept = self.sweep_conflict_temporaries(&engine, &roots).await;
         let mut folder = load_folder(&folder_path)?;
-        // P216: after the recovery above, which may be what puts a login back. A folder that was deleted and put back by a sign-in is
-        // the folder that is gone (P209): no root, and the gate below holds the cycle.
-        if let Some(logins) = roots.secret.clone() {
-            let store = DiskStore::open(store_path_for(&self.manifest_path))?;
-            if logins_folder_was_recreated(&store, &[epoch_keys(&self.load_secrets()?)], &folder, &logins).await? {
-                report.secret_folder_missing = true;
-                roots.secret = None;
-            }
-        }
         // P213: a class the person confirmed was emptied while the tip was ahead of the folder (no snapshot before the pull).
         let mut confirmed_emptied = false;
 
@@ -1034,6 +1027,27 @@ impl SyncEngine {
         let heads = engine.heads().await?;
         if !heads.rejected.is_empty() {
             anyhow::bail!("{} manifests in the local arca storage cannot be read; refusing to build on them", heads.rejected.len());
+        }
+        // P216: after the recovery above, which may be what puts a login back, and after `heads`, whose refusals say what to do. With
+        // no tip at all nothing was ever stored here, so there is nothing to check, and the folder is not marked either.
+        let logins_checked = !heads.tips.is_empty();
+        if let (true, Some(logins)) = (logins_checked, roots.secret.clone()) {
+            let store = DiskStore::open(store_path_for(&self.manifest_path))?;
+            match check_logins_folder(&store, &[epoch_keys(&self.load_secrets()?)], &folder, &logins).await? {
+                LoginsFolder::Trusted => {}
+                // Like the folder that is gone (P209): no root, and the gate below holds the cycle.
+                LoginsFolder::Recreated => {
+                    report.secret_folder_missing = true;
+                    roots.secret = None;
+                }
+                // Decided here, on one reading: left to the arca's floor, a login signed in before the scan would hide that the
+                // others are gone.
+                LoginsFolder::Emptied if !allow_empty.contains(&Class::Secret) => {
+                    report.secret_emptied = true;
+                    roots.secret = None;
+                }
+                LoginsFolder::Emptied => {}
+            }
         }
         if heads.tips.len() == 1 && heads.tips[0].id == folder {
             // The arca refuses a snapshot that would leave a whole class with no entry (arca#80): a folder emptied by hand would
@@ -1115,7 +1129,7 @@ impl SyncEngine {
             report.cycle_skipped = true;
             return Ok(report);
         }
-        if let Some(logins) = &roots.secret {
+        if let (true, Some(logins)) = (logins_checked, &roots.secret) {
             mark_logins_synced(logins);
         }
 
@@ -1423,8 +1437,9 @@ fn skipped_logins(skipped: Vec<Skipped>) -> Vec<SkippedLogin> {
         .collect()
 }
 
-/// P216: the empty file that says "what is missing from this logins folder was removed on purpose". It is not a login name, so the
-/// arca neither sends, applies nor removes it. A folder that was deleted and put back by a sign-in does not have it.
+/// P216: the empty file that says "trust what is missing from this logins folder as removed". It is not a login name, so the arca
+/// neither sends, applies nor removes it. A folder that was deleted and put back by a sign-in does not have it. A copy of an old
+/// folder that brings it along is trusted too (a known limit).
 const SYNCED_MARK: &str = ".warden-synced";
 
 /// Best effort (the next cycle tries again). `create_new`: it never writes through what is already there, and never creates the folder.
@@ -1436,21 +1451,27 @@ fn mark_logins_synced(dir: &Path) {
     let _ = options.open(dir.join(SYNCED_MARK));
 }
 
-/// P216: whether the logins folder `dir` is one that was put back after being deleted: it has no mark, it holds some login, and a
-/// login of the manifest the folder reflects (`folder`) is not in it. Without the mark that is the test, so whoever synced logins
-/// before the mark existed, and whoever puts all the files back, goes on. An empty folder is the arca's floor's case
-/// (`secret_emptied`). Fail-closed: a folder or a manifest that cannot be read is an error.
-async fn logins_folder_was_recreated(store: &DiskStore, keys: &[EpochKeys], folder: &ObjectId, dir: &Path) -> anyhow::Result<bool> {
+/// What `check_logins_folder` found (P216).
+enum LoginsFolder {
+    /// It has the mark, or it holds every login of the manifest it reflects (or that manifest lists none).
+    Trusted,
+    /// No mark, some login in it, and a login of the manifest is not.
+    Recreated,
+    /// No mark, no login in it, and the manifest lists some.
+    Emptied,
+}
+
+/// P216: whether the logins folder `dir` can be believed about what is not in it. Without the mark the test is its content against
+/// the manifest the folder reflects (`folder`), so whoever synced logins before the mark existed and still has all of them, and
+/// whoever puts all the files back, goes on. A folder or a manifest that cannot be read is an error.
+async fn check_logins_folder(store: &DiskStore, keys: &[EpochKeys], folder: &ObjectId, dir: &Path) -> anyhow::Result<LoginsFolder> {
     if std::fs::symlink_metadata(dir.join(SYNCED_MARK)).is_ok_and(|m| m.is_file()) {
-        return Ok(false);
+        return Ok(LoginsFolder::Trusted);
     }
     let mut holds_a_login = false;
     for entry in std::fs::read_dir(dir).with_context(|| format!("looking at {}", dir.display()))? {
         let entry = entry?;
         holds_a_login |= is_login_file_name(&entry.file_name().to_string_lossy()) && entry.file_type()?.is_file();
-    }
-    if !holds_a_login {
-        return Ok(false);
     }
     let bytes = verified_get(store, folder)
         .await
@@ -1460,11 +1481,15 @@ async fn logins_folder_was_recreated(store: &DiskStore, keys: &[EpochKeys], fold
         .iter()
         .find_map(|keys| Manifest::open(keys, &bytes).ok())
         .ok_or_else(|| anyhow::anyhow!("the manifest the vault folder reflects does not open with this device's keys"))?;
-    Ok(manifest
-        .files
-        .iter()
-        .filter(|f| f.class == Class::Secret && is_login_entry(f))
-        .any(|f| !std::fs::symlink_metadata(dir.join(&f.path)).is_ok_and(|m| m.is_file())))
+    let mut synced = manifest.files.iter().filter(|f| f.class == Class::Secret && is_login_entry(f)).peekable();
+    if synced.peek().is_none() {
+        return Ok(LoginsFolder::Trusted);
+    }
+    if !holds_a_login {
+        return Ok(LoginsFolder::Emptied);
+    }
+    let missing = synced.any(|f| !std::fs::symlink_metadata(dir.join(&f.path)).is_ok_and(|m| m.is_file()));
+    Ok(if missing { LoginsFolder::Recreated } else { LoginsFolder::Trusted })
 }
 
 /// The files of the `vault` class the snapshot left out, for the report. The arca's work files are dropped, as for the logins.
