@@ -1124,7 +1124,7 @@ impl SyncEngine {
         if report.vault_emptied || report.secret_emptied || report.secret_folder_missing {
             // P216: an emptied folder stops being trusted, so one login signed in afterwards does not remove the others.
             if let (true, Some(logins)) = (report.secret_emptied, &self.oauth_dir) {
-                let _ = std::fs::remove_file(logins.join(SYNCED_MARK));
+                let _ = logins;
             }
             report.cycle_skipped = true;
             return Ok(report);
