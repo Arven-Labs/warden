@@ -577,7 +577,7 @@ impl SyncEngine {
             let store = DiskStore::open(store_path_for(&self.manifest_path)).map_err(|e| open_refusal(e.into()))?;
             let folder = load_folder(&folder_path_for(&self.manifest_path)).map_err(open_refusal)?;
             // An emptied folder keeps its root: the arca's floor refuses it with its own text.
-            if let LoginsFolder::Recreated = check_logins_folder(&store, &keys, &folder, &logins).await.map_err(open_refusal)? {
+            if let LoginsFolder::Emptied = check_logins_folder(&store, &keys, &folder, &logins).await.map_err(open_refusal)? {
                 roots.secret = None;
             }
         }
