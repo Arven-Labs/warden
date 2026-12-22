@@ -823,13 +823,12 @@ impl SyncEngine {
             [] => {}
             [tip] => {
                 let logins_only = Roots { vault: None, config: None, secret: roots.secret.clone() };
-                engine.apply(None, &tip.id, &logins_only).await.map_err(|e| match e {
-                    EngineError::LocalChanges => anyhow::anyhow!(
-                        "a login in this computer's MCP logins folder differs from the one the group has, so nothing was changed: \
-                         move or delete the local one and accept again"
-                    ),
-                    other => engine_failure(other, "bringing the group's MCP logins to this computer"),
-                })?;
+                if let Err(error) = engine.apply(None, &tip.id, &logins_only).await {
+                    return Err(match error {
+                        EngineError::LocalChanges => self.login_refusal(&tip.id, roots.secret.as_deref()).await,
+                        other => engine_failure(other, "bringing the group's MCP logins to this computer"),
+                    });
+                }
             }
             tips => anyhow::bail!("this device has {} versions that are not merged yet: sync first, then accept the logins", tips.len()),
         }
@@ -838,6 +837,53 @@ impl SyncEngine {
             mark_logins_synced(logins);
         }
         Ok(())
+    }
+
+    /// The refusal of `arca_accept_logins` when a local login is in the way, naming the ones that are (P220, 8). The arca decided
+    /// already; this second read only explains, so when it fails or finds no name the text stays general.
+    async fn login_refusal(&self, tip: &ObjectId, dir: Option<&Path>) -> anyhow::Error {
+        let names = match dir {
+            Some(dir) => self.differing_logins(tip, dir).await.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        match names.as_slice() {
+            [] => anyhow::anyhow!(
+                "a login in this computer's MCP logins folder differs from the one the group has, so nothing was changed: \
+                 move or delete the local one and accept again"
+            ),
+            [name] => anyhow::anyhow!(
+                "this login differs from the one the group has: {name}. Nothing was changed: disconnect it in Settings and sync \
+                 the MCP logins again"
+            ),
+            names => anyhow::anyhow!(
+                "these logins differ from the ones the group has: {}. Nothing was changed: disconnect them in Settings and sync \
+                 the MCP logins again",
+                names.join(", ")
+            ),
+        }
+    }
+
+    /// The server names of the logins of `tip` whose place in `dir` holds something else: not a plain file, or other contents.
+    async fn differing_logins(&self, tip: &ObjectId, dir: &Path) -> anyhow::Result<Vec<String>> {
+        use sha2::Digest as _;
+        let store = DiskStore::open(store_path_for(&self.manifest_path))?;
+        let bytes = verified_get(&store, tip).await?.context("the group's manifest is not in the local storage")?;
+        let manifest = Manifest::open(&epoch_keys(&self.load_secrets()?), &bytes)?;
+        let mut names = Vec::new();
+        for entry in manifest.files.iter().filter(|f| f.class == Class::Secret && is_login_entry(f)) {
+            let path = dir.join(&entry.path);
+            let found = match std::fs::symlink_metadata(&path) {
+                Ok(found) => found,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            // The size first: only a file as small as the group's is read.
+            let same = found.is_file() && found.len() == entry.size && sha2::Sha256::digest(std::fs::read(&path)?).as_slice() == entry.sha256.0;
+            if !same {
+                names.push(display_name(entry.path.strip_suffix(".json").unwrap_or(&entry.path)));
+            }
+        }
+        Ok(names)
     }
 
     /// The person stops syncing the MCP logins (the inverse of `arca_accept_logins`). Needs the mode on and keeps the rest of the
