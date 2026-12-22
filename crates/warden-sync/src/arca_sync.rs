@@ -1066,7 +1066,6 @@ impl SyncEngine {
         let anchor = match DeviceState::load(&path) {
             Ok(Some(anchor)) => anchor,
             Ok(None) => return Ok(None),
-            Err(EngineError::CorruptState) => return Err(AnchorError::BrokenRecord.into()),
             // A read that fails now may work later: the cycle stops, but the person is not told to pair again.
             Err(error) => return Err(engine_failure(error, "reading the pairing record")),
         };
