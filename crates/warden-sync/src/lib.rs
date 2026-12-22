@@ -221,7 +221,7 @@ impl SyncEngine {
     /// Starts showing a pairing code and listening for another device to join — call on the
     /// device that already has a vault key (`is_initialized() == true`).
     pub async fn pairing_host(&self) -> anyhow::Result<pairing::PairingHost> {
-        self.ensure_no_pending_anchor()?;
+        
         let secrets = self.load_secrets()?;
         let manifest = manifest::load_manifest(&self.manifest_path)?;
         pairing::PairingHost::start(&secrets, &manifest).await
