@@ -1782,7 +1782,6 @@ async fn drop_incomplete(store: &DiskStore, aside: &Path, keys: &EpochKeys, acce
         let bytes = match verified_get(store, id).await {
             Ok(Some(bytes)) => bytes,
             Ok(None) => continue,
-            Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => return Ok(Vec::new()),
             Err(error) => return Err(error),
         };
         let Ok(manifest) = Manifest::open(keys, &bytes) else { continue };
