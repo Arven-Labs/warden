@@ -69,7 +69,7 @@ function ArcaPairSection() {
   useEffect(() => {
     if (epochs.length > 0) {
       setResult((current) => (current?.nothingNewer ? null : current));
-    } else if (confirmingReplace) {
+    } else if (confirmingReplace && epochs.length > 0) {
       setConfirmingReplace(false);
       setResult({ ok: false, text: t("arcaPair.swapNothingNewer"), nothingNewer: true });
     }
