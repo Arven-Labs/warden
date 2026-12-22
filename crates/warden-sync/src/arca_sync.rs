@@ -838,7 +838,7 @@ impl SyncEngine {
         let (engine, roots) = self.arca_engine(true, true)?;
         // P218: before the tips are read, so a leftover without its parents is neither applied nor counted as a second version.
         self.drop_incomplete_manifests(&epoch_keys(&self.load_secrets()?)).await?;
-        let heads = engine.heads().await?;
+        let heads = engine.heads().await.map_err(heads_failure)?;
         match heads.tips.as_slice() {
             [] => {}
             [tip] => {
@@ -1172,7 +1172,7 @@ impl SyncEngine {
         self.drop_incomplete_manifests(&keys).await?;
 
         // A snapshot builds on the tip. Only take one when the tip is what the folder reflects.
-        let heads = engine.heads().await?;
+        let heads = engine.heads().await.map_err(heads_failure)?;
         if !heads.rejected.is_empty() {
             anyhow::bail!("{} manifests in the local arca storage cannot be read; refusing to build on them", heads.rejected.len());
         }
@@ -2136,6 +2136,20 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
     }
 }
 
+/// What a failed `heads` says (the start of a cycle and of `arca_accept_logins`). Its `NeedsNewKey` has two origins the error does not
+/// tell apart: a manifest of a newer key in this device's store (a change of key started here, or a key swap, that stopped before the
+/// key was saved), or only an epoch the pull noted when another device changed the key (`<state>.foreign`, the object is not stored),
+/// which is what a device left behind reads from its second cycle on. So the one text holds for both, and says the notice is not
+/// authenticated. Every other error goes through as it was.
+fn heads_failure(error: EngineError) -> anyhow::Error {
+    match error {
+        EngineError::NeedsNewKey { have, found } => anyhow::anyhow!(
+            "a newer key is announced for this vault (epoch {found}; this device has {have}), so it cannot sync. If a key change started on this device did not finish, finish it with the same 24 words (`/arca rotate resume`; desktop: \"Resume an interrupted change…\") and do not acknowledge the epoch. If another device changed the key, replace this device's key (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"). If you recognise neither, do not trust it: the epoch is not authenticated, so anyone with the old key can forge one."
+        ),
+        other => anyhow::Error::from(other),
+    }
+}
+
 /// `engine_failure` for the merge of the cycle (the one caller of `merge_with_losers`).
 ///
 /// A merge that goes over `MAX_FILES` reaches here as `InvalidManifest("too many files")`, not as `MergedManifestTooLarge`: the arca
@@ -2392,6 +2406,21 @@ mod tests {
             })
             .collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// P220 (9): `heads` fails with `NeedsNewKey` both when this device stopped its own change of key half way and when it only noted
+    /// that another device changed the key, so one text serves both. The whole text is fixed here.
+    #[test]
+    fn heads_failure_says_the_way_out_of_a_newer_key() {
+        assert_eq!(
+            format!("{:#}", heads_failure(EngineError::NeedsNewKey { have: 1, found: 2 })),
+            "a newer key is announced for this vault (epoch 2; this device has 1), so it cannot sync. If a key change started on this device did not finish, finish it with the same 24 words (`/arca rotate resume`; desktop: \"Resume an interrupted change…\") and do not acknowledge the epoch. If another device changed the key, replace this device's key (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"). If you recognise neither, do not trust it: the epoch is not authenticated, so anyone with the old key can forge one."
+        );
+    }
+
+    #[test]
+    fn heads_failure_leaves_every_other_error_as_it_was() {
+        assert_eq!(format!("{:#}", heads_failure(EngineError::Busy)), EngineError::Busy.to_string());
     }
 
     // ---------- `missing_parents` (T15) ----------
