@@ -1129,7 +1129,7 @@ impl SyncEngine {
             report.cycle_skipped = true;
             return Ok(report);
         }
-        if let (true, Some(logins)) = (logins_checked, &roots.secret) {
+        if let (true, Some(logins)) = (true, &roots.secret) {
             mark_logins_synced(logins);
         }
 
