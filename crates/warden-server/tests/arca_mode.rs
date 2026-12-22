@@ -2783,6 +2783,7 @@ async fn group_and_newcomer(name: &str) -> (Hub, Device) {
     let b = paired_device(&format!("{name}-b"), key);
     b.engine.0.arca_enable(false, 3).await.unwrap();
     b.engine.arca_sync(&hub.store("dev-b"), 4).await.unwrap();
+    assert!(b.vault.join("notion.json").is_file(), "premise: the note is in the group's vault");
     (hub, b)
 }
 

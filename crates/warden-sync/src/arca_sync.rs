@@ -864,7 +864,7 @@ impl SyncEngine {
     }
 
     /// The file names, without `.json`, of the logins of `tip` whose place in `dir` holds something else: not a plain file, or
-    /// other contents. A login that cannot be looked at is left out: nothing is known about it.
+    /// other contents. What cannot be looked at or read is not called different: it is left out unless its type or size tells.
     async fn differing_logins(&self, tip: &ObjectId, dir: &Path) -> anyhow::Result<Vec<String>> {
         use sha2::Digest as _;
         let store = DiskStore::open(store_path_for(&self.manifest_path))?;
