@@ -25,7 +25,7 @@ use warden_core::orchestrator::Orchestrator;
 use warden_server::arca_api::ArcaLimits;
 use warden_server::{PairingProof, PairingStore, Server};
 use warden_sync::arca_key_swap::{head_code, run_grant_replacing, run_replace_key, KeySwapError};
-use warden_sync::arca_mode::{folder_path_for, load_mode, mode_path_for, state_path_for, store_path_for};
+use warden_sync::arca_mode::{anchor_path_for, folder_path_for, load_mode, mode_path_for, state_path_for, store_path_for, AnchorError};
 use warden_sync::arca_pairing::{key_fingerprint, list_offers, HubAccess, PairingError, PendingOffer};
 use warden_sync::arca_pairing_flow::{Ask, PairingPrompts, Shown, Wait};
 use warden_sync::arca_rotation::PendingRotation;
@@ -4159,4 +4159,216 @@ async fn a_cycle_whose_merge_goes_over_the_file_count_says_the_merge_text_and_se
     for tip in &tips {
         assert!(!on_the_hub.has(tip).await.unwrap(), "the cycle failed before the push, so the hub has no tip of the merge");
     }
+}
+
+// ---- the version confirmed at pairing (P215, T15) ----
+
+struct Anchored {
+    a: Device,
+    a_store: HubStore,
+    b: Device,
+    b_access: HubAccess,
+    b_store: HubStore,
+    /// A's version that removed `gone.md`: the parent of `anchor`.
+    removed: ObjectId,
+    /// A's head, which B was given at pairing.
+    anchor: ObjectId,
+}
+
+fn anchor_at(device: &Device, key_epoch: u32, id: &ObjectId) {
+    DeviceState { key_epoch, last_accepted: Hash32(id.hash) }.save(&anchor_path_for(&device.manifest)).unwrap();
+}
+
+/// A's history is one version with `gone.md`, one that removed it and one more; B has the key, the mode on and no cycle yet, with A's
+/// head as the pairing anchors it.
+async fn anchored(hub: &Hub, name: &str) -> Anchored {
+    let (a, key) = first_device(&format!("{name}-a"));
+    write(&a, "note.md", "hello");
+    write(&a, "gone.md", "to be removed");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let a_store = hub.store(&format!("dev-{name}-a"));
+    a.engine.arca_sync(&a_store, 2).await.unwrap();
+    let old = a.engine.arca_head_id().await.unwrap();
+    std::fs::remove_file(a.vault.join("gone.md")).unwrap();
+    a.engine.arca_sync(&a_store, 3).await.unwrap();
+    let removed = a.engine.arca_head_id().await.unwrap();
+    write(&a, "later.md", "later");
+    a.engine.arca_sync(&a_store, 4).await.unwrap();
+    let anchor = a.engine.arca_head_id().await.unwrap();
+    assert!(old != removed && removed != anchor, "premise: three different manifests");
+
+    let b = paired_device(&format!("{name}-b"), key);
+    b.engine.arca_enable(false, 5).await.unwrap();
+    let (b_access, b_store) = hub.pair(&format!("dev-{name}-b"));
+    anchor_at(&b, 0, &anchor);
+    Anchored { a, a_store, b, b_access, b_store, removed, anchor }
+}
+
+async fn on_the_hub(store: &HubStore) -> Vec<ObjectId> {
+    let mut ids = store.list(ObjectKind::Manifest).await.unwrap();
+    ids.sort_by_key(|id| id.hash);
+    ids
+}
+
+/// The cycle of an anchored device that must stop on the anchor: nothing of the group reaches the vault or leaves this device, and the
+/// anchor stays.
+async fn held_back(g: &Anchored) -> AnchorError {
+    let before = on_the_hub(&g.b_store).await;
+    let error = g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the cycle stops on the anchor");
+    let why = *error.downcast_ref::<AnchorError>().unwrap_or_else(|| panic!("not the anchor's error: {error:#}"));
+    assert_eq!(files(&g.b.vault), BTreeMap::new(), "nothing of the group was applied");
+    assert_eq!(on_the_hub(&g.b_store).await, before, "nothing was published");
+    assert!(anchor_path_for(&g.b.manifest).exists(), "the anchor stays");
+    why
+}
+
+#[tokio::test]
+async fn an_anchored_device_does_not_take_an_old_version_of_the_vault() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-old").await;
+    hide(&hub, &g.removed);
+    hide(&hub, &g.anchor);
+
+    assert_eq!(held_back(&g).await, AnchorError::VersionMissing);
+
+    g.a.engine.arca_sync(&g.a_store, 21).await.expect("A puts back what the hub lost");
+    g.b.engine.arca_sync(&g.b_store, 22).await.expect("the anchored version is here now");
+    let on_b = files(&g.b.vault);
+    assert!(on_b.contains_key("later.md") && !on_b.contains_key("gone.md"), "{on_b:?}");
+    assert!(!anchor_path_for(&g.b.manifest).exists(), "checked once");
+}
+
+#[tokio::test]
+async fn an_anchored_device_whose_hub_shows_the_history_syncs_and_drops_the_anchor() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-ok").await;
+
+    g.b.engine.arca_sync(&g.b_store, 20).await.unwrap();
+
+    let on_b = files(&g.b.vault);
+    assert!(on_b.contains_key("later.md") && !on_b.contains_key("gone.md"), "{on_b:?}");
+    assert!(!anchor_path_for(&g.b.manifest).exists());
+    g.b.engine.arca_head_id().await.expect("nothing is pending any more");
+}
+
+#[tokio::test]
+async fn a_gap_under_the_anchored_version_is_told_as_parts_missing() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-gap").await;
+    hide(&hub, &g.removed);
+
+    assert_eq!(held_back(&g).await, AnchorError::PartsMissing);
+}
+
+#[tokio::test]
+async fn a_damaged_version_under_the_anchor_is_told_as_damaged() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-damaged").await;
+    std::fs::write(hub_manifest_file(&hub, &g.removed), b"not what the id says").unwrap();
+
+    assert_eq!(held_back(&g).await, AnchorError::Damaged);
+}
+
+#[tokio::test]
+async fn a_cycle_held_by_the_anchor_does_not_block_an_edit_made_before_the_next_one() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-edit").await;
+    hide(&hub, &g.removed);
+    hide(&hub, &g.anchor);
+    assert_eq!(held_back(&g).await, AnchorError::VersionMissing);
+
+    write(&g.b, "note.md", "mine");
+    g.a.engine.arca_sync(&g.a_store, 21).await.unwrap();
+    g.b.engine.arca_sync(&g.b_store, 22).await.expect("the edit is part of this device's history, so the merge can apply");
+
+    let on_b = files(&g.b.vault);
+    assert!(on_b.contains_key("later.md") && !on_b.contains_key("gone.md"), "{on_b:?}");
+}
+
+#[tokio::test]
+async fn an_anchor_record_that_cannot_be_trusted_stops_the_cycle() {
+    let mut wrong: Vec<String> = Vec::new();
+    for case in ["not json", "a link", "of a newer key", "a folder"] {
+        let hub = hub().await;
+        let g = anchored(&hub, "anchor-broken").await;
+        let path = anchor_path_for(&g.b.manifest);
+        match case {
+            "not json" => std::fs::write(&path, b"{").unwrap(),
+            "a link" => {
+                let elsewhere = path.with_file_name("elsewhere.json");
+                std::fs::rename(&path, &elsewhere).unwrap();
+                std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+            }
+            "of a newer key" => anchor_at(&g.b, 1, &g.anchor),
+            _ => {
+                std::fs::remove_file(&path).unwrap();
+                std::fs::create_dir(&path).unwrap();
+            }
+        }
+        let before = on_the_hub(&g.b_store).await;
+        let result = g.b.engine.arca_sync(&g.b_store, 20).await;
+        match result {
+            Err(error) if error.downcast_ref::<AnchorError>() == Some(&AnchorError::BrokenRecord) => {}
+            other => wrong.push(format!("{case}: {other:?}")),
+        }
+        if !files(&g.b.vault).is_empty() || on_the_hub(&g.b_store).await != before {
+            wrong.push(format!("{case}: something was applied or published"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn an_anchor_from_before_a_key_change_is_dropped() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "anchor-stale").await;
+    anchor_at(&g.b, 0, &ObjectId { kind: ObjectKind::Manifest, hash: [0xaau8; 32] });
+
+    g.b.engine.arca_sync(&g.b_store, 20).await.expect("an anchor of an old key holds nothing back");
+
+    assert!(!anchor_path_for(&g.b.manifest).exists());
+}
+
+#[tokio::test]
+async fn with_the_anchor_pending_the_key_is_neither_changed_nor_handed_over_and_the_logins_wait() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-pending").await;
+    let mut wrong: Vec<String> = Vec::new();
+    const SAYS: &str = "has not checked the version from the pairing";
+
+    match g.b.engine.arca_head_id().await {
+        Err(error) if error.to_string().contains(SAYS) => {}
+        other => wrong.push(format!("head for a key change: {other:?}")),
+    }
+    match rotate(&g.b, 10).await {
+        Err(why) if why.contains(SAYS) => {}
+        other => wrong.push(format!("key change: {other:?}")),
+    }
+    match g.b.engine.arca_accept_logins().await {
+        Err(error) if error.downcast_ref::<AnchorError>() == Some(&AnchorError::Pending) => {}
+        other => wrong.push(format!("logins: {other:?}")),
+    }
+    match warden_sync::arca_pairing_flow::run_grant(&g.b_access, &g.b.engine, &mut Script::default()).await {
+        Err(error) if error.to_string().contains(SAYS) => {}
+        other => wrong.push(format!("pairing: {other:?}")),
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn a_newer_key_is_told_before_the_anchor_and_the_swap_ends_it() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-rotated").await;
+    rotate(&g.a, 10).await.unwrap();
+    g.a.engine.arca_sync(&g.a_store, 11).await.unwrap();
+    hide(&hub, &g.removed);
+
+    let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the key changed"));
+    assert!(why.contains("another device switched this vault to a newer key"), "{why}");
+    assert!(files(&g.b.vault).is_empty(), "nothing was applied");
+
+    let (key, epoch, seed) = handed_over(&g.a).await;
+    g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 21).await.unwrap();
+    assert!(!anchor_path_for(&g.b.manifest).exists(), "the swap confirmed a head of its own");
+    g.b.engine.arca_sync(&g.b_store, 22).await.expect("the swapped device syncs");
 }
