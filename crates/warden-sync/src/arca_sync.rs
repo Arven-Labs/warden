@@ -572,7 +572,6 @@ impl SyncEngine {
         if let Some(logins) = roots.secret.clone() {
             let keys = [
                 EpochKeys::derive(&VaultKey::from_bytes(current_key), current_epoch),
-                EpochKeys::derive(new_key, current_epoch.saturating_add(1)),
             ];
             let store = DiskStore::open(store_path_for(&self.manifest_path)).map_err(|e| open_refusal(e.into()))?;
             let folder = load_folder(&folder_path_for(&self.manifest_path)).map_err(open_refusal)?;
