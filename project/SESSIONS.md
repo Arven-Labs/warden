@@ -11,7 +11,8 @@
 - **Pedido**: "sim" ao P220 (9a). Plano em plan mode, aprovado pelo ExitPlanMode. Decisões do dono: os três apps num PR; a redação diz o que fazer nos dois aparelhos; o "Reconhecer" explica que o aviso volta; o botão do desktop que não aparece fica para o PR seguinte.
 - **Correção de premissa**: não era beco sem saída (a troca de chave já existia nos três apps), e a primeira redação do plano para o "Reconhecer" era falsa: o reconhecimento vale para o par (época, manifest), então um manifest novo da mesma época volta a parar a sincronização. O auditor achou; o teste `after_an_acknowledge_a_new_manifest_of_the_same_epoch_is_offered_for_the_swap_again` fixa.
 - **Feito**: só textos (Rust do núcleo, CLI, desktop, celular) e testes; nenhuma lógica mudou. Os três arquivos gerados do Flutter foram editados à mão.
-- **Rodadas vermelhas**: `51145247450` (19 testes) e `51150975955` (7, decisões depois do plano). Vários textos mudaram depois, por achado de revisão, sem rodada vermelha própria: a prova deles são as mutações.
+- **Fora do escopo do plano**: o plano deixava de fora os textos da CLI e o `rotationNothingToResume` (este iria para o PENDING); os dois entraram depois, por achado de revisão.
+- **Rodadas vermelhas**: `51145247450` (14 testes) e `51150975955` (5, decisões depois do plano). Vários textos mudaram depois, por achado de revisão, sem rodada vermelha própria: a prova deles são as mutações.
 - **Revisores**: `security-auditor` e `adversarial-reviewer`, quatro rodadas; a última sem achado crítico nem importante. As redações novas foram escolhidas pelo dono.
 - **Mutações**: 19 (#754 a #772), todas caíram no passo de testes e nos testes previstos. A m11 também derrubou o Android, por falha de rede do Gradle (lido no log).
 - **CI**: verde em todos os jobs no `c906465`.
