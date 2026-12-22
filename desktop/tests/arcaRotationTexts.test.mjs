@@ -156,14 +156,16 @@ describe("nothing to resume (nothing was published)", () => {
   });
 
   test("the way out is the buttons the block has, in both languages: pair, cancel the interrupted change, change the key", () => {
-    assert.match(en["arca.rotationNothingToResume"], /pair this device/);
+    assert.ok(en["arca.rotationNothingToResume"].includes(`keep them, sync, and when the newer key shows up use “${en["arcaPair.swapReplaceStart"]}”.`), en["arca.rotationNothingToResume"]);
+    assert.doesNotMatch(en["arca.rotationNothingToResume"], /pair this device/);
     assert.ok(en["arca.rotationNothingToResume"].toLowerCase().includes(en["arca.rotationCancelHalfDone"].toLowerCase()), "it names the cancel button");
     assert.ok(ptBR["arca.rotationNothingToResume"].includes("a troca interrompida") && ptBR["arca.rotationCancelHalfDone"].includes("a troca interrompida"), "it names the cancel button");
     // A phrase of a change that already finished (an old paper) lands here too: the text must not claim that nothing was ever published.
     assert.doesNotMatch(en["arca.rotationNothingToResume"], /nothing was published/i);
     assert.doesNotMatch(ptBR["arca.rotationNothingToResume"], /nada foi publicado/i);
     assert.match(en["arca.rotationNothingToResume"], new RegExp(en["arca.rotationStart"]));
-    assert.match(ptBR["arca.rotationNothingToResume"], /pareie este dispositivo/);
+    assert.ok(ptBR["arca.rotationNothingToResume"].includes(`guarde-as, sincronize e, quando aparecer a chave mais nova, use “${ptBR["arcaPair.swapReplaceStart"]}”.`), ptBR["arca.rotationNothingToResume"]);
+    assert.doesNotMatch(ptBR["arca.rotationNothingToResume"], /pareie este dispositivo/);
     assert.match(ptBR["arca.rotationNothingToResume"], new RegExp(ptBR["arca.rotationStart"]));
     assert.match(en["arca.rotationNothingPublished"], new RegExp(en["arca.rotationStart"]));
     assert.match(ptBR["arca.rotationNothingPublished"], new RegExp(ptBR["arca.rotationStart"]));

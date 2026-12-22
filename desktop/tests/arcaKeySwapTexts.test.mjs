@@ -36,11 +36,11 @@ describe("the hint of the key change block", () => {
 });
 
 describe("the confirmation of an acknowledge", () => {
-  test("says the swap is not offered for that epoch, only for a still newer one, and promises no pairing", () => {
-    assert.ok(en["arca.epochsAckConfirm"].includes("this device stays behind, and replacing the key is not offered for this epoch; it is offered again only if a still newer one appears."), en["arca.epochsAckConfirm"]);
-    assert.doesNotMatch(en["arca.epochsAckConfirm"], /pair it again/);
-    assert.ok(ptBR["arca.epochsAckConfirm"].includes("este dispositivo fica para trás, e a troca de chave não é oferecida para esta época; só volta a ser se aparecer uma ainda mais nova."), ptBR["arca.epochsAckConfirm"]);
-    assert.doesNotMatch(ptBR["arca.epochsAckConfirm"], /pareá-lo de novo/);
+  test("says the notice and the swap come back if the other device publishes again, and promises no pairing", () => {
+    assert.ok(en["arca.epochsAckConfirm"].includes("this device stays behind, on the old key. If the other device publishes again with the newer key, the notice comes back, syncing stops again and replacing the key is offered again."), en["arca.epochsAckConfirm"]);
+    assert.doesNotMatch(en["arca.epochsAckConfirm"], /pair it again|only if a still newer/);
+    assert.ok(ptBR["arca.epochsAckConfirm"].includes("este dispositivo fica para trás, na chave velha. Se o outro dispositivo publicar de novo com a chave nova, o aviso volta, a sincronização para outra vez e a troca volta a ser oferecida."), ptBR["arca.epochsAckConfirm"]);
+    assert.doesNotMatch(ptBR["arca.epochsAckConfirm"], /pareá-lo de novo|ainda mais nova/);
   });
 });
 

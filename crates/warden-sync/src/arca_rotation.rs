@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn each_remedy_says_exactly_what_resolves_it() {
         let expected: [(Remedy, &str); 7] = [
-            (Remedy::NothingToResume, "no manifest of a new key is in this device's local storage, so there is nothing to finish here and these 24 words complete nothing. If they are the key another of your devices already uses, do not throw them away: pair this device with it instead. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (the phrase of an attempt that published nothing is not needed)"),
+            (Remedy::NothingToResume, "no manifest of a new key is in this device's local storage, so there is nothing to finish here and these 24 words complete nothing. If they are the key another of your devices already uses, do not throw them away: sync, and when the newer key shows up, replace this device's key with it instead. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (the phrase of an attempt that published nothing is not needed)"),
             (Remedy::SameKey, "that key is already the one in use: if you were finishing a change, it is already done. If an earlier change stopped half way with ANOTHER phrase, type the 24 words of that one (a new key meets the epoch already published). Otherwise make a new key"),
             (Remedy::Busy, "another program is using this vault's folder or Warden's sync state: close it and try again in a while (a new key is not needed)"),
             (Remedy::SyncFirst, "run a sync first: it joins diverging copies and finishes an interrupted apply; then try again (a new key is not needed)"),

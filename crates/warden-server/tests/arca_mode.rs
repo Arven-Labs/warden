@@ -3288,10 +3288,28 @@ async fn a_device_left_behind_reads_the_way_out_from_its_second_cycle_on() {
     }
 }
 
-/// P220 (9a): what the acknowledge confirmation says. An acknowledged epoch is not offered for the swap; a still newer one is. The
-/// second call passes a head the hub does not hold, so `HashMismatch` shows the swap got past "is there something newer".
+/// P220 (9a): what the acknowledge confirmation says. The acknowledgement covers the notice seen, `(epoch, object id)`: another
+/// manifest of the SAME epoch is offered again. The last call passes a head the hub does not hold, so `HashMismatch` shows the swap
+/// got past "is there something newer".
 #[tokio::test]
-async fn an_acknowledged_epoch_is_not_offered_for_the_swap_and_a_still_newer_one_is() {
+async fn after_an_acknowledge_a_new_manifest_of_the_same_epoch_is_offered_for_the_swap_again() {
+    let hub = hub().await;
+    let (a, key) = synced_device(&hub, "a-ack-again").await;
+    rotate_elsewhere(&hub, "rot-ack-again", key, NEW_KEY).await;
+    a.engine.arca_sync(&hub.store("dev-a-ack-again"), 3).await.expect_err("stopped");
+    let seen = a.engine.arca_pending_epochs().await.unwrap();
+    a.engine.arca_acknowledge_epochs(&seen).await.unwrap();
+
+    rotate_elsewhere(&hub, "rot-ack-again-2", key, [8u8; 32]).await;
+    a.engine.arca_sync(&hub.store("dev-a-ack-again"), 4).await.expect_err("stopped again");
+    let nowhere = ObjectId { kind: ObjectKind::Manifest, hash: [1u8; 32] };
+    let offered = a.engine.arca_replace_key(&hub.store("dev-a-ack-again"), [8u8; 32], 1, nowhere, 5).await;
+    assert!(matches!(offered, Err(KeySwapError::HashMismatch)), "{offered:?}");
+}
+
+/// The other half: the notice already acknowledged is not offered; a newer epoch is.
+#[tokio::test]
+async fn an_acknowledged_notice_is_not_offered_for_the_swap_and_a_newer_epoch_is() {
     let hub = hub().await;
     let (a, key) = synced_device(&hub, "a-ack-swap").await;
     rotate_elsewhere(&hub, "rot-ack-swap", key, NEW_KEY).await;

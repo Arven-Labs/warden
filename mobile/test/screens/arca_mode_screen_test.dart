@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/l10n/generated/app_localizations.dart';
 import 'package:mobile/l10n/generated/app_localizations_en.dart';
 import 'package:mobile/l10n/generated/app_localizations_pt.dart';
 import 'package:mobile/screens/arca_mode_screen.dart';
@@ -739,13 +740,21 @@ void main() {
       bridge_rot.ArcaRotationErrorKind.newerEpoch,
     ];
 
+    // P220 (9a): the swap buttons have "new key" in their names; naming a button is not telling the person to MAKE a key.
+    String advice(AppLocalizations l, String text) => text.replaceAll(l.arcaSwapGrantOpen, '').replaceAll(l.arcaSwapReplaceOpen, '').toLowerCase();
+
+    test('the warning of a waiting key says to replace the key, and to check before acknowledging a change you do not recognise', () {
+      expect(en.arcaModeEpochsIntro, endsWith('If it was you or a device you trust, use “${en.arcaSwapReplaceOpen}”. If you do not recognise the change, check before you acknowledge it.'));
+      expect(pt.arcaModeEpochsIntro, endsWith('Se foi você ou um dispositivo de confiança, use “${pt.arcaSwapReplaceOpen}”. Se você não reconhece a troca, confira antes de reconhecer.'));
+    });
+
     test('only a key that is the one in use is told to get a new key: the other refusals are not cured by one', () {
       // `failed` is not here: it says "do not make a new key", which is the opposite advice and already right.
       for (final kind in [...refusals, bridge_rot.ArcaRotationErrorKind.classEmptied]) {
         final onlyTheKeyInUse = kind == bridge_rot.ArcaRotationErrorKind.sameKey;
         for (final resuming in [false, true]) {
-          expect(arcaRotationErrorText(en, kind, resuming: resuming).toLowerCase().contains('new key'), onlyTheKeyInUse, reason: 'en $kind: ${arcaRotationErrorText(en, kind, resuming: resuming)}');
-          expect(arcaRotationErrorText(pt, kind, resuming: resuming).toLowerCase().contains('chave nova'), onlyTheKeyInUse, reason: 'pt $kind: ${arcaRotationErrorText(pt, kind, resuming: resuming)}');
+          expect(advice(en, arcaRotationErrorText(en, kind, resuming: resuming)).contains('new key'), onlyTheKeyInUse, reason: 'en $kind: ${arcaRotationErrorText(en, kind, resuming: resuming)}');
+          expect(advice(pt, arcaRotationErrorText(pt, kind, resuming: resuming)).contains('chave nova'), onlyTheKeyInUse, reason: 'pt $kind: ${arcaRotationErrorText(pt, kind, resuming: resuming)}');
         }
       }
     });
@@ -850,14 +859,14 @@ void main() {
       expect(text, isNot(contains('are not those of the change')), reason: 'it is not proof');
       expect(text, contains('24 words'), reason: text);
       for (final forbidden in ['earlier attempt', 'discarded', 'new key']) {
-        expect(text.toLowerCase(), isNot(contains(forbidden)), reason: text);
+        expect(advice(en, text), isNot(contains(forbidden)), reason: text);
       }
       final textPt = arcaRotationErrorText(pt, bridge_rot.ArcaRotationErrorKind.newerEpoch, resuming: true);
       expect(textPt, contains('podem não ser as da troca que parou'), reason: textPt);
       expect(textPt, contains('objeto forjado de uma época mais nova causa o mesmo erro'), reason: textPt);
       expect(textPt, isNot(contains('não são as da troca')), reason: textPt);
       for (final forbidden in ['tentativa anterior', 'descartada', 'chave nova']) {
-        expect(textPt.toLowerCase(), isNot(contains(forbidden)), reason: textPt);
+        expect(advice(pt, textPt), isNot(contains(forbidden)), reason: textPt);
       }
     });
 
@@ -876,8 +885,9 @@ void main() {
     test('a newer epoch gives the advice in the order of the engine: replace the key if you trust it, on both devices; if you do not recognise it, look at the pending changes and only then accept them', () {
       // Accepting (acknowledging) a legitimate epoch hides the real rotation, and the swap then finds nothing newer.
       for (final resuming in [false, true]) {
-        final enSwap = 'use “${en.arcaSwapReplaceOpen}” on this device, and on the device that changed the key choose “${en.arcaSwapGrantOpen}”.';
-        final ptSwap = 'use “${pt.arcaSwapReplaceOpen}” neste dispositivo e, no dispositivo que trocou a chave, escolha “${pt.arcaSwapGrantOpen}”.';
+        // The trailing space is on purpose: the next sentence must not be glued to this one.
+        final enSwap = 'use “${en.arcaSwapReplaceOpen}” on this device, and on the device that changed the key choose “${en.arcaSwapGrantOpen}”. ';
+        final ptSwap = 'use “${pt.arcaSwapReplaceOpen}” neste dispositivo e, no dispositivo que trocou a chave, escolha “${pt.arcaSwapGrantOpen}”. ';
         for (final (text, trust, unknown, look, then) in [
           (arcaRotationErrorText(en, bridge_rot.ArcaRotationErrorKind.newerEpoch, resuming: resuming), enSwap, 'If you do not recognise it', 'at the pending key changes first', 'only then accept them'),
           (arcaRotationErrorText(pt, bridge_rot.ArcaRotationErrorKind.newerEpoch, resuming: resuming), ptSwap, 'Se você não reconhece a troca', 'veja primeiro as trocas de chave pendentes', 'só então aceite-as'),
