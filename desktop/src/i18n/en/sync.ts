@@ -75,7 +75,7 @@ export const sync = {
   "arcaPair.cancelled": "Cancelled.",
   "arcaPair.failed": "Pairing failed: {message}",
   "arcaPair.hintSwap": "Lost a device and changed the key? Hand the new key to a device that stayed on the old one. On that device, replace its key with the newer one.",
-  "arcaPair.swapGrantStart": "Hand the new key to a device on the old key",
+  "arcaPair.swapGrantStart": "Hand the new key to an old device",
   "arcaPair.swapReplaceStart": "Replace this device's key with the newer one",
   "arcaPair.swapReplaceConfirm": "This device switches to the newer key listed above. The arca copy on this computer is erased and rebuilt from the hub (the vault folder itself is kept and sent in the first snapshot). If you do not recognise the newer key, do not do this: cancel.",
   "arcaPair.swapReplaceYes": "Yes, replace the key",
