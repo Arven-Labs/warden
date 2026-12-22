@@ -71,7 +71,6 @@ function ArcaPairSection() {
       setResult((current) => (current?.nothingNewer ? null : current));
     } else if (confirmingReplace) {
       setConfirmingReplace(false);
-      setResult({ ok: false, text: t("arcaPair.swapNothingNewer"), nothingNewer: true });
     }
   }, [confirmingReplace, epochs]);
 
