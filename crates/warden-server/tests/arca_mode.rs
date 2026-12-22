@@ -3654,6 +3654,286 @@ async fn one_missing_manifest_hidden_among_damaged_ones_is_still_a_gap() {
     assert!(matches!(result, Err(KeySwapError::HistoryGap)), "{result:?}");
 }
 
+// ---- the ordinary cycle and a manifest without its parents (P218) ----
+
+/// `rotated_group` with B already on the new key and one cycle run.
+async fn swapped_group(hub: &Hub, name: &str) -> Group {
+    let g = rotated_group(hub, name).await;
+    let (key, epoch, seed) = handed_over(&g.a).await;
+    g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 8).await.unwrap();
+    g.b.engine.arca_sync(&g.b_store, 9).await.unwrap();
+    g
+}
+
+/// A adds `gone.md` and B receives it; then A removes it and writes two more notes, which B has not seen. Returns those four manifests.
+async fn a_removal_b_has_not_seen(g: &Group) -> [ObjectId; 4] {
+    write(&g.a, "gone.md", "to be removed");
+    g.a.engine.arca_sync(&g.a_store, 11).await.unwrap();
+    let added = g.a.engine.arca_head_id().await.unwrap();
+    g.b.engine.arca_sync(&g.b_store, 12).await.unwrap();
+    assert!(files(&g.b.vault).contains_key("gone.md"), "premise: B received the note before it was removed");
+    std::fs::remove_file(g.a.vault.join("gone.md")).unwrap();
+    g.a.engine.arca_sync(&g.a_store, 13).await.unwrap();
+    let removed = g.a.engine.arca_head_id().await.unwrap();
+    write(&g.a, "later.md", "later");
+    g.a.engine.arca_sync(&g.a_store, 14).await.unwrap();
+    let later = g.a.engine.arca_head_id().await.unwrap();
+    write(&g.a, "fourth.md", "fourth");
+    g.a.engine.arca_sync(&g.a_store, 15).await.unwrap();
+    let fourth = g.a.engine.arca_head_id().await.unwrap();
+    assert!(added != removed && removed != later && later != fourth, "premise: four different manifests");
+    [added, removed, later, fourth]
+}
+
+/// Takes the manifest off the hub's disk and returns its bytes. A device that holds it puts it back with its next push.
+fn hide(hub: &Hub, id: &ObjectId) -> Vec<u8> {
+    let path = hub_manifest_file(hub, id);
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    bytes
+}
+
+fn replica(device: &Device) -> DiskStore {
+    DiskStore::open(store_path_for(&device.manifest)).unwrap()
+}
+
+/// Puts one manifest of the hub straight into B's replica, as a cycle stopped between the pull and the cleanup would leave it.
+async fn left_in_bs_replica(g: &Group, id: &ObjectId) {
+    let bytes = g.b_store.get(id).await.unwrap().expect("premise: the hub holds it");
+    replica(&g.b).put(id, &bytes).await.unwrap();
+}
+
+async fn rotate(device: &Device, now_ms: u64) -> Result<(), String> {
+    let rotation = PendingRotation::generate().unwrap();
+    let phrase = rotation.phrase().unwrap();
+    let words: Vec<&str> = phrase.words().collect();
+    let typed: Vec<&str> = rotation.positions().iter().map(|position| words[position - 1]).collect();
+    rotation.confirm(&typed, true, &device.engine, now_ms).await.map(|_| ()).map_err(|error| format!("{error:?}"))
+}
+
+#[tokio::test]
+async fn a_cycle_leaves_out_what_a_hidden_manifest_holds_up_and_syncs_the_rest() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "cycle-gap").await;
+    let [added, removed, later, fourth] = a_removal_b_has_not_seen(&g).await;
+    hide(&hub, &removed);
+    write(&g.b, "local.md", "mine");
+
+    let result = g.b.engine.arca_sync(&g.b_store, 20).await;
+    g.a.engine.arca_sync(&g.a_store, 21).await.unwrap();
+
+    let on_a = files(&g.a.vault);
+    assert!(!on_a.contains_key("gone.md"), "the removed note must not come back to A: {on_a:?}");
+    let why = format!("{:#}", result.expect_err("B is told that the history has parts missing"));
+    assert!(why.contains("parts missing"), "{why}");
+    assert!(why.contains("may come back"), "the way out it offers is told with its cost: {why}");
+    assert!(on_a.contains_key("local.md"), "B's edit reached the hub: {on_a:?}");
+    let on_b = files(&g.b.vault);
+    assert!(on_b.contains_key("gone.md") && !on_b.contains_key("later.md") && !on_b.contains_key("fourth.md"), "{on_b:?}");
+    let store = replica(&g.b);
+    assert!(store.has(&added).await.unwrap(), "the whole part stays in the replica");
+    assert!(!store.has(&later).await.unwrap() && !store.has(&fourth).await.unwrap(), "the incomplete ones are not kept, descendants included");
+}
+
+#[tokio::test]
+async fn the_cycle_keeps_refusing_until_the_manifest_is_back_and_then_merges_right() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "cycle-gap-repeat").await;
+    let [_, removed, _, _] = a_removal_b_has_not_seen(&g).await;
+    hide(&hub, &removed);
+    g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the first cycle reports the gap");
+
+    write(&g.b, "second.md", "written while the gap lasts");
+    let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 21).await.expect_err("and so does the second"));
+    assert!(why.contains("parts missing"), "{why}");
+    g.a.engine.arca_sync(&g.a_store, 22).await.unwrap();
+    assert!(files(&g.a.vault).contains_key("second.md"), "an edit made during the gap is still sent: {:?}", files(&g.a.vault));
+
+    // A's push above put the hidden manifest back on the hub.
+    g.b.engine.arca_sync(&g.b_store, 23).await.expect("with the history whole, the cycle goes through");
+    let on_b = files(&g.b.vault);
+    assert!(!on_b.contains_key("gone.md"), "the removal arrives: {on_b:?}");
+    assert!(["later.md", "fourth.md", "second.md", "note.md"].iter().all(|name| on_b.contains_key(*name)), "{on_b:?}");
+}
+
+#[tokio::test]
+async fn an_incomplete_manifest_left_in_the_replica_is_dropped_before_the_cycle_uses_it() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "cycle-leftover").await;
+    let [_, removed, later, fourth] = a_removal_b_has_not_seen(&g).await;
+    left_in_bs_replica(&g, &later).await;
+    for id in [&removed, &later, &fourth] {
+        hide(&hub, id);
+    }
+
+    write(&g.b, "local.md", "mine");
+
+    let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("what was left is still incomplete"));
+
+    assert!(why.contains("parts missing"), "{why}");
+    assert!(!files(&g.b.vault).contains_key("later.md"), "{:?}", files(&g.b.vault));
+    assert!(!replica(&g.b).has(&later).await.unwrap());
+    // Had the leftover been counted as a tip, there would be two and no snapshot: the edit would have stayed here.
+    g.a.engine.arca_sync(&g.a_store, 21).await.unwrap();
+    assert!(files(&g.a.vault).contains_key("local.md"), "{:?}", files(&g.a.vault));
+    assert!(!files(&g.a.vault).contains_key("gone.md"), "{:?}", files(&g.a.vault));
+}
+
+#[tokio::test]
+async fn what_was_set_aside_is_used_once_its_parent_arrives_without_being_downloaded_again() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "cycle-aside").await;
+    let [_, removed, later, fourth] = a_removal_b_has_not_seen(&g).await;
+    let bytes_of_removed = {
+        let path = hub_manifest_file(&hub, &removed);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        (path, bytes)
+    };
+    g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the cycle reports the gap");
+    // The hub gets the parent back and no longer has the two that waited: only this device's copy can bring them.
+    std::fs::write(&bytes_of_removed.0, bytes_of_removed.1).unwrap();
+    hide(&hub, &later);
+    hide(&hub, &fourth);
+
+    g.b.engine.arca_sync(&g.b_store, 21).await.expect("the history is whole again");
+
+    let on_b = files(&g.b.vault);
+    assert!(on_b.contains_key("later.md") && on_b.contains_key("fourth.md") && !on_b.contains_key("gone.md"), "{on_b:?}");
+}
+
+#[tokio::test]
+async fn one_manifest_hidden_and_another_damaged_is_told_as_parts_missing() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "cycle-gap-mixed").await;
+    let [_, removed, _, fourth] = a_removal_b_has_not_seen(&g).await;
+    write(&g.a, "fifth.md", "fifth");
+    g.a.engine.arca_sync(&g.a_store, 16).await.unwrap();
+    std::fs::write(hub_manifest_file(&hub, &removed), b"not what the id says").unwrap();
+    hide(&hub, &fourth);
+
+    let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the cycle reports it"));
+
+    assert!(why.contains("parts missing"), "{why}");
+}
+
+#[tokio::test]
+async fn a_damaged_manifest_in_the_replica_does_not_stop_the_acceptance_of_the_logins() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "accept-damaged").await;
+    let damaged = ObjectId { kind: ObjectKind::Manifest, hash: [0xaau8; 32] };
+    std::fs::write(store_path_for(&g.b.manifest).join(damaged.to_string()), b"not what the id says").unwrap();
+    assert!(replica(&g.b).list(ObjectKind::Manifest).await.unwrap().contains(&damaged), "premise: the replica lists it");
+
+    g.b.engine.arca_accept_logins().await.expect("as before P218: only the tips are read here");
+}
+
+#[tokio::test]
+async fn accepting_the_logins_drops_a_leftover_incomplete_manifest_first() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "accept-leftover").await;
+    let [_, _, later, _] = a_removal_b_has_not_seen(&g).await;
+    left_in_bs_replica(&g, &later).await;
+
+    g.b.engine.arca_accept_logins().await.expect("the leftover is not a second version to merge");
+
+    assert!(!replica(&g.b).has(&later).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_key_change_drops_a_leftover_incomplete_manifest_first() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "rotate-leftover").await;
+    let [_, _, later, _] = a_removal_b_has_not_seen(&g).await;
+    left_in_bs_replica(&g, &later).await;
+
+    rotate(&g.b, 20).await.expect("the leftover does not count as a divergence");
+
+    assert!(!replica(&g.b).has(&later).await.unwrap());
+}
+
+#[tokio::test]
+async fn after_a_cycle_that_reported_a_gap_the_key_can_still_be_changed() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "rotate-after-gap").await;
+    let [_, removed, _, _] = a_removal_b_has_not_seen(&g).await;
+    hide(&hub, &removed);
+    write(&g.b, "local.md", "mine");
+    g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the cycle reports the gap");
+
+    rotate(&g.b, 21).await.expect("the way out the text offers works");
+}
+
+#[tokio::test]
+async fn a_hidden_manifest_that_is_only_damaged_on_the_hub_is_told_as_damage() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "cycle-gap-damaged").await;
+    let [_, removed, later, _] = a_removal_b_has_not_seen(&g).await;
+    std::fs::write(hub_manifest_file(&hub, &removed), b"not what the id says").unwrap();
+
+    let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the cycle reports it"));
+
+    assert!(why.contains("damaged or could not be read") && !why.contains("parts missing"), "{why}");
+    assert!(why.contains("may come back"), "the way out it offers is told with its cost: {why}");
+    assert!(!replica(&g.b).has(&later).await.unwrap());
+}
+
+#[tokio::test]
+async fn an_ancestor_lost_from_the_local_disk_comes_back_and_nothing_is_dropped() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "cycle-local-loss").await;
+    let [_, removed, later, fourth] = a_removal_b_has_not_seen(&g).await;
+    g.b.engine.arca_sync(&g.b_store, 20).await.unwrap();
+    replica(&g.b).delete(&removed).await.unwrap();
+
+    g.b.engine.arca_sync(&g.b_store, 21).await.expect("the pull gives it back");
+
+    let store = replica(&g.b);
+    for id in [&removed, &later, &fourth] {
+        assert!(store.has(id).await.unwrap(), "{id} is in the replica");
+    }
+}
+
+/// LIMIT, fixed here as it is (P218): an accepted manifest lost from this disk AND withheld by the hub leaves the older one as a tip
+/// with no common ancestor, so the merge is a union and the removed note comes back, with no error. Older than P218.
+#[tokio::test]
+async fn a_gap_below_what_was_already_accepted_does_not_stop_the_cycle() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "cycle-old-gap").await;
+    let [_, removed, later, fourth] = a_removal_b_has_not_seen(&g).await;
+    g.b.engine.arca_sync(&g.b_store, 20).await.unwrap();
+    replica(&g.b).delete(&removed).await.unwrap();
+    hide(&hub, &removed);
+    write(&g.b, "local.md", "mine");
+
+    g.b.engine.arca_sync(&g.b_store, 21).await.expect("a gap that was accepted before is tolerated");
+    g.b.engine.arca_sync(&g.b_store, 22).await.unwrap();
+
+    let store = replica(&g.b);
+    assert!(store.has(&later).await.unwrap() && store.has(&fourth).await.unwrap(), "nothing accepted is moved away");
+    assert!(files(&g.b.vault).contains_key("gone.md"), "the limit above: {:?}", files(&g.b.vault));
+}
+
+#[tokio::test]
+async fn a_newer_key_is_told_before_the_gap_and_nothing_is_sent() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "cycle-gap-new-key").await;
+    let [_, removed, _, _] = a_removal_b_has_not_seen(&g).await;
+    rotate(&g.a, 16).await.unwrap();
+    g.a.engine.arca_sync(&g.a_store, 17).await.unwrap();
+    hide(&hub, &removed);
+    write(&g.b, "local.md", "mine");
+    let mut before = g.b_store.list(ObjectKind::Manifest).await.unwrap();
+
+    let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the cycle stops"));
+
+    assert!(why.contains("switched this vault to a newer key"), "{why}");
+    let mut after = g.b_store.list(ObjectKind::Manifest).await.unwrap();
+    before.sort_by_key(|id| id.hash);
+    after.sort_by_key(|id| id.hash);
+    assert_eq!(after, before, "nothing was sent with the old key");
+}
+
 // ---- the conversation between the two devices ----
 
 /// A person at one device: what they type is fixed in advance, and what the flow showed and asked is kept.
