@@ -2140,6 +2140,22 @@ async fn stopping_and_accepting_again_merges_a_recreated_logins_folder_with_the_
     assert_eq!((logins(&a), logins(&b)), (expected.clone(), expected));
 }
 
+/// With no tip in the local storage there is nothing to check the folder against, so it is not marked: the next cycle checks it.
+#[tokio::test]
+async fn a_recreated_logins_folder_is_not_trusted_by_a_cycle_that_could_not_check_it() {
+    let (_hub, a, b, store_a, store_b) = two_synced_devices("p216-empty-store", &[], &TWO_LOGINS).await;
+    recreate_with_one_login(&a, "notion.json", "n");
+    std::fs::remove_dir_all(store_path_for(&a.manifest)).unwrap();
+
+    a.engine.arca_sync(&store_a, 5).await.unwrap();
+    assert!(!a.oauth.join(SYNCED_MARK).exists(), "not marked without a check");
+    let report = a.engine.arca_sync(&store_a, 6).await.unwrap();
+    b.engine.arca_sync(&store_b, 7).await.unwrap();
+
+    assert!(report.secret_folder_missing && report.cycle_skipped, "{report:?}");
+    assert_eq!(logins(&b), map(&TWO_LOGINS));
+}
+
 /// The way out when a login of the group was signed into again: accepting refuses the new one until it is removed.
 #[tokio::test]
 async fn accepting_after_signing_into_a_synced_login_again_needs_that_login_disconnected_first() {
@@ -2240,7 +2256,7 @@ async fn a_login_deleted_right_after_turning_the_mode_on_does_not_hold_the_cycle
 
 #[tokio::test]
 async fn a_login_deleted_right_after_accepting_does_not_hold_the_cycle_back() {
-    let (_hub, a, _b, store_a, _store_b) = two_synced_devices("p216-accept-delete", &[], &TWO_LOGINS).await;
+    let (_hub, a, b, store_a, store_b) = two_synced_devices("p216-accept-delete", &[], &TWO_LOGINS).await;
     a.engine.arca_revoke_logins().await.unwrap();
     a.engine.arca_sync(&store_a, 5).await.unwrap();
     std::fs::remove_file(a.oauth.join(SYNCED_MARK)).unwrap();
@@ -2249,6 +2265,8 @@ async fn a_login_deleted_right_after_accepting_does_not_hold_the_cycle_back() {
 
     let report = a.engine.arca_sync(&store_a, 6).await.unwrap();
     assert!(!report.secret_folder_missing && !report.cycle_skipped, "{report:?}");
+    b.engine.arca_sync(&store_b, 7).await.unwrap();
+    assert_eq!(logins(&b), map(&[("github.json", "g")]), "the removal reached the group");
 }
 
 /// Two devices in sync on `logins` (written on A) and `vault` files (written on A); A enabled with the logins accepted.

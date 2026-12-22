@@ -996,7 +996,7 @@ impl SyncEngine {
 
     /// `arca_sync`, where the person confirmed that the classes in `allow_empty` may end up with no file: for those the snapshot
     /// does not refuse an emptied class (arca#80), so the removal reaches the group (unless ANOTHER class is still emptied and not
-    /// confirmed, or the accepted logins folder is missing: either ends the whole cycle before the push, P206/P209). When the tip is ahead of the folder or there are several tips no
+    /// confirmed, or the accepted logins folder is missing or lacks synced logins: either ends the whole cycle before the push, P206/P209). When the tip is ahead of the folder or there are several tips no
     /// snapshot is taken before the pull (P208), so when a confirmed class was emptied the snapshot is taken after the apply, in
     /// the same cycle (P213): without it the removal would wait for a cycle that runs without the confirmation and the floor
     /// would ask again. Only the caller that asked the person passes a class here; the automatic loop never does, and the
@@ -1118,7 +1118,7 @@ impl SyncEngine {
         // applying it without that class would still move `folder` to it, and the files that come back later would read as an edit of
         // the person and overwrite what another device changed. The arca's `apply` cannot do the class either: it refuses
         // (`LocalChanges`) a file that is gone from the folder. So nothing moves until the files are back or the removal is confirmed.
-        // P209: a logins folder that is gone is the same hole. Its class has no root, so the apply would skip the logins and still move
+        // P209: a logins folder that is gone (or, P216, put back without the synced logins) is the same hole. Its class has no root, so the apply would skip the logins and still move
         // `folder`, and old files put back later would undo what another device changed. Nothing moves until the folder is back or the
         // person stops syncing the logins.
         if report.vault_emptied || report.secret_emptied || report.secret_folder_missing {

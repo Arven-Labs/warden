@@ -201,8 +201,8 @@ describe("what a cycle says about the logins (the secret class)", () => {
     assert.equal(noticesOf(r).folderMissing, true);
     assert.deepEqual(noticesOf(r).counts, [], "it is not a counter");
     assert.equal(summaryOf(r).key, "arca.syncSkipped");
-    assert.match(en["arca.noticeFolderMissing"] ?? "", /logins this computer had already synced are missing from it, so nothing is syncing\. .*stop syncing MCP logins on this screen, use Sync now, and then sync the logins again.*disconnect that login and try again.*Do not restore an old backup/);
-    assert.match(ptBR["arca.noticeFolderMissing"] ?? "", /faltam nela logins que este computador já tinha sincronizado, então nada está sincronizando\. .*pare de sincronizar os logins MCP nesta tela, use Sincronizar agora e depois sincronize os logins de novo.*desconecte esse login e tente de novo.*Não restaure um backup antigo/);
+    assert.match(en["arca.noticeFolderMissing"] ?? "", /logins this computer had already synced are missing from it, so nothing is syncing\. .*stop syncing MCP logins on this screen, use Sync now, and then sync the logins again.*differs from the one the group has, disconnect that login and try again.*Do not restore an old backup/);
+    assert.match(ptBR["arca.noticeFolderMissing"] ?? "", /faltam nela logins que este computador já tinha sincronizado, então nada está sincronizando\. .*pare de sincronizar os logins MCP nesta tela, use Sincronizar agora e depois sincronize os logins de novo.*é diferente do que o grupo tem, desconecte esse login e tente de novo.*Não restaure um backup antigo/);
   });
 
   test("a cycle that only has notices is still 'nothing new' for the sentence, so the notices are told apart", () => {

@@ -573,6 +573,23 @@ async fn a_resume_with_the_folder_pointer_already_at_the_new_epoch_and_a_recreat
     PendingRotation::from_phrase(&phrase).unwrap().confirm_detailed(&[], true, &device.engine, 100).await.unwrap();
 
     assert_eq!(device.secrets().vault_key, *new_key.export_bytes(), "the key was saved");
+    assert_eq!(device.folder_pointer().trim(), published.to_string(), "no manifest without the login was published");
+}
+
+/// P216: the check of the logins folder comes after `heads`, so a cycle on a stopped rotation still says how to finish it, not that
+/// the manifest does not open.
+#[tokio::test]
+async fn a_cycle_on_a_stopped_rotation_with_a_recreated_logins_folder_says_to_finish_it() {
+    let StoppedRotation { device, published, .. } = rotation_stopped_with_the_logins_folder_emptied("cycle-stopped").await;
+    std::fs::write(device.base.join("arca_folder.txt"), published.to_string()).unwrap();
+    std::fs::remove_file(device.oauth().join(".warden-synced")).unwrap();
+    std::fs::write(device.oauth().join("notion.json"), "n").unwrap();
+    // Never reached: the cycle stops before the hub.
+    let hub = arca_core::hub::HubStore::new("http://127.0.0.1:1", "any-token").unwrap();
+
+    let err = format!("{:#}", device.engine.arca_sync(&hub, 100).await.unwrap_err());
+
+    assert!(err.contains("SAME 24 words") || err.contains("same 24 words"), "{err}");
 }
 
 /// The same resume, after the person acknowledged the epoch of the stopped rotation (what the text of `NewerEpoch` says not to do, but
