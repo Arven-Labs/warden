@@ -1303,7 +1303,7 @@ impl SyncEngine {
         // below only after the push, so a gap never holds back what this device has to send.
         let absent = self.drop_incomplete_manifests(&keys).await?;
         if let Some((anchor, why)) = anchored {
-            if why.is_none() {
+            if why.is_none() || why == Some(AnchorError::PartsMissing) {
                 self.take_the_anchor(&store, &keys, anchor).await?;
             }
             // A newer key is told first: it is what has to be done before anything else. If it were left to the merge below, it would
