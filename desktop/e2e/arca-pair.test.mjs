@@ -475,10 +475,11 @@ describe("pairing a device with arca on the desktop", () => {
       });
       const { context, page, calls, errors } = opened;
       try {
+        await replaceButton(page).waitFor();
+        await opening(opened);
         await replaceButton(page).click();
         const yes = page.getByRole("button", { name: "Yes, replace the key", exact: true });
         await yes.waitFor();
-        await opening(opened);
         await acknowledge(page);
         await page.getByText(NOTHING_NEWER).waitFor(WAIT);
         assert.equal(await yes.count(), 0, "no confirmation for something that is gone");
