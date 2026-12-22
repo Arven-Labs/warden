@@ -27,7 +27,8 @@ use crate::SyncEngine;
 const HEAD_CODE_HEX: usize = 32;
 const FINGERPRINT_HEX: usize = 16;
 
-/// Why a key swap did not happen. When it is not `Failed`, nothing was written on this device.
+/// Why a key swap did not happen. When it is neither `Failed` nor `HistoryGap`, nothing was written on this device. After those two
+/// the vault and the key are as before, but the arca's local copy may have been rebuilt.
 #[derive(Debug)]
 pub enum KeySwapError {
     /// The vault is not in arca mode: there is no key to swap.
@@ -44,6 +45,8 @@ pub enum KeySwapError {
     TimedOut,
     /// The typed head code names no manifest the hub holds.
     HashMismatch,
+    /// The hub handed over a manifest without one of its parents (T15): the swap stopped before the state and the key were saved.
+    HistoryGap,
     Pairing(PairingError),
     /// Anything else (the hub, the disk). A swap that stopped half way is finished by running it again after a cycle.
     Failed(String),

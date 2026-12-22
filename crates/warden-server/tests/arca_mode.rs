@@ -35,6 +35,7 @@ use warden_sync::SyncEngine;
 struct Hub {
     addr: SocketAddr,
     devices: PairingStore,
+    dir: PathBuf,
 }
 
 async fn hub() -> Hub {
@@ -47,7 +48,7 @@ async fn hub() -> Hub {
         .with_arca_limits(dir.join("arca"), ArcaLimits::default());
     let addr = server.local_addr().unwrap();
     tokio::spawn(server.serve());
-    Hub { addr, devices: PairingStore::new(devices_path) }
+    Hub { addr, devices: PairingStore::new(devices_path), dir }
 }
 
 impl Hub {
@@ -3239,6 +3240,141 @@ async fn a_key_that_is_not_newer_than_the_devices_own_is_refused_and_writes_noth
     let same_epoch = g.b.engine.arca_replace_key(&g.b_store, new_key, old_epoch, seed, 8).await;
     assert!(matches!(same_epoch, Err(KeySwapError::NotNewer)), "{same_epoch:?}");
     assert_eq!(disk_of(&g.b), before);
+}
+
+// ---- a hub that hides a manifest in the middle (T15) ----
+
+/// The hub's file of a manifest, under `<dir>/arca/`.
+fn hub_manifest_file(hub: &Hub, id: &ObjectId) -> PathBuf {
+    fn walk(dir: &Path, hex: &str, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, hex, out);
+            } else if path.to_string_lossy().contains("manifest") && path.to_string_lossy().contains(hex) {
+                out.push(path);
+            }
+        }
+    }
+    let hex: String = id.hash.iter().map(|b| format!("{b:02x}")).collect();
+    let mut found = Vec::new();
+    walk(&hub.dir.join("arca"), &hex, &mut found);
+    assert_eq!(found.len(), 1, "premise: the hub holds that manifest once: {found:?}");
+    found.remove(0)
+}
+
+/// After the rotation, A adds a note, removes it and writes another one. Returns the manifests of those three steps.
+async fn three_steps_on_a(g: &Group) -> [ObjectId; 3] {
+    write(&g.a, "gone.md", "to be removed");
+    g.a.engine.arca_sync(&g.a_store, 11).await.unwrap();
+    let added = g.a.engine.arca_head_id().await.unwrap();
+    std::fs::remove_file(g.a.vault.join("gone.md")).unwrap();
+    g.a.engine.arca_sync(&g.a_store, 12).await.unwrap();
+    let removed = g.a.engine.arca_head_id().await.unwrap();
+    write(&g.a, "later.md", "later");
+    g.a.engine.arca_sync(&g.a_store, 13).await.unwrap();
+    let later = g.a.engine.arca_head_id().await.unwrap();
+    assert!(added != removed && removed != later, "premise: three different manifests");
+    [added, removed, later]
+}
+
+#[tokio::test]
+async fn a_hub_that_hides_a_manifest_in_the_middle_stops_the_swap_and_the_removed_file_stays_removed() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-gap").await;
+    let [_, removed, head] = three_steps_on_a(&g).await;
+    let (key, epoch, _) = handed_over(&g.a).await;
+    let before = disk_of(&g.b);
+    let b_files = files(&g.b.vault);
+    let hidden = hub_manifest_file(&hub, &removed);
+    let bytes = std::fs::read(&hidden).unwrap();
+    std::fs::remove_file(&hidden).unwrap();
+
+    let result = g.b.engine.arca_replace_key(&g.b_store, key, epoch, head, 20).await;
+
+    assert!(matches!(result, Err(KeySwapError::HistoryGap)), "{result:?}");
+    assert_eq!(disk_of(&g.b).pair, before.pair, "the old key stays");
+    assert_eq!(files(&g.b.vault), b_files, "the vault is not touched");
+    let left = disk_of(&g.b).state.expect("the snapshot of the swap left a state");
+    assert_eq!(left.key_epoch, epoch, "of the new epoch");
+    assert_ne!(left.last_accepted, Hash32(head.hash), "the head is not seeded");
+    let stopped = g.b.engine.arca_sync(&g.b_store, 21).await.expect_err("still on the old key");
+    assert!(format!("{stopped:#}").contains("newer key epoch"), "the cycle stops on the newer epoch: {stopped:#}");
+    assert_eq!(files(&g.b.vault), b_files, "and the vault is still as it was");
+
+    std::fs::write(&hidden, bytes).unwrap();
+    g.b.engine.arca_replace_key(&g.b_store, key, epoch, head, 21).await.expect("with the history whole, the same swap goes through");
+    g.b.engine.arca_sync(&g.b_store, 22).await.unwrap();
+    assert!(!files(&g.b.vault).contains_key("gone.md"), "the removed note does not come back: {:?}", files(&g.b.vault));
+}
+
+#[tokio::test]
+async fn a_gap_after_the_head_the_person_typed_stops_the_swap_too() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-gap-above").await;
+    let [added, removed, _] = three_steps_on_a(&g).await;
+    let (key, epoch, _) = handed_over(&g.a).await;
+    let before = disk_of(&g.b);
+    std::fs::remove_file(hub_manifest_file(&hub, &removed)).unwrap();
+
+    let result = g.b.engine.arca_replace_key(&g.b_store, key, epoch, added, 20).await;
+
+    assert!(matches!(result, Err(KeySwapError::HistoryGap)), "{result:?}");
+    assert_eq!(disk_of(&g.b).pair, before.pair, "the old key stays");
+}
+
+/// The bytes of the manifest on the hub's disk no longer match its id. This hub checks and answers an error, so the client sees it as
+/// unreadable; a hub that hands out the wrong bytes as they are (`corrupt`) is not covered by a test.
+#[tokio::test]
+async fn a_damaged_manifest_in_the_middle_stops_the_swap_and_is_not_told_as_a_missing_one() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-gap-damaged").await;
+    let [_, removed, head] = three_steps_on_a(&g).await;
+    let (key, epoch, _) = handed_over(&g.a).await;
+    let before = disk_of(&g.b);
+    std::fs::write(hub_manifest_file(&hub, &removed), b"not what the id says").unwrap();
+
+    let result = g.b.engine.arca_replace_key(&g.b_store, key, epoch, head, 20).await;
+
+    assert!(matches!(&result, Err(KeySwapError::Failed(why)) if why.contains("damaged or could not be read")), "{result:?}");
+    assert_eq!(disk_of(&g.b).pair, before.pair, "the old key stays");
+}
+
+/// A hidden manifest plus an unrelated damaged one: the damaged one is not what is missing, so the warning about the hub stays.
+#[tokio::test]
+async fn an_unrelated_damaged_manifest_does_not_hide_that_one_is_missing() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-gap-bait").await;
+    let [_, removed, head] = three_steps_on_a(&g).await;
+    let (key, epoch, _) = handed_over(&g.a).await;
+    let hidden = hub_manifest_file(&hub, &removed);
+    let name = hidden.file_name().unwrap().to_string_lossy().into_owned();
+    let hex: String = removed.hash.iter().map(|b| format!("{b:02x}")).collect();
+    let bait = ObjectId { kind: ObjectKind::Manifest, hash: [0xaau8; 32] };
+    std::fs::write(hidden.with_file_name(name.replace(&hex, &"aa".repeat(32))), b"junk").unwrap();
+    std::fs::remove_file(&hidden).unwrap();
+    assert!(g.b_store.list(ObjectKind::Manifest).await.unwrap().contains(&bait), "premise: the hub lists the bait");
+
+    let result = g.b.engine.arca_replace_key(&g.b_store, key, epoch, head, 20).await;
+
+    assert!(matches!(result, Err(KeySwapError::HistoryGap)), "{result:?}");
+}
+
+/// Two manifests missing, one damaged and one hidden: not every missing one is damaged, so it is told as a gap.
+#[tokio::test]
+async fn one_missing_manifest_hidden_among_damaged_ones_is_still_a_gap() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-gap-mixed").await;
+    let [added, _, later] = three_steps_on_a(&g).await;
+    write(&g.a, "fourth.md", "fourth");
+    g.a.engine.arca_sync(&g.a_store, 14).await.unwrap();
+    let (key, epoch, head) = handed_over(&g.a).await;
+    std::fs::write(hub_manifest_file(&hub, &added), b"not what the id says").unwrap();
+    std::fs::remove_file(hub_manifest_file(&hub, &later)).unwrap();
+
+    let result = g.b.engine.arca_replace_key(&g.b_store, key, epoch, head, 20).await;
+
+    assert!(matches!(result, Err(KeySwapError::HistoryGap)), "{result:?}");
 }
 
 // ---- the conversation between the two devices ----
