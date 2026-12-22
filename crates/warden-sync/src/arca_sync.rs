@@ -678,7 +678,6 @@ impl SyncEngine {
         if load_mode(&mode_path_for(&self.manifest_path)).map_err(failed)?.is_none() {
             return Err(KeySwapError::NotInArcaMode);
         }
-        self.ensure_no_pending_anchor().map_err(|why| KeySwapError::NoKey(why.to_string()))?;
         let secrets = self.load_secrets().map_err(failed)?;
         match DeviceState::load(&state_path_for(&self.manifest_path)) {
             // A head of an earlier epoch than the key being handed over would be refused by the device that takes it.
