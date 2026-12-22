@@ -6,18 +6,31 @@
 
 ---
 
-### 2026-12-21 (6) — P218: o ciclo da arca deixa de fora o manifest sem os pais (warden#694, este PR)
+### 2026-12-22 (2) — P218: o ciclo da arca deixa de fora o manifest sem os pais (warden#694, este PR)
 
-- **Pedido**: "pode seguir". Plano em plan mode, aprovado pelo ExitPlanMode (confirmação §4). Decisões do dono por pergunta: seguir e errar no fim; texto dos dois erros; trocar a chave só "from a device that is up to date"; "If it keeps happening" no texto de dano; o manifest listado e não entregue também só erra no fim; a perda local de um manifest aceito fica como limite.
+- **Pedido**: "pode seguir". Plano em plan mode, aprovado pelo ExitPlanMode (confirmação §4). Decisões do dono por pergunta: seguir e errar no fim; texto dos dois erros; trocar a chave só "from a device that is up to date"; "If it keeps happening" no texto de dano; o manifest listado e não entregue também só erra no fim; a perda local de um manifest aceito fica como limite; avisar que o apagado pode voltar.
 - **Reprodução**: run `50952091215` (`8abb7a1`): o arquivo apagado voltou no outro aparelho pelo ciclo comum; 11 testes caíram, um deles (`a_newer_key_is_told_before_the_gap_and_nothing_is_sent`) por defeito do próprio teste, então 10 provam o produto.
 - **Feito**: `drop_incomplete` move para `arca-incomplete/` o manifest com pai ausente, protegendo o que se alcança da pasta e do último aceito; `restore_incomplete` o devolve antes do `pull`; o ciclo usa `pull_to_the_end`; `accept_logins` e a troca de chave limpam antes de ler as pontas. ADR 0005.
 - **Fora do plano (mudança minha, reversível)**: mover em vez de apagar, por achado da auditoria e da revisão.
 - **CI**: `d82badf` verde (`50954118162`). `d868504`: a tentativa 1 (`50956326611`) caiu em um teste, `code_engine::process::tests::a_server_that_died_is_started_again` ("Text file busy"), em arquivo que o PR não toca; a tentativa 2 passou, causa não conhecida. O estado do head final está no PR.
-- **Revisão**: `security-auditor` (plano, diff, delta) e `adversarial-reviewer` (diff, delta), relatórios literais em `scratchpad/p218/`; sem crítico. O revisor corrigiu a própria recomendação sobre o texto ("um aparelho em dia" não evita a volta do apagado) e o dono escolheu avisar o efeito.
+- **Revisão**: `security-auditor` (plano, diff, dois deltas) e `adversarial-reviewer` (diff, dois deltas), relatórios literais em `scratchpad/p218/`; sem crítico. O revisor corrigiu a própria recomendação sobre o texto ("um aparelho em dia" não evita a volta do apagado) e o dono escolheu avisar o efeito.
 - **Sem rodada vermelha**: os testes das correções entraram junto com o código; a prova deles são as mutações.
-- **Mutações (15, #703 a #717, fechadas; base `3b8f24d`, CI `50959760646` verde)**: as 15 caíram e todo teste previsto caiu. Sem limpeza no começo (1 teste); sem limpeza depois do pull (7); sem trazer a espera (2); nunca adiar o erro (1); `all` -> `any` (1); nunca dizer dano (1); ignorar o aceito (3); julgar sem o aceito (1); estragado vira `continue` (1) ou erro (2); sem propagar aos descendentes (4); apagar sem copiar (3); volta não limpa a espera (1); aceite dos logins sem limpeza (1); troca de chave sem limpeza (1). Além do previsto caíram `the_cycle_keeps_refusing_...` (sem limpeza depois do pull), `an_incomplete_manifest_left_...` (espera não volta; apagar sem copiar) e `an_ancestor_lost_...` (ignorar o aceito). Em três runs o job do APK Android também falhou (log não lido). Sem mutação, já no P221: o bloco do erro adiado no ciclo, a condição `first_attempt`, a espera apagada na troca de chave, uma rodada de pull.
+- **Mutações (15, #703 a #717, fechadas; base `3b8f24d`, CI `50959760646` verde, antes do merge com o #695)**: as 15 caíram e todo teste previsto caiu. Sem limpeza no começo (1 teste); sem limpeza depois do pull (7); sem trazer a espera (2); nunca adiar o erro (1); `all` -> `any` (1); nunca dizer dano (1); ignorar o aceito (3); julgar sem o aceito (1); estragado vira `continue` (1) ou erro (2); sem propagar aos descendentes (4); apagar sem copiar (3); volta não limpa a espera (1); aceite dos logins sem limpeza (1); troca de chave sem limpeza (1). Além do previsto caíram `the_cycle_keeps_refusing_...`, `an_incomplete_manifest_left_...` e `an_ancestor_lost_...`. Em três runs o job do APK Android também falhou (log não lido). Sem mutação, já no P221: o bloco do erro adiado no ciclo, a condição `first_attempt`, a espera apagada na troca de chave, uma rodada de pull.
 - **Não verificado**: nada compilado na VM; hub e aparelhos reais, telas, Windows; os limites do P221 são leitura.
 - **Próximo (fonte: P215, linha do PENDING)**: âncora do primeiro pareamento.
+
+---
+
+### 2026-12-22 (1) — P220 (8): a recusa do aceite diz qual login difere (warden#695, este PR)
+
+- **Pedido**: "vamos continuar" e "fica". Plano em plan mode, aprovado pelo ExitPlanMode (confirmação §4: lê os arquivos de login). Decisões do dono por pergunta: o texto manda desconectar; depois da revisão, também apagar o `.json` na pasta `mcp_oauth`, porque há logins sem botão Desconectar (servidor que este computador não tem, pasta ou link no lugar do arquivo).
+- **Reprodução**: run `50953895533` (`6420fa2`): os 5 testes previstos caíram na asserção do texto. Os testes mudados ou acrescentados depois (texto novo, link do mesmo tamanho, nota no cofre, login ilegível) não têm rodada vermelha; a prova deles são as mutações.
+- **Feito**: na recusa, `arca_accept_logins` relê o manifest da ponta e cita os logins cujo lugar tem outra coisa. A decisão continua sendo da arca; se a releitura falhar, fica o texto geral. Sem mudança na arca.
+- **CI**: `d85e72b` verde, com o Desktop E2E por `workflow_dispatch` (`50956107955`); `35107bd` (premissa de teste e comentário) verde (`50958213780`).
+- **Revisão**: `security-auditor` e `adversarial-reviewer`, diff e delta; relatórios literais em `scratchpad/p220/`; sem crítico.
+- **Mutações (7, #696 a #702, base `35107bd`)**: as 7 caíram nos testes previstos.
+- **Não verificado**: nada compilado na VM; o texto não foi visto na tela; Windows e macOS.
+- **Próximo (fonte: PENDING)**: o P218 está em outra sessão (#694); não li outro item.
 
 ---
 
