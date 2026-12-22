@@ -4337,7 +4337,7 @@ async fn with_the_anchor_pending_the_key_is_neither_changed_nor_handed_over_and_
     const SAYS: &str = "has not checked the version from the pairing";
 
     match g.b.engine.arca_head_id().await {
-        Err(error) if error.to_string().contains(SAYS) => {}
+        Err(KeySwapError::NoKey(why)) if why.contains(SAYS) => {}
         other => wrong.push(format!("head for a key change: {other:?}")),
     }
     match rotate(&g.b, 10).await {
