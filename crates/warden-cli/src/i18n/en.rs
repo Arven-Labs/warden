@@ -378,7 +378,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("arca.swap_granted_ok", "key handed over. The other device still has to check the fingerprint and the head code."),
     ("arca.swap_stored_ok", "key replaced on this device. Run /arca to check that nothing is pending, then /arca sync."),
     ("arca.swap_needs_mode", "this vault is not in arca mode: there is no key to hand over or replace (/arca on turns it on; a computer with no key yet gets one with /arca pair offer)"),
-    ("arca.swap_nothing_newer", "no newer key epoch is pending on this device, so there is nothing to swap to. An epoch you already acknowledged is not offered again. /arca shows what is pending."),
+    ("arca.swap_nothing_newer", "no newer key epoch is pending on this device, so there is nothing to swap to. If the other device changed the key recently, run /arca sync here first. A notice you already acknowledged is not offered again; if the other device publishes again with the newer key, the next /arca sync offers it again. /arca shows what is pending."),
     ("arca.swap_not_newer", "the key that arrived is not newer than this device's: nothing was changed. Check that the other device really switched to a new key."),
     ("arca.swap_no_key", "this device has no key or no accepted manifest to hand over ({message}). Nothing was changed."),
     ("arca.swap_no_offers", "no device is waiting for a key: run /arca swap offer on the device that is replacing its key, then try again."),
