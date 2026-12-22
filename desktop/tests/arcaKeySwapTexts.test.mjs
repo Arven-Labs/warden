@@ -1,0 +1,47 @@
+// P220 (9a) — a device that already has a key cannot "pair again" (the pairing refuses it): what gets it the new key is the key swap,
+// with one button on each device. The texts name those buttons, read from the dictionary so a rename cannot leave them behind, and so do
+// the errors of the Rust core that the desktop shows raw. Run with `npm test`.
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, test } from "node:test";
+import { en } from "../src/i18n/en.ts";
+import { ptBR } from "../src/i18n/pt-BR.ts";
+
+const rust = (file) => readFileSync(new URL(`../../crates/warden-sync/src/${file}`, import.meta.url), "utf8").split("#[cfg(test)]\nmod tests")[0];
+const times = (text, needle) => text.split(needle).length - 1;
+
+describe("the warning before changing the key", () => {
+  test("says each other device gets the new key, here and there, in English", () => {
+    const text = en["arca.rotationConfirmWarning"];
+    assert.ok(text.includes(`until each one gets the new key (“${en["arcaPair.swapGrantStart"]}” here, “${en["arcaPair.swapReplaceStart"]}” there).`), text);
+    assert.doesNotMatch(text, /pair them again/);
+  });
+
+  test("says it in Portuguese too", () => {
+    const text = ptBR["arca.rotationConfirmWarning"];
+    assert.ok(text.includes(`até cada um receber a chave nova (“${ptBR["arcaPair.swapGrantStart"]}” aqui, “${ptBR["arcaPair.swapReplaceStart"]}” lá).`), text);
+    assert.doesNotMatch(text, /parear de novo/);
+  });
+});
+
+describe("the confirmation of an acknowledge", () => {
+  test("says the swap is not offered for that epoch, only for a still newer one, and promises no pairing", () => {
+    assert.ok(en["arca.epochsAckConfirm"].includes("this device stays behind, and replacing the key is not offered for this epoch; it is offered again only if a still newer one appears."), en["arca.epochsAckConfirm"]);
+    assert.doesNotMatch(en["arca.epochsAckConfirm"], /pair it again/);
+    assert.ok(ptBR["arca.epochsAckConfirm"].includes("este dispositivo fica para trás, e a troca de chave não é oferecida para esta época; só volta a ser se aparecer uma ainda mais nova."), ptBR["arca.epochsAckConfirm"]);
+    assert.doesNotMatch(ptBR["arca.epochsAckConfirm"], /pareá-lo de novo/);
+  });
+});
+
+describe("the errors of the Rust core name the desktop buttons as they are written", () => {
+  // `arca_sync.rs` has two (the cycle's and `heads`'), `arca_rotation.rs` one.
+  for (const [file, count] of [["arca_sync.rs", 2], ["arca_rotation.rs", 1]]) {
+    test(file, () => {
+      const source = rust(file);
+      for (const key of ["arcaPair.swapReplaceStart", "arcaPair.swapGrantStart"]) {
+        assert.equal(times(source, `\\"${en[key]}\\"`), count, `${key} in ${file}`);
+      }
+    });
+  }
+});

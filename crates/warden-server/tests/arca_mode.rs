@@ -3238,7 +3238,8 @@ async fn a_newer_key_epoch_on_the_hub_stops_the_cycle_in_words_and_the_object_ne
     let stopped = a.engine.arca_sync(&hub.store("dev-a-rotated"), 3).await.expect_err("a newer epoch stops the cycle");
     let message = format!("{stopped:#}");
     assert!(message.contains("another device switched this vault to a newer key"), "{message}");
-    assert!(message.contains("pair this device again"), "{message}");
+    assert!(message.contains("/arca swap offer") && message.contains("/arca swap grant"), "{message}");
+    assert!(!message.contains("pair this device again"), "{message}");
     assert!(!message.contains(&rotated.to_string()), "the object id is not shown: {message}");
     let local = DiskStore::open(store_path_for(&a.manifest)).unwrap();
     assert_eq!(local.has(&rotated).await, Ok(false), "the pull does not write the object of another epoch");
@@ -3285,6 +3286,37 @@ async fn a_device_left_behind_reads_the_way_out_from_its_second_cycle_on() {
     for why in [format!("{again:#}"), format!("{accepting:#}")] {
         assert!(why.starts_with("a newer key is announced for this vault (epoch 1; this device has 0)"), "{why}");
     }
+}
+
+/// P220 (9a): what the acknowledge confirmation says. An acknowledged epoch is not offered for the swap; a still newer one is. The
+/// second call passes a head the hub does not hold, so `HashMismatch` shows the swap got past "is there something newer".
+#[tokio::test]
+async fn an_acknowledged_epoch_is_not_offered_for_the_swap_and_a_still_newer_one_is() {
+    let hub = hub().await;
+    let (a, key) = synced_device(&hub, "a-ack-swap").await;
+    rotate_elsewhere(&hub, "rot-ack-swap", key, NEW_KEY).await;
+    a.engine.arca_sync(&hub.store("dev-a-ack-swap"), 3).await.expect_err("stopped");
+    let seen = a.engine.arca_pending_epochs().await.unwrap();
+    assert_eq!(seen.len(), 1, "premise: one newer epoch is pending");
+    a.engine.arca_acknowledge_epochs(&seen).await.unwrap();
+
+    let nowhere = ObjectId { kind: ObjectKind::Manifest, hash: [1u8; 32] };
+    let refused = a.engine.arca_replace_key(&hub.store("dev-a-ack-swap"), NEW_KEY, 1, nowhere, 4).await;
+    assert!(matches!(refused, Err(KeySwapError::NothingNewer)), "{refused:?}");
+
+    let base = support::unique_temp_dir("warden-arca-second-rotator");
+    let vault = base.join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(vault.join("again.md"), "again").unwrap();
+    let local = Backend::Disk(DiskStore::open(base.join("store")).unwrap());
+    let old = Engine::new(local, EpochKeys::derive(&VaultKey::from_bytes(NEW_KEY), 1), "rot-ack-swap-2").unwrap();
+    let newer = [8u8; 32];
+    let (next, _) = old.begin_epoch(&VaultKey::from_bytes(newer), &Roots { vault: Some(vault), ..Roots::default() }, 10).await.unwrap();
+    next.push(&hub.store("rot-ack-swap-2")).await.unwrap();
+
+    a.engine.arca_sync(&hub.store("dev-a-ack-swap"), 5).await.expect_err("the still newer epoch stops the cycle");
+    let offered = a.engine.arca_replace_key(&hub.store("dev-a-ack-swap"), newer, 2, nowhere, 6).await;
+    assert!(matches!(offered, Err(KeySwapError::HashMismatch)), "{offered:?}");
 }
 
 #[tokio::test]

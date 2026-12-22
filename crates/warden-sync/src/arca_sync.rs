@@ -2416,7 +2416,7 @@ mod tests {
     fn heads_failure_says_the_way_out_of_a_newer_key() {
         assert_eq!(
             format!("{:#}", heads_failure(EngineError::NeedsNewKey { have: 1, found: 2 })),
-            "a newer key is announced for this vault (epoch 2; this device has 1), so it cannot sync. If a key change started on this device did not finish, finish it with the same 24 words (`/arca rotate resume`; desktop: \"Resume an interrupted change…\") and do not acknowledge the epoch. If another device changed the key, replace this device's key (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"). If you recognise neither, do not trust it: the epoch is not authenticated, so anyone with the old key can forge one."
+            "a newer key is announced for this vault (epoch 2; this device has 1), so it cannot sync. If a key change started on this device did not finish, finish it with the same 24 words (`/arca rotate resume`; desktop: \"Resume an interrupted change…\") and do not acknowledge the epoch. If another device changed the key, replace this device's key (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed it hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you recognise neither, do not trust it: the epoch is not authenticated, so anyone with the old key can forge one."
         );
     }
 
@@ -3936,7 +3936,11 @@ mod tests {
         assert!(message.starts_with("merging: "), "{message}");
         assert!(message.contains("another device switched this vault to a newer key"), "{message}");
         assert!(message.contains("this cycle did nothing"), "{message}");
-        assert!(message.contains("pair this device again"), "{message}");
+        assert!(
+            message.contains("replace this device's key to get the new one (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed the key hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you do not recognise it"),
+            "{message}"
+        );
+        assert!(!message.contains("pair this device again"), "a device with a key cannot pair: {message}");
         assert!(message.contains("only then acknowledge"), "{message}");
         assert!(message.contains('3'), "the epoch it found is shown: {message}");
     }
@@ -3951,7 +3955,8 @@ mod tests {
         let at = |needle: &str| message.find(needle).unwrap_or_else(|| panic!("missing {needle:?}: {message}"));
         assert!(message.contains("epoch 2; this device has 1"), "the epochs are shown: {message}");
         assert!(message.contains("If this device started a key change that did not finish"), "{message}");
-        assert!(message.contains("do not pair again"), "{message}");
+        assert!(message.contains("do not replace the key and do not acknowledge the epoch"), "{message}");
+        assert!(!message.contains("pair again"), "{message}");
         assert!(message.contains("do not acknowledge the epoch"), "{message}");
         assert!(message.contains("finish it with the same 24 words"), "{message}");
         assert!(message.contains("`/arca rotate resume`"), "{message}");

@@ -873,12 +873,14 @@ void main() {
       }
     });
 
-    test('a newer epoch gives the advice in the order of the engine: pair again if you trust it; if you do not recognise it, look at the pending changes and only then accept them', () {
-      // Accepting (acknowledging) a legitimate epoch hides the real rotation, and pairing then finds nothing newer.
+    test('a newer epoch gives the advice in the order of the engine: replace the key if you trust it, on both devices; if you do not recognise it, look at the pending changes and only then accept them', () {
+      // Accepting (acknowledging) a legitimate epoch hides the real rotation, and the swap then finds nothing newer.
       for (final resuming in [false, true]) {
+        final enSwap = 'use “${en.arcaSwapReplaceOpen}” on this device, and on the device that changed the key choose “${en.arcaSwapGrantOpen}”.';
+        final ptSwap = 'use “${pt.arcaSwapReplaceOpen}” neste dispositivo e, no dispositivo que trocou a chave, escolha “${pt.arcaSwapGrantOpen}”.';
         for (final (text, trust, unknown, look, then) in [
-          (arcaRotationErrorText(en, bridge_rot.ArcaRotationErrorKind.newerEpoch, resuming: resuming), 'pair this device again', 'If you do not recognise it', 'at the pending key changes first', 'only then accept them'),
-          (arcaRotationErrorText(pt, bridge_rot.ArcaRotationErrorKind.newerEpoch, resuming: resuming), 'pareie este dispositivo de novo', 'Se você não reconhece a troca', 'veja primeiro as trocas de chave pendentes', 'só então aceite-as'),
+          (arcaRotationErrorText(en, bridge_rot.ArcaRotationErrorKind.newerEpoch, resuming: resuming), enSwap, 'If you do not recognise it', 'at the pending key changes first', 'only then accept them'),
+          (arcaRotationErrorText(pt, bridge_rot.ArcaRotationErrorKind.newerEpoch, resuming: resuming), ptSwap, 'Se você não reconhece a troca', 'veja primeiro as trocas de chave pendentes', 'só então aceite-as'),
         ]) {
           for (final needle in [trust, unknown, look, then]) {
             expect(text, contains(needle), reason: '$resuming: $text');

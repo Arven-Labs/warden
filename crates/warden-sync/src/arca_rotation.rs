@@ -252,11 +252,13 @@ mod tests {
         assert!(text.contains("do not acknowledge"), "{text}");
         assert!(text.contains("not authenticated"), "{text}");
         assert!(text.contains("anyone who holds the old key can forge one"), "{text}");
-        // The ORDER is the advice (the same as `engine_failure`): if it was you or a device you trust, PAIR again; only if you do not
-        // recognise the change, look at the pending epochs and only then acknowledge. Acknowledging a legitimate epoch hides the real
-        // rotation, and pairing would then find nothing newer (`NothingNewer`).
+        // The ORDER is the advice (the same as `engine_failure`): if it was you or a device you trust, REPLACE the key; only if you do
+        // not recognise the change, look at the pending epochs and only then acknowledge. Acknowledging a legitimate epoch hides the
+        // real rotation, and the swap would then find nothing newer (`NothingNewer`).
         let at = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("missing {needle:?}: {text}"));
-        assert!(at("pair this device again") < at("If you do not recognise it"), "{text}");
+        let swap = "replace this device's key to get the new one (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed the key hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\")";
+        assert!(!text.contains("pair this device again"), "a device with a key cannot pair: {text}");
+        assert!(at(swap) < at("If you do not recognise it"), "{text}");
         assert!(at("If you do not recognise it") < at("look at the pending epochs first"), "{text}");
         assert!(at("look at the pending epochs first") < at("only then acknowledge them"), "{text}");
         assert!(!text.contains("acknowledge them only if you recognise"), "the inverted advice: {text}");
