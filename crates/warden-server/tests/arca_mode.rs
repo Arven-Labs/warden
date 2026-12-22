@@ -2202,6 +2202,34 @@ async fn a_logins_folder_recreated_right_after_turning_the_mode_on_holds_the_cyc
     assert!(report.secret_folder_missing && report.cycle_skipped, "{report:?}");
 }
 
+/// A folder that was marked when the mode went on is trusted before any cycle: disconnecting a login is a removal.
+#[tokio::test]
+async fn a_login_deleted_right_after_turning_the_mode_on_does_not_hold_the_cycle_back() {
+    let hub = hub().await;
+    let (a, _) = first_device("a-p216-enable-delete");
+    for (name, contents) in TWO_LOGINS {
+        write_login(&a, name, contents);
+    }
+    a.engine.arca_enable(false, 1).await.unwrap();
+    std::fs::remove_file(a.oauth.join("slack.json")).unwrap();
+
+    let report = a.engine.arca_sync(&hub.store("dev-a"), 2).await.unwrap();
+    assert!(!report.secret_folder_missing && !report.cycle_skipped, "{report:?}");
+}
+
+#[tokio::test]
+async fn a_login_deleted_right_after_accepting_does_not_hold_the_cycle_back() {
+    let (_hub, a, _b, store_a, _store_b) = two_synced_devices("p216-accept-delete", &[], &TWO_LOGINS).await;
+    a.engine.arca_revoke_logins().await.unwrap();
+    a.engine.arca_sync(&store_a, 5).await.unwrap();
+    std::fs::remove_file(a.oauth.join(SYNCED_MARK)).unwrap();
+    a.engine.arca_accept_logins().await.unwrap();
+    std::fs::remove_file(a.oauth.join("slack.json")).unwrap();
+
+    let report = a.engine.arca_sync(&store_a, 6).await.unwrap();
+    assert!(!report.secret_folder_missing && !report.cycle_skipped, "{report:?}");
+}
+
 /// Two devices in sync on `logins` (written on A) and `vault` files (written on A); A enabled with the logins accepted.
 async fn two_synced_devices(name: &str, vault: &[(&str, &str)], logins_on_a: &[(&str, &str)]) -> (Hub, Device, Device, HubStore, HubStore) {
     let hub = hub().await;
