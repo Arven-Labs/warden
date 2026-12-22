@@ -3768,7 +3768,7 @@ async fn a_newer_key_is_told_before_the_gap_and_nothing_is_sent() {
 
     let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the cycle stops"));
 
-    assert!(why.contains("newer key epoch"), "{why}");
+    assert!(why.contains("switched this vault to a newer key"), "{why}");
     let mut after = g.b_store.list(ObjectKind::Manifest).await.unwrap();
     before.sort_by_key(|id| id.hash);
     after.sort_by_key(|id| id.hash);

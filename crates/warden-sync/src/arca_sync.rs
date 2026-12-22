@@ -10,6 +10,7 @@
 //! compared with what the folder reflected, and holds back like the P206 if it is (`classes_emptied_since`, P208). A logins folder
 //! that is gone holds the whole cycle back too, for the same reason: `folder` must not move past logins that were not written (P209).
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -581,6 +582,8 @@ impl SyncEngine {
                 roots.secret = None;
             }
         }
+        // P218: a leftover without its parents would be a second tip, and `begin_epoch` refuses that (`Diverged`).
+        self.drop_incomplete_manifests(&EpochKeys::derive(&VaultKey::from_bytes(current_key), current_epoch)).await.map_err(open_refusal)?;
         self.refuse_if_the_vault_was_emptied(&engine).await?;
         // Past the check, a folder that is gone is a vault that never had a file: it is created empty, as every other entry point does.
         std::fs::create_dir_all(self.vault.root()).map_err(|error| open_refusal(error.into()))?;
@@ -711,7 +714,8 @@ impl SyncEngine {
     /// from the folder as it is (the base of the next merge, as `arca_enable` does); the hub is pulled; the state is seeded with
     /// `seed`; and **last** the key and the epoch are saved together. A stop before the last step leaves the old pair, and running
     /// the swap again after a cycle (which notes the newer epoch again) finishes it. A history with a manifest missing is refused
-    /// before the state is seeded (`HistoryGap`, T15): only here, the ordinary cycle does not check it. The hub is pulled in as many rounds as the arca's
+    /// before the state is seeded (`HistoryGap`, T15): the whole swap, where the ordinary cycle only leaves out what is incomplete
+    /// (P218). The hub is pulled in as many rounds as the arca's
     /// per-round limit needs, up to `MAX_SWAP_PULL_ROUNDS` (`pull_to_the_end`), but only inside this call: the wipe means a second
     /// call starts from nothing, and a failure in the middle throws away what the rounds before it copied.
     pub async fn arca_replace_key(&self, hub: &HubStore, vault_key: [u8; 32], key_epoch: u32, seed: ObjectId, now_ms: u64) -> Result<(), KeySwapError> {
@@ -818,6 +822,8 @@ impl SyncEngine {
         };
         anyhow::ensure!(self.oauth_dir.is_some(), "this computer has no MCP logins folder to sync");
         let (engine, roots) = self.arca_engine(true, true)?;
+        // P218: before the tips are read, so a leftover without its parents is neither applied nor counted as a second version.
+        self.drop_incomplete_manifests(&epoch_keys(&self.load_secrets()?)).await?;
         let heads = engine.heads().await?;
         match heads.tips.as_slice() {
             [] => {}
@@ -994,6 +1000,18 @@ impl SyncEngine {
         swept_or_zero(result)
     }
 
+    /// `drop_incomplete` on this device's replica, with what the folder reflects and the anti-rollback head as what was accepted. Call
+    /// it with the `sync_lock` held. Without a readable folder pointer nothing is removed: what was accepted cannot be told.
+    async fn drop_incomplete_manifests(&self, keys: &EpochKeys) -> anyhow::Result<Vec<[u8; 32]>> {
+        let Ok(folder) = load_folder(&folder_path_for(&self.manifest_path)) else { return Ok(Vec::new()) };
+        let mut accepted = vec![folder.hash];
+        if let Some(state) = DeviceState::load(&state_path_for(&self.manifest_path)).map_err(|e| engine_failure(e, "reading this device's sync state"))? {
+            accepted.push(state.last_accepted.0);
+        }
+        let store = DiskStore::open(store_path_for(&self.manifest_path))?;
+        drop_incomplete(&store, keys, &accepted).await.context("removing the incomplete manifests from the local arca storage")
+    }
+
     /// P207 (1): removes the `.tmp-<16 hex>` of `arca-conflicts/` that are `ORPHAN_MIN_AGE` old or older. Called by the cycle with the
     /// `sync_lock` held (it must not take it again): the arca needs this sweep serialized with `list`, `clear` and the save of the
     /// copies, and all of them run under that lock. A failure is a 0 (`conflict_sweep_or_zero`).
@@ -1035,6 +1053,10 @@ impl SyncEngine {
         let mut folder = load_folder(&folder_path)?;
         // P213: a class the person confirmed was emptied while the tip was ahead of the folder (no snapshot before the pull).
         let mut confirmed_emptied = false;
+        // P218: a pull that failed, or a cycle that stopped right after one, may have left a manifest without its parents. It is
+        // removed before anything reads the tips.
+        let keys = epoch_keys(&self.load_secrets()?);
+        self.drop_incomplete_manifests(&keys).await?;
 
         // A snapshot builds on the tip. Only take one when the tip is what the folder reflects.
         let heads = engine.heads().await?;
@@ -1146,10 +1168,15 @@ impl SyncEngine {
             mark_logins_synced(logins);
         }
 
-        let pulled = engine.pull(hub).await.map_err(|e| engine_failure(e, "pulling from the hub"))?;
+        // Every round in this call (P218): a pull cut at the byte limit leaves children without parents, which the cleanup of the
+        // next cycle would remove and download again, forever.
+        let pulled = pull_to_the_end(&engine, hub, MAX_PULL_ROUNDS).await.map_err(|e| engine_failure(e, "pulling from the hub"))?;
         ensure_complete(&pulled, "pull", true)?;
         report.pulled = pulled.copied;
         report.forged = pulled.forged.len();
+        // P218: what the hub delivered with a parent missing is left out, and the cycle goes on with the rest. It ends in the error
+        // below only after the push, so a gap never holds back what this device has to send.
+        let absent = self.drop_incomplete_manifests(&keys).await?;
 
         // The folder has to exist (and be private) before the first merge: the arca saves the losers of config and secret conflicts
         // BEFORE it stores the merge manifest, so a refused folder stops the merge and the next cycle still sees the conflict (M-1).
@@ -1218,6 +1245,15 @@ impl SyncEngine {
         let pushed = engine.push(hub).await.context("pushing to the hub")?;
         ensure_complete(&pushed, "push", true)?;
         report.pushed = pushed.copied;
+        if !absent.is_empty() {
+            // As in the key change: "damaged" only when every absent parent is one the hub lists and could not give whole, since
+            // syncing another device does not put those back.
+            let damaged: HashSet<[u8; 32]> = pulled.corrupt.iter().chain(&pulled.unreadable).map(|id| id.hash).collect();
+            if absent.iter().all(|parent| damaged.contains(parent)) {
+                anyhow::bail!(HISTORY_DAMAGED);
+            }
+            anyhow::bail!(HISTORY_WITH_PARTS_MISSING);
+        }
         Ok(report)
     }
 
@@ -1583,6 +1619,7 @@ fn remove_if_there(path: &Path, dir: bool) -> anyhow::Result<()> {
 /// hub answers), false in the key change, which wipes the copy before the pull: it already repeated the pull by itself
 /// (`pull_to_the_end`), so reaching this with the limit means it stopped there for one of three reasons (the rounds ran out
 /// (`MAX_SWAP_PULL_ROUNDS`), a round copied nothing, or objects are damaged), and repeating the whole swap starts from nothing again.
+/// The cycle pulls with `pull_to_the_end` too (P218), so for it the same three reasons hold, and the next cycle goes on.
 fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyhow::Result<()> {
     if !report.manifests_withheld && !report.byte_limit_reached {
         // A manifest the source listed and did not hand over (arca#405) is in `missing` with no flag: it holds nothing back, so the
@@ -1618,6 +1655,13 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
     anyhow::bail!("the {what} was incomplete: {corrupt} corrupt, {missing} missing and {unreadable} unreadable objects held the manifests back");
 }
 
+/// The two ends of a cycle that left something out because a manifest it builds on did not arrive (P218).
+const HISTORY_WITH_PARTS_MISSING: &str = "the hub is delivering the vault history with parts missing. The incomplete part was left out and the rest was synced. Sync the other devices with this hub; if it keeps happening, do not trust this hub, or switch to a new key.";
+const HISTORY_DAMAGED: &str = "manifests on the hub are damaged or could not be read. What depends on them was left out and the rest was synced. Tell whoever runs the hub, or switch to a new key.";
+
+/// The most rounds the cycle pulls, the same bound as the key change (see its cost there).
+const MAX_PULL_ROUNDS: usize = MAX_SWAP_PULL_ROUNDS;
+
 /// The most rounds the key change pulls (64 GiB at the arca's default limit of 1 GiB a round). A guess, not measured: without a bound a
 /// hub that lists blobs without end would keep an interactive call running and fill the disk.
 ///
@@ -1643,15 +1687,26 @@ const MAX_SWAP_PULL_ROUNDS: usize = 64;
 /// a transient absence (another device deleted it between the `list` and the `get`) is read again next round, but a hub that lists a
 /// manifest and never serves it makes the swap copy up to 64 GiB and then fail, throwing the copy away; nor for an `unreadable`
 /// object, which can be a hiccup. An `Err` of any round is returned as it came:
-/// nothing is swallowed, and the key change fails closed as before. Not for the sync cycle, which keeps its replica and repeats by
-/// itself every few minutes.
+/// nothing is swallowed. The sync cycle uses it too (P218), so that a pull cut in the middle of the manifests does not stay cut.
+///
+/// `copied` and `forged` are those of every round (a forged object is not listed again by a later one); the rest is the last round's.
 async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote: &R, max_rounds: usize) -> Result<ReplicateReport, EngineError> {
     let mut report = engine.pull(remote).await?;
     let mut rounds = 1;
+    let mut copied = report.copied;
+    let mut forged = report.forged.clone();
     while report.byte_limit_reached && report.copied > 0 && !holds_the_manifests_back(&report) && rounds < max_rounds {
         report = engine.pull(remote).await?;
         rounds += 1;
+        copied += report.copied;
+        for id in &report.forged {
+            if !forged.contains(id) {
+                forged.push(*id);
+            }
+        }
     }
+    report.copied = copied;
+    report.forged = forged;
     Ok(report)
 }
 
@@ -1677,10 +1732,57 @@ async fn missing_parents(store: &DiskStore, keys: &EpochKeys) -> Result<Vec<[u8;
     Ok(missing)
 }
 
-#[allow(dead_code)]
+/// P218: removes from the replica every manifest opened by `keys` whose history is not whole (a parent that is absent, or itself
+/// removed), and returns the absent parents that caused it. Empty means nothing was removed.
+///
+/// What is reached from `accepted` (the manifests this device already took) is never removed, whatever it lacks: deleting it would
+/// throw away history that cannot come back, and a gap inside it was lived with already. While one of `accepted` is not in the store,
+/// or does not open with `keys`, nothing is removed, because what hangs from it cannot be told: the pull is what gives it back.
+///
+/// Why removing and not only refusing: a hub that hides a manifest leaves its child citing nothing present, so the older one stays a
+/// tip and the next merge brings back what had been removed (T15). Keeping the child, unmerged, would leave a second tip, which
+/// refuses the key change. To this device a manifest without its parents is one that has not been delivered yet; the next pull copies
+/// it again.
 async fn drop_incomplete(store: &DiskStore, keys: &EpochKeys, accepted: &[[u8; 32]]) -> Result<Vec<[u8; 32]>, StoreError> {
-    let _ = (store, keys, accepted);
-    Ok(Vec::new())
+    let listed = store.list(ObjectKind::Manifest).await?;
+    let present: HashSet<[u8; 32]> = listed.iter().map(|id| id.hash).collect();
+    let mut parents: HashMap<[u8; 32], Vec<[u8; 32]>> = HashMap::new();
+    for id in &listed {
+        let Some(bytes) = verified_get(store, id).await? else { continue };
+        let Ok(manifest) = Manifest::open(keys, &bytes) else { continue };
+        parents.insert(id.hash, manifest.base_version.iter().chain(&manifest.merged_from).map(|parent| parent.0).collect());
+    }
+    if !accepted.iter().all(|hash| parents.contains_key(hash)) {
+        return Ok(Vec::new());
+    }
+    let mut protected = HashSet::new();
+    let mut next = accepted.to_vec();
+    while let Some(hash) = next.pop() {
+        if protected.insert(hash) {
+            next.extend(parents.get(&hash).into_iter().flatten());
+        }
+    }
+    let mut dropped: HashSet<[u8; 32]> = HashSet::new();
+    loop {
+        let found: Vec<[u8; 32]> = parents
+            .iter()
+            .filter(|(hash, _)| !protected.contains(*hash) && !dropped.contains(*hash))
+            .filter(|(_, of)| of.iter().any(|parent| !present.contains(parent) || dropped.contains(parent)))
+            .map(|(hash, _)| *hash)
+            .collect();
+        if found.is_empty() {
+            break;
+        }
+        dropped.extend(found);
+    }
+    let mut absent = Vec::new();
+    for hash in &dropped {
+        absent.extend(parents.get(hash).into_iter().flatten().filter(|parent| !present.contains(*parent)));
+        store.delete(&ObjectId { kind: ObjectKind::Manifest, hash: *hash }).await?;
+    }
+    absent.sort_unstable();
+    absent.dedup();
+    Ok(absent)
 }
 
 /// An engine call that failed, as an error the person can read: `what` is what the cycle was doing.
@@ -2462,6 +2564,8 @@ mod tests {
 
         assert!(!report.byte_limit_reached && !report.manifests_withheld, "{report:?}");
         assert_eq!(tips_of(&replica).await, vec![hub.head], "the head of the hub is in the replica");
+        let objects = hub.remote.list(ObjectKind::Blob).await.unwrap().len() + hub.remote.list(ObjectKind::Manifest).await.unwrap().len();
+        assert_eq!(report.copied, objects, "what every round copied, not only the last one");
     }
 
     #[tokio::test]
