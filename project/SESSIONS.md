@@ -6,6 +6,19 @@
 
 ---
 
+### 2026-12-22 (1) — P220 (8): a recusa do aceite diz qual login difere (warden#695, este PR)
+
+- **Pedido**: "vamos continuar" e "fica". Plano em plan mode, aprovado pelo ExitPlanMode (confirmação §4: lê os arquivos de login). Decisões do dono por pergunta: o texto manda desconectar; depois da revisão, também apagar o `.json` na pasta `mcp_oauth`, porque há logins sem botão Desconectar (servidor que este computador não tem, pasta ou link no lugar do arquivo).
+- **Reprodução**: run `50953895533` (`6420fa2`): os 5 testes previstos caíram na asserção do texto. Os testes mudados ou acrescentados depois (texto novo, link do mesmo tamanho, nota no cofre, login ilegível) não têm rodada vermelha; a prova deles são as mutações.
+- **Feito**: na recusa, `arca_accept_logins` relê o manifest da ponta e cita os logins cujo lugar tem outra coisa. A decisão continua sendo da arca; se a releitura falhar, fica o texto geral. Sem mudança na arca.
+- **CI**: `d85e72b` verde, com o Desktop E2E por `workflow_dispatch` (`50956107955`); `35107bd` (premissa de teste e comentário) verde (`50958213780`).
+- **Revisão**: `security-auditor` e `adversarial-reviewer`, diff e delta; relatórios literais em `scratchpad/p220/`; sem crítico.
+- **Mutações (7, #696 a #702, base `35107bd`)**: as 7 caíram nos testes previstos.
+- **Não verificado**: nada compilado na VM; o texto não foi visto na tela; Windows e macOS.
+- **Próximo (fonte: PENDING)**: o P218 está em outra sessão (#694); não li outro item.
+
+---
+
 ### 2026-12-21 (5) — P216: pasta de logins recriada não remove os logins dos outros (warden#684, este PR)
 
 - **Pedido**: "pode seguir" (reproduzir o P216). Plano em plan mode, aprovado pelo ExitPlanMode (confirmação §4). Decisões do dono por pergunta: marca dentro da pasta; o aviso diz que "faltam nela logins que este computador já tinha sincronizado" e traz a saída quando o aceite recusa; a frase da recusa vale para qualquer login daqui diferente do do grupo (não só reconectado).
