@@ -132,7 +132,7 @@ function ArcaPairSection() {
   /** Opens the confirmation of "replace" with the epochs as they are NOW: the Arca mode section (or a rotation) may have changed them
    * since this screen opened, and the offer must not be published for something that is no longer pending. */
   async function askToReplace() {
-    const asked = ++askedRef.current;
+    const asked = askedRef.current;
     setResult(null);
     try {
       const fresh = (await invoke<PendingEpoch[] | null>("arca_epochs_pending")) ?? [];
