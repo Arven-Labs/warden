@@ -6,6 +6,14 @@
 
 ---
 
+### 2026-12-22 (3) — P220 (9): conferido, não era problema (só registro, este PR)
+
+- **Pedido**: recomendei consertar o erro curto do ciclo numa troca de chave parada; o dono disse "sim".
+- **Achado**: a premissa estava errada. Desktop e celular mostram o aviso com a saída das 24 palavras logo depois do sync que falha, e o CLI não roda o ciclo (linhas no P220 (9)). Nenhum código mudou. Lido, não visto na tela.
+- **Decisão do dono**: o P215 fica com a sessão que começou o levantamento dele.
+
+---
+
 ### 2026-12-22 (2) — P218: o ciclo da arca deixa de fora o manifest sem os pais (warden#694, este PR)
 
 - **Pedido**: "pode seguir". Plano em plan mode, aprovado pelo ExitPlanMode (confirmação §4). Decisões do dono por pergunta: seguir e errar no fim; texto dos dois erros; trocar a chave só "from a device that is up to date"; "If it keeps happening" no texto de dano; o manifest listado e não entregue também só erra no fim; a perda local de um manifest aceito fica como limite; avisar que o apagado pode voltar.
