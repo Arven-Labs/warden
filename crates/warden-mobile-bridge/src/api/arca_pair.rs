@@ -379,7 +379,8 @@ pub(crate) fn failure_of(error: FlowError) -> ArcaPairFailure {
         FlowError::AlreadyHasKey => K::AlreadyHasKey,
         FlowError::TimedOut => K::TimedOut,
         FlowError::NoOffers => K::NoOffers,
-        FlowError::NoKey(_) => K::NoKey,
+        // P215: its own kind comes with the screens that can create an anchor (PR 2).
+        FlowError::NoKey(_) | FlowError::Anchor(_) => K::NoKey,
         // `Cancelled` is told apart before this is called; a network or hub answer that is not documented is `Hub`.
         FlowError::Pairing(PairingError::Hub(_)) | FlowError::Cancelled => K::Hub,
     };

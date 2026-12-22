@@ -33,7 +33,7 @@ use arca_core::scan::Skipped;
 
 use crate::arca_key_swap::KeySwapError;
 use crate::arca_mode::{
-    conflicts_dir_for, folder_path_for, incomplete_path_for, load_mode, load_verify_state, mode_path_for, save_mode, save_verify_state, state_path_for, store_path_for, verify_state_path_for, ArcaMode, ArcaVerifyState,
+    anchor_path_for, conflicts_dir_for, folder_path_for, incomplete_path_for, load_mode, load_verify_state, mode_path_for, save_mode, save_verify_state, state_path_for, store_path_for, verify_state_path_for, AnchorError, ArcaMode, ArcaVerifyState,
 };
 use crate::manifest::{close_to_owner, create_private_dir, write_atomic};
 use crate::oauth::is_login_file_name;
@@ -555,6 +555,7 @@ impl SyncEngine {
         let Some(mode) = load_mode(&mode_path_for(&self.manifest_path)).map_err(open_refusal)? else {
             return Err(RotationError::NotInArcaMode.into());
         };
+        self.ensure_no_pending_anchor().map_err(|why| RotationFailure::refused(Remedy::SyncFirst, why.to_string()))?;
         // The engine is opened WITHOUT creating the vault folder: `arca_engine_with` would turn "folder gone" into "folder empty"
         // before the check below, and a refusal would leave a folder the person never had here.
         let secrets = self.load_secrets().map_err(open_refusal)?;
@@ -677,6 +678,7 @@ impl SyncEngine {
         if load_mode(&mode_path_for(&self.manifest_path)).map_err(failed)?.is_none() {
             return Err(KeySwapError::NotInArcaMode);
         }
+        self.ensure_no_pending_anchor().map_err(|why| KeySwapError::NoKey(why.to_string()))?;
         let secrets = self.load_secrets().map_err(failed)?;
         match DeviceState::load(&state_path_for(&self.manifest_path)) {
             // A head of an earlier epoch than the key being handed over would be refused by the device that takes it.
@@ -784,7 +786,11 @@ impl SyncEngine {
         // Seeded after the pull, so the manifests the hub holds can satisfy it; a hub that hides the head leaves the device refusing
         // (Rollback) instead of accepting an older manifest.
         DeviceState { key_epoch, last_accepted: Hash32(seed.hash) }.save(&state_path).map_err(|e| failed(engine_failure(e, "seeding the device state")))?;
-        crate::manifest::save_secrets(&self.secrets_path, &new).map_err(failed)
+        crate::manifest::save_secrets(&self.secrets_path, &new).map_err(failed)?;
+        // P215: the head the person just confirmed takes the place of the one from the pairing. The swap is done at this point, so a
+        // failure here is not one: an anchor of the old key is removed by the next cycle.
+        let _ = remove_if_there(&anchor_path_for(&self.manifest_path), false);
+        Ok(())
     }
 
     /// What every entry point does to turn the mode on (ADR 0012, step a): needs the vault key and no Send waiting for the phone,
@@ -828,6 +834,7 @@ impl SyncEngine {
             anyhow::bail!("this vault is not in arca mode: turn it on first");
         };
         anyhow::ensure!(self.oauth_dir.is_some(), "this computer has no MCP logins folder to sync");
+        self.ensure_no_pending_anchor()?;
         let (engine, roots) = self.arca_engine(true, true)?;
         // P218: before the tips are read, so a leftover without its parents is neither applied nor counted as a second version.
         self.drop_incomplete_manifests(&epoch_keys(&self.load_secrets()?)).await?;
@@ -1052,6 +1059,36 @@ impl SyncEngine {
         swept_or_zero(result)
     }
 
+    /// The pairing anchor still to be checked, if any (P215). One of an earlier key has nothing left to say and is removed; one of a
+    /// later key, or one that cannot be read, is refused.
+    fn pairing_anchor(&self, key_epoch: u32) -> anyhow::Result<Option<DeviceState>> {
+        let path = anchor_path_for(&self.manifest_path);
+        let Some(anchor) = DeviceState::load(&path).map_err(|_| AnchorError::BrokenRecord)? else { return Ok(None) };
+        if anchor.key_epoch > key_epoch {
+            return Err(AnchorError::BrokenRecord.into());
+        }
+        if anchor.key_epoch < key_epoch {
+            remove_if_there(&path, false)?;
+            return Ok(None);
+        }
+        Ok(Some(anchor))
+    }
+
+    /// The anchored history is whole: it becomes this device's anti-rollback state, unless that is already past it, and the anchor
+    /// goes. Both before the merge, so that a failure here leaves nothing merged.
+    async fn take_the_anchor(&self, store: &DiskStore, keys: &EpochKeys, anchor: DeviceState) -> anyhow::Result<()> {
+        let path = state_path_for(&self.manifest_path);
+        let failed = |e| engine_failure(e, "keeping the version from the pairing");
+        let past = match DeviceState::load(&path).map_err(failed)? {
+            Some(state) if state.key_epoch == anchor.key_epoch => history_of(store, keys, state.last_accepted.0).await?.reached.contains(&anchor.last_accepted.0),
+            _ => false,
+        };
+        if !past {
+            anchor.save(&path).map_err(failed)?;
+        }
+        remove_if_there(&anchor_path_for(&self.manifest_path), false)
+    }
+
     /// `drop_incomplete` on this device's replica, with what the folder reflects and the anti-rollback head as what was accepted. Call
     /// it with the `sync_lock` held. Without a readable folder pointer nothing is moved: what was accepted cannot be told.
     async fn drop_incomplete_manifests(&self, keys: &EpochKeys) -> anyhow::Result<Vec<[u8; 32]>> {
@@ -1089,6 +1126,8 @@ impl SyncEngine {
         let Some(mode) = load_mode(&mode_path_for(&self.manifest_path))? else {
             anyhow::bail!("this vault is not in arca mode: turn it on first");
         };
+        // P215: the version confirmed at pairing. Read before anything: a record that cannot be trusted stops the cycle.
+        let anchor = self.pairing_anchor(self.load_secrets()?.key_epoch)?;
         let (engine, mut roots) = self.arca_engine(mode.secret_accepted, false)?;
         let folder_path = folder_path_for(&self.manifest_path);
         let mut report = ArcaSyncReport { secret_folder_missing: mode.secret_accepted && self.oauth_dir.is_some() && roots.secret.is_none(), ..Default::default() };
@@ -1229,9 +1268,31 @@ impl SyncEngine {
         let unserved = deferred_incompleteness(&pulled)?;
         report.pulled = pulled.copied;
         report.forged = pulled.forged.len();
+        // P215: the anchored history is judged on what the pull brought, before the cleanup moves anything, and acted on before any
+        // merge. A gap here stops the cycle: merging an older version with this device's files would bring back what was removed.
+        let anchored = match anchor {
+            Some(anchor) => {
+                let history = history_of(&store, &keys, anchor.last_accepted.0).await?;
+                Some((anchor, anchor_verdict(&history, anchor.last_accepted.0, &pulled)))
+            }
+            None => None,
+        };
         // P218: what the hub delivered with a parent missing is left out, and the cycle goes on with the rest. It ends in the error
         // below only after the push, so a gap never holds back what this device has to send.
         let absent = self.drop_incomplete_manifests(&keys).await?;
+        match anchored {
+            Some((_, Some(why))) => {
+                // A newer key is told first: it is what has to be done before anything else.
+                let heads = engine.heads().await;
+                set_aside_all_but(&store, &incomplete_path_for(&self.manifest_path), &keys, folder.hash).await.context("setting aside what the hub delivered")?;
+                return Err(match heads {
+                    Err(error @ EngineError::NeedsNewKey { .. }) => engine_failure(error, "checking the version from the pairing"),
+                    _ => why.into(),
+                });
+            }
+            Some((anchor, None)) => self.take_the_anchor(&store, &keys, anchor).await?,
+            None => {}
+        }
 
         // The folder has to exist (and be private) before the first merge: the arca saves the losers of config and secret conflicts
         // BEFORE it stores the merge manifest, so a refused folder stops the merge and the next cycle still sees the conflict (M-1).
@@ -1877,6 +1938,77 @@ async fn drop_incomplete(store: &DiskStore, aside: &Path, keys: &EpochKeys, acce
     absent.sort_unstable();
     absent.dedup();
     Ok(absent)
+}
+
+/// What can be reached from one manifest in the store (P215).
+struct History {
+    reached: HashSet<[u8; 32]>,
+    /// Named, and not in the store.
+    absent: Vec<[u8; 32]>,
+    /// Some manifest is in the store and does not open: what is under it cannot be told.
+    unopened: bool,
+}
+
+/// Walks every parent from `from`. Unlike `missing_parents`, a manifest that is there and does not open is not skipped: it counts
+/// against the history, or a damaged one would pass for a whole one.
+async fn history_of(store: &DiskStore, keys: &EpochKeys, from: [u8; 32]) -> Result<History, StoreError> {
+    let mut history = History { reached: HashSet::new(), absent: Vec::new(), unopened: false };
+    let mut next = vec![from];
+    while let Some(hash) = next.pop() {
+        if !history.reached.insert(hash) {
+            continue;
+        }
+        let bytes = match verified_get(store, &ObjectId { kind: ObjectKind::Manifest, hash }).await {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                history.absent.push(hash);
+                continue;
+            }
+            Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => {
+                history.unopened = true;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        match Manifest::open(keys, &bytes) {
+            Ok(manifest) => next.extend(manifest.base_version.iter().chain(&manifest.merged_from).map(|parent| parent.0)),
+            Err(_) => history.unopened = true,
+        }
+    }
+    Ok(history)
+}
+
+/// Why the anchored history cannot be taken, or `None` when it is whole. "Damaged" only when nothing is missing for another reason:
+/// the hub lists every absent one and could not give it whole.
+fn anchor_verdict(history: &History, anchor: [u8; 32], pulled: &ReplicateReport) -> Option<AnchorError> {
+    if history.absent.is_empty() && !history.unopened {
+        return None;
+    }
+    let damaged: HashSet<[u8; 32]> = pulled.missing.iter().chain(&pulled.corrupt).chain(&pulled.unreadable).map(|id| id.hash).collect();
+    Some(if history.absent.iter().all(|hash| damaged.contains(hash)) {
+        AnchorError::Damaged
+    } else if history.absent.contains(&anchor) {
+        AnchorError::VersionMissing
+    } else {
+        AnchorError::PartsMissing
+    })
+}
+
+/// P215: a cycle held back by the anchor moves out of the replica what is not under `own` (this device's own history), so that one
+/// tip is left and the next cycle can still take a snapshot of the folder. `restore_incomplete` brings it back before the next pull.
+async fn set_aside_all_but(store: &DiskStore, aside: &Path, keys: &EpochKeys, own: [u8; 32]) -> Result<(), StoreError> {
+    let keep = history_of(store, keys, own).await?.reached;
+    let aside = DiskStore::open(aside.to_path_buf())?;
+    for id in store.list(ObjectKind::Manifest).await? {
+        if keep.contains(&id.hash) {
+            continue;
+        }
+        if let Ok(Some(bytes)) = verified_get(store, &id).await {
+            aside.put(&id, &bytes).await?;
+        }
+        store.delete(&id).await?;
+    }
+    Ok(())
 }
 
 /// P218: puts back into the store what `drop_incomplete` set aside. What cannot be read there is thrown away: the hub delivered it once.

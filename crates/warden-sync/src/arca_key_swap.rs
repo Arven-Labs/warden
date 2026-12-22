@@ -134,5 +134,6 @@ fn from_flow(error: FlowError) -> KeySwapError {
         FlowError::TimedOut => KeySwapError::TimedOut,
         FlowError::NoKey(why) => KeySwapError::NoKey(why),
         other @ FlowError::AlreadyHasKey => KeySwapError::Failed(other.to_string()),
+        FlowError::Anchor(why) => KeySwapError::NoKey(why.to_string()),
     }
 }
