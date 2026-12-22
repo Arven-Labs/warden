@@ -47,12 +47,13 @@ describe("the confirmation of an acknowledge", () => {
 describe("\"nothing newer to swap to\" in the CLI and the desktop", () => {
   const source = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 
-  test("says an acknowledged notice is not offered again, but that publishing again offers the swap again", () => {
-    const english = "notice you already acknowledged is not offered again; if the other device publishes again, the swap is offered again";
+  // The command only reads what this device already synced: a change of key made a moment ago shows up after a sync HERE.
+  test("says to sync here first, and that an acknowledged notice comes back only with a new publication of the newer key", () => {
+    const english = "notice you already acknowledged is not offered again; if the other device publishes again with the newer key, the next";
     for (const [path, sentence] of [
-      ["desktop/src-tauri/src/arca_pair_cmds.rs", `a ${english}`],
-      ["crates/warden-cli/src/i18n/en.rs", `A ${english}.`],
-      ["crates/warden-cli/src/i18n/pt_br.rs", "Um aviso que você já reconheceu não é oferecido de novo; se o outro dispositivo publicar de novo, a troca volta a ser oferecida."],
+      ["desktop/src-tauri/src/arca_pair_cmds.rs", `(if the other device changed the key recently, sync here first; a ${english} sync offers it again)`],
+      ["crates/warden-cli/src/i18n/en.rs", `If the other device changed the key recently, run /arca sync here first. A ${english} /arca sync offers it again.`],
+      ["crates/warden-cli/src/i18n/pt_br.rs", "Se o outro dispositivo trocou a chave há pouco, rode /arca sync aqui primeiro. Um aviso que você já reconheceu não é oferecido de novo; se o outro dispositivo publicar de novo com a chave nova, o próximo /arca sync o oferece outra vez."],
     ]) {
       const text = source(path);
       assert.equal(times(text, sentence), 1, path);

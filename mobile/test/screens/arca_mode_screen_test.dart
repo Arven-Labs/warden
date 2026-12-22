@@ -752,8 +752,11 @@ void main() {
 
     test('the warning of a waiting key says to replace the key, and to check before acknowledging a change you do not recognise', () {
       // A change of THIS phone that stopped half way is in the list too, and only its own 24 words finish it: that case comes first.
-      expect(en.arcaModeEpochsIntro, endsWith('If a key change on this phone stopped half way, use “${en.arcaRotationResumeOpen}” and do not acknowledge it. If it was on another device of yours or one you trust, use “${en.arcaSwapReplaceOpen}”. If you do not recognise the change, check before you acknowledge it.'));
-      expect(pt.arcaModeEpochsIntro, endsWith('Se uma troca de chave neste celular parou no meio, use “${pt.arcaRotationResumeOpen}” e não a reconheça. Se foi em outro dispositivo seu ou de confiança, use “${pt.arcaSwapReplaceOpen}”. Se você não reconhece a troca, confira antes de reconhecer.'));
+      // A notice, not a fact: it may be this phone's own change, or forged.
+      expect(en.arcaModeEpochsIntro, startsWith('There is a notice of a newer key for this vault. Until you decide,'));
+      expect(pt.arcaModeEpochsIntro, startsWith('Há um aviso de chave mais nova para este cofre. Até você decidir,'));
+      expect(en.arcaModeEpochsIntro, endsWith('If you created a new key on this phone and the change stopped half way, use “${en.arcaRotationResumeOpen}” and do not acknowledge it. If it was on another device of yours or one you trust, use “${en.arcaSwapReplaceOpen}”. If you do not recognise the change, check before you acknowledge it.'));
+      expect(pt.arcaModeEpochsIntro, endsWith('Se você criou uma chave nova neste celular e a troca parou no meio, use “${pt.arcaRotationResumeOpen}” e não a reconheça. Se foi em outro dispositivo seu ou de confiança, use “${pt.arcaSwapReplaceOpen}”. Se você não reconhece a troca, confira antes de reconhecer.'));
     });
 
     test('only a key that is the one in use is told to get a new key: the other refusals are not cured by one', () {
