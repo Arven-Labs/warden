@@ -99,7 +99,6 @@ function ArcaPairSection() {
   async function start(side: SwapSide | null = null) {
     // The backend refuses a second pairing too, but a second click must not hide the screen of the one that runs.
     if (runningRef.current) return;
-    askedRef.current += 1;
     setResult(null);
     setView(emptyView);
     setTyped("");
@@ -117,6 +116,7 @@ function ArcaPairSection() {
       setResult({ ok: false, text: t("arcaPair.failed", { message: String(e) }) });
     } finally {
       runningRef.current = false;
+      askedRef.current += 1;
       setRunning(false);
       // The view stays: the fingerprint A hands over arrives as the command returns, and the person still has to read it out.
       // A question cannot outlive the pairing, so only what was shown is kept.
