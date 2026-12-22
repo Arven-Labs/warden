@@ -1994,8 +1994,70 @@ async fn only_the_folder_beside_the_manifest_can_be_the_logins_folder_and_nothin
     }
 }
 
+/// P209: the folder is gone while another device changes the logins. The cycle must not move this device's folder past logins it
+/// never wrote to disk: the person later puts the old files back, and they must not read as an edit of this device.
 #[tokio::test]
-async fn a_logins_folder_that_was_deleted_is_left_out_with_a_warning_not_recreated_empty_and_nobody_loses_the_logins() {
+async fn old_logins_restored_after_the_folder_was_gone_do_not_undo_what_another_device_changed() {
+    let (_hub, a, b, store_a, store_b) = two_synced_devices("p209-restore", &[], &[("github.json", "old")]).await;
+    std::fs::remove_dir_all(&a.oauth).unwrap();
+    write_login(&b, "github.json", "new");
+    write_login(&b, "slack.json", "s");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+
+    let gone = a.engine.arca_sync(&store_a, 6).await.unwrap();
+    assert!(gone.secret_folder_missing, "premise: the cycle of A saw the folder missing: {gone:?}");
+    assert!(!a.oauth.exists(), "premise: the folder was not recreated");
+
+    write_login(&a, "github.json", "old");
+    a.engine.arca_sync(&store_a, 7).await.unwrap();
+    b.engine.arca_sync(&store_b, 8).await.unwrap();
+
+    let expected = map(&[("github.json", "new"), ("slack.json", "s")]);
+    let wrong: Vec<String> = [("B", logins(&b)), ("A", logins(&a))]
+        .into_iter()
+        .filter(|(_, found)| *found != expected)
+        .map(|(device, found)| format!("{device} has {found:?}"))
+        .collect();
+    assert!(wrong.is_empty(), "both devices keep what B changed and created: {wrong:#?}");
+}
+
+/// P209: with the tip already ahead of the folder, a missing logins folder holds the cycle back too (nothing is applied).
+#[tokio::test]
+async fn a_tip_ahead_of_the_folder_with_the_logins_folder_gone_holds_the_cycle_back() {
+    let (_hub, a, _b, store_a, _store_b) = stopped_before_the_apply("folder-gone", &[("a.md", "old a")]).await;
+    std::fs::remove_dir(a.vault.join("nova.md")).unwrap();
+    std::fs::remove_dir_all(&a.oauth).unwrap();
+
+    let held = a.engine.arca_sync(&store_a, 7).await.unwrap();
+    assert!(held.secret_folder_missing && held.cycle_skipped, "the missing folder ends the cycle: {held:?}");
+    assert_eq!((held.pulled, held.pushed, held.files_changed), (0, 0, 0), "nothing pulled, applied or sent");
+    assert_eq!(files(&a.vault), map(&[("a.md", "old a")]), "the new note was not applied");
+}
+
+/// P209: the way out the warning names: stop syncing the logins, then accept them again. The group's logins come back to this
+/// device and nothing is removed for the others.
+#[tokio::test]
+async fn stopping_and_accepting_the_logins_again_brings_them_back_after_the_folder_was_gone() {
+    let (_hub, a, b, store_a, store_b) = two_synced_devices("p209-stop", &[], &[("github.json", "old")]).await;
+    std::fs::remove_dir_all(&a.oauth).unwrap();
+    write_login(&b, "github.json", "new");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+    a.engine.arca_sync(&store_a, 6).await.unwrap();
+
+    a.engine.arca_revoke_logins().await.unwrap();
+    write(&a, "note.md", "a works on without the logins");
+    a.engine.arca_sync(&store_a, 7).await.unwrap();
+    a.engine.arca_accept_logins().await.unwrap();
+    a.engine.arca_sync(&store_a, 8).await.unwrap();
+    b.engine.arca_sync(&store_b, 9).await.unwrap();
+
+    assert_eq!(logins(&a), map(&[("github.json", "new")]), "the group's login is back on A");
+    assert_eq!(logins(&b), map(&[("github.json", "new")]), "nothing was removed or undone for B");
+    assert_eq!(files(&b.vault), map(&[("note.md", "a works on without the logins")]));
+}
+
+#[tokio::test]
+async fn a_logins_folder_that_was_deleted_holds_the_whole_cycle_back_and_nobody_loses_the_logins() {
     // P-36 (9f): the arca reads a missing root as an error so that a vanished folder does not erase the class; recreating it
     // empty every cycle used to turn "folder deleted" into "every login removed" for the whole group.
     let hub = hub().await;
@@ -2012,19 +2074,21 @@ async fn a_logins_folder_that_was_deleted_is_left_out_with_a_warning_not_recreat
     std::fs::remove_dir_all(&a.oauth).unwrap();
     write(&a, "note.md", "written while the logins folder is gone");
     let report = a.engine.arca_sync(&store_a, 5).await.unwrap();
-    assert!(report.secret_folder_missing, "the cycle says why the logins are not syncing");
+    assert!(report.secret_folder_missing, "the cycle says why nothing is syncing");
     assert!(!a.oauth.exists(), "the folder was not recreated empty");
-    assert!(report.snapshot_created, "the vault still syncs");
+    assert!(report.cycle_skipped, "P209: the whole cycle is left out: {report:?}");
+    assert_eq!((report.pulled, report.pushed), (0, 0), "nothing pulled or sent");
 
     b.engine.arca_sync(&store_b, 6).await.unwrap();
-    assert_eq!(files(&b.vault), map(&[("note.md", "written while the logins folder is gone")]));
+    assert!(files(&b.vault).is_empty(), "the note did not reach b while the logins folder is gone");
     assert_eq!(logins(&b), map(&[("github.json", r#"{"token":"a"}"#)]), "b kept the login: nothing was removed for the group");
 
-    // The person restores the folder with its files: the warning goes away and the logins sync as before.
+    // The person restores the folder with its files: the warning goes away and everything syncs as before.
     write_login(&a, "github.json", r#"{"token":"a"}"#);
     let again = a.engine.arca_sync(&store_a, 7).await.unwrap();
-    assert!(!again.secret_folder_missing);
+    assert!(!again.secret_folder_missing && !again.cycle_skipped);
     b.engine.arca_sync(&store_b, 8).await.unwrap();
+    assert_eq!(files(&b.vault), map(&[("note.md", "written while the logins folder is gone")]));
     assert_eq!(logins(&b), map(&[("github.json", r#"{"token":"a"}"#)]));
 }
 

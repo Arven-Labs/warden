@@ -6,7 +6,7 @@
 
 ---
 
-### 2026-12-21 (3) — T15: a troca de chave recusa um histórico com manifest faltando (warden#674, este PR)
+### 2026-12-21 (4) — T15: a troca de chave recusa um histórico com manifest faltando (warden#674, este PR)
 
 - **Pedido**: levantamento e plano do P215; o `security-auditor`, lendo o plano, achou que a troca de chave aceitava um hub que esconde um manifest do meio. O dono escolheu consertar já, num PR próprio.
 - **Medição** (warden#669, fechado, run `50917174725`): a troca devolveu `Ok` e o arquivo apagado voltou nos dois aparelhos.
@@ -15,6 +15,19 @@
 - **CI**: verde em `e7adb90` (todos os jobs). A versão final dos testes mudou depois da rodada vermelha; a prova dos testes novos são as mutações.
 - **Mutações** (warden#675 a #683, fechadas; base `e7adb90`): 9 de 9 caíram nos testes previstos: recusa desligada (5 testes), sem `merged_from` (1), sem `base_version` (6), `all`→`any` (1), qualquer dano esconde o alerta (2), nunca diz dano (1), tipo no celular (1), texto da CLI (1), conferência depois de gravar o estado (1). Em duas caiu também `a_site_that_is_down_gets_the_same_event_again_until_it_answers` (`warden-gateway`, que o PR não toca; passou em `e7adb90`; causa não conhecida). O texto do desktop não teve mutação.
 - **Não verificado**: hub e aparelhos reais, Windows. O ciclo comum continua com o mesmo furo (P218). Limites no P219.
+
+---
+
+### 2026-12-21 (3) — P209: a pasta de logins ausente para o ciclo inteiro (warden#668, este PR)
+
+- **Pedido**: `/projeto warden` e "pode ser" (P209). Plano em plan mode, aprovado pelo ExitPlanMode. Decisões do dono por pergunta: parar o ciclo todo; texto com a saída pela tela; rotação cita as duas causas; o "Conectar" vira item novo (P216); depois da revisão, o aviso passa a incluir "use Sincronizar agora", e a confirmação dos logins troca "não há volta" por "pode parar; o que já foi enviado continua no hub e nos outros dispositivos".
+- **Reprodução**: run `50908950421` (`3c4f611`), 3 testes caíram por asserção, 150 passaram; o 4º teste novo (parar e aceitar) passou de primeira (caracterização).
+- **Feito**: o gate do ciclo passa a `vault_emptied || secret_emptied || secret_folder_missing` (`arca_sync.rs`); textos do aviso, da rotação e da confirmação no desktop e no CLI (pt-BR e en).
+- **CI**: `3f4277f` vermelho por dois testes que ainda fixavam o texto antigo da rotação (CLI e E2E); `ad13cd1` corrigiu; `8b24f10` verde (`50917244076` CI, `50917244123` Desktop E2E).
+- **Revisão**: `security-auditor` (plano, diff e dois deltas) e `adversarial-reviewer` (diff e dois deltas), relatórios literais em `scratchpad/p209/`; último delta sem achado. Sem crítico em nenhuma rodada.
+- **Mutações (4, #670 a #673, base `8b24f10`)**: as 4 caíram nos testes previstos. M1 (gate ignora a pasta ausente): os 3 testes da rodada vermelha. M2 (para sem marcar `cycle_skipped`): os 2 que leem a marca. M3 (CLI sem "use Sync now"): `the_logins_left_out_lines_say_that_nothing_is_syncing`. M4 (aviso pt-BR de dois passos): o teste unitário do desktop e o E2E da pasta ausente (114 passaram, 1 caiu).
+- **Não verificado**: nada compilado na VM; a sequência parar, sincronizar e aceitar não foi vista na tela nem tem E2E; os limites do P216 e do P217 são leitura; Windows, macOS e celular.
+- **Próximo (fonte: P216, escrito nesta sessão a partir de `mcp_oauth.rs`)**: reproduzir o P216 com um teste.
 
 ---
 

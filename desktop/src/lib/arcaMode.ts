@@ -56,13 +56,13 @@ export interface SyncReport {
   entriesSkipped: number;
   /** Hub objects this vault cannot open; the pull sets them aside again every cycle. */
   forged: number;
-  /** The logins were accepted but their folder is gone: the class was left out of the cycle and no login was removed elsewhere. */
+  /** The logins were accepted but their folder is gone: the whole cycle ended before the hub and nothing was removed elsewhere (P209). */
   secretFolderMissing: boolean;
   /** No file of the vault was accepted (each one gone or left out): the whole cycle ended after the snapshot, nothing was sent, received or removed. */
   vaultEmptied: boolean;
   /** The logins folder has no login left to send: the whole cycle ended after the snapshot, nothing was sent, received or removed. */
   secretEmptied: boolean;
-  /** The cycle ended before talking to the hub (an emptied class, P206/P210): an `Ok` that proves nothing about the hub, so it is not a success. */
+  /** The cycle ended before talking to the hub (an emptied class, P206/P210, or a missing logins folder, P209): an `Ok` that proves nothing about the hub, so it is not a success. */
   cycleSkipped: boolean;
 }
 

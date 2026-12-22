@@ -3976,7 +3976,7 @@ fn hub_store_for(url: &str, token: &str) -> Result<warden_sync::arca_sync::HubSt
 }
 
 /// What one cycle did, one line each. What it left out or set aside is said on purpose: "done" alone would hide that a class was
-/// not sent (the arca refuses to publish an emptied class) or that files are waiting for the person on the desktop.
+/// not sent (an emptied class, or a logins folder that is gone) or that files are waiting for the person on the desktop.
 fn arca_report_lines(report: &ArcaSyncReport) -> Vec<String> {
     // A cycle that ended before the hub (P206) did not "do" anything with it: the warnings below say why, a "cycle done" would not.
     let mut lines = Vec::new();
@@ -4210,7 +4210,7 @@ fn nothing_to_resume_lines(cause: &str, resuming: bool) -> Vec<String> {
 fn arca_rotated_lines(sent: Option<&Result<ArcaSyncReport, String>>) -> Vec<String> {
     match sent {
         None => vec![tr!("arca.rotate_done_no_hub")],
-        // A cycle that ended before the hub (an emptied class, P206) sent nothing: the new epoch has not left this computer.
+        // A cycle that ended before the hub (an emptied class, P206, or a missing logins folder, P209) sent nothing: the new epoch has not left this computer.
         Some(Ok(report)) if report.cycle_skipped => std::iter::once(tr!("arca.rotate_done_skipped")).chain(arca_report_lines(report)).collect(),
         Some(Ok(report)) => std::iter::once(tr!("arca.rotate_done_sent")).chain(arca_report_lines(report)).collect(),
         Some(Err(message)) => vec![tr!("arca.rotate_done_not_sent", message = message)],
@@ -6217,13 +6217,13 @@ mod tests {
         for (locale, line, warning, sent) in [
             (
                 i18n::Locale::En,
-                "the key was changed on this computer, but it was not sent to the hub: a class of files is emptied, so nothing is syncing. Restore the files or confirm the removal on the desktop, then run /arca sync to send it.",
+                "the key was changed on this computer, but it was not sent to the hub: a class of files is emptied or the logins folder is missing, so nothing is syncing. Resolve it and run /arca sync to send.",
                 "No file of the vault was accepted",
                 "changed and sent",
             ),
             (
                 i18n::Locale::PtBr,
-                "a chave foi trocada neste computador, mas não foi enviada ao hub: uma classe de arquivos está esvaziada, então nada está sincronizando. Restaure os arquivos ou confirme a remoção no desktop, depois rode /arca sync para enviar.",
+                "a chave foi trocada neste computador, mas não foi enviada ao hub: uma classe de arquivos está esvaziada ou a pasta dos logins não existe, então nada está sincronizando. Resolva e rode /arca sync para enviar.",
                 "Nenhum arquivo do cofre foi aceito",
                 "trocada e enviada",
             ),
@@ -7849,22 +7849,22 @@ mod tests {
         assert!(skipped.iter().any(|l| l.starts_with("No file of the vault was accepted")), "the warning stays: {skipped:#?}");
     }
 
-    /// P203, rewritten by P210: the emptied-logins line says that NOTHING syncs (the whole cycle ended after the snapshot, P206), while
-    /// the folder-missing line (the cycle goes on without that class) still says only that no login was removed; whole lines, in both
-    /// languages.
+    /// P203, rewritten by P210 and P209: both the emptied-logins line and the folder-missing line say that NOTHING syncs (the whole
+    /// cycle ended before the hub); the missing folder also names the way out. Whole lines, in both languages.
     #[test]
-    fn the_logins_left_out_lines_say_only_that_no_login_was_removed() {
+    fn the_logins_left_out_lines_say_that_nothing_is_syncing() {
         let emptied = ArcaSyncReport { secret_emptied: true, ..Default::default() };
-        let missing = ArcaSyncReport { secret_folder_missing: true, ..Default::default() };
+        let missing = ArcaSyncReport { secret_folder_missing: true, cycle_skipped: true, ..Default::default() };
         for (locale, emptied_line, missing_line) in [
-            (i18n::Locale::En, "no login left to send, so nothing is syncing: this cycle sent, received and removed nothing", "the logins folder is gone: the logins were left out of this cycle and no login was removed"),
-            (i18n::Locale::PtBr, "nenhum login sobrou para enviar, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada", "a pasta dos logins sumiu: os logins ficaram fora deste ciclo e nenhum login foi removido"),
+            (i18n::Locale::En, "no login left to send, so nothing is syncing: this cycle sent, received and removed nothing", "the logins folder is gone, so nothing is syncing: this cycle sent, received and removed nothing on your other devices. In the desktop app, stop syncing MCP logins, use Sync now, then sync the logins again; do not restore an old backup"),
+            (i18n::Locale::PtBr, "nenhum login sobrou para enviar, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada", "a pasta dos logins sumiu, então nada está sincronizando: este ciclo não enviou, não recebeu e não removeu nada nos seus outros dispositivos. No desktop, pare de sincronizar os logins MCP, use Sincronizar agora e depois sincronize os logins de novo; não restaure um backup antigo"),
         ] {
             speak(locale);
             let lines = arca_report_lines(&emptied);
             assert!(lines.iter().any(|l| l == emptied_line), "{lines:#?}");
             let lines = arca_report_lines(&missing);
             assert!(lines.iter().any(|l| l == missing_line), "{lines:#?}");
+            assert!(!lines.contains(&tr!("arca.sync_done", pulled = 0, pushed = 0, files = 0)), "a skipped cycle is not 'done': {lines:#?}");
         }
     }
 
