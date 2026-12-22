@@ -6,6 +6,18 @@
 
 ---
 
+### 2026-12-22 (3) — P220 (9): o erro da chave nova no começo do ciclo diz a saída (warden#720, este PR)
+
+- **Pedido**: "sim" ao item 9; plano aprovado pelo ExitPlanMode (confirmação §4).
+- **Erros meus no caminho**: (1) disse que o item não era problema porque o CLI não rodava o ciclo; roda (`/arca sync`). O `merge-gate` bloqueou o #718, que foi fechado. (2) Planejei um texto supondo que a chave nova estava sempre guardada no aparelho; a auditoria e a revisão acharam que o aparelho que ficou para trás cai no mesmo erro só pela época anotada. O dono escolheu um texto só para os dois.
+- **Rodadas vermelhas**: run `51075282610` (4 testes, texto da 1ª versão) e `51078894690` (5 testes, texto final). No teste do aparelho que ficou para trás, a 2ª rodada provou só o ciclo; o ramo de "usar os logins" é provado pela mutação M2.
+- **CI**: `056938e7` verde (`51084216136`), com `Web E2E` e `Desktop E2E` (disparado à mão, `51084198361`).
+- **Revisão**: `security-auditor` e `adversarial-reviewer`, duas leituras cada, relatórios literais no scratchpad; na releitura, sem crítico nem importante. As sugestões viraram (9a) a (9c) no P220.
+- **Mutações** (warden#721 a #724, fechadas; base `056938e7`): 4 de 4 caíram nos testes previstos: ciclo sem o mapa (3), aceite sem o mapa (2), todo erro vira o texto (1), épocas trocadas (5).
+- **Não verificado**: aparelhos e hub reais, telas. O celular mostra texto genérico próprio e não mudou.
+
+---
+
 ### 2026-12-22 (2) — P218: o ciclo da arca deixa de fora o manifest sem os pais (warden#694, este PR)
 
 - **Pedido**: "pode seguir". Plano em plan mode, aprovado pelo ExitPlanMode (confirmação §4). Decisões do dono por pergunta: seguir e errar no fim; texto dos dois erros; trocar a chave só "from a device that is up to date"; "If it keeps happening" no texto de dano; o manifest listado e não entregue também só erra no fim; a perda local de um manifest aceito fica como limite; avisar que o apagado pode voltar.

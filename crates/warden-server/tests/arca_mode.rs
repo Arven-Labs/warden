@@ -3269,7 +3269,7 @@ async fn acknowledging_the_epoch_the_person_saw_lets_the_cycle_go_on() {
 }
 
 /// P220 (9): from the second cycle on, a device left behind by another one's change of key stops at `heads`, on the noted epoch
-/// alone (it never received the object). The text there holds for it, in the cycle and in "use the group's logins".
+/// alone (the object was never stored here). The text there holds for it, in the cycle and in "use the group's logins".
 #[tokio::test]
 async fn a_device_left_behind_reads_the_way_out_from_its_second_cycle_on() {
     let hub = hub().await;
