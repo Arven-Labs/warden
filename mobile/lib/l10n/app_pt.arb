@@ -636,7 +636,7 @@
   "arcaModeInsecureYes": "Entendi, sincronizar mesmo assim",
   "arcaModeInsecureNo": "Cancelar",
   "arcaModeEpochsTitle": "Há uma chave mais nova esperando",
-  "arcaModeEpochsIntro": "Há um aviso de chave mais nova para este cofre. Até você decidir, este dispositivo mantém a chave antiga e não sincroniza além dela. Se você criou uma chave nova neste celular e a troca parou no meio, use “Retomar uma troca que parou no meio” e não a reconheça. Se foi em outro dispositivo seu ou de confiança, use “Trocar a chave deste dispositivo pela mais nova”. Se você não reconhece a troca, confira antes de reconhecer.",
+  "arcaModeEpochsIntro": "Há um aviso de chave mais nova para este cofre. Até você decidir, este dispositivo mantém a chave antiga e não sincroniza além dela. Se uma troca de chave neste celular parou no meio, use “Retomar uma troca que parou no meio” e não a reconheça. Se foi em outro dispositivo seu ou de confiança, use “Trocar a chave deste dispositivo pela mais nova”. Se você não reconhece a troca, confira antes de reconhecer.",
   "arcaModeEpochItem": "Época de chave {epoch}, manifesto {id}",
   "@arcaModeEpochItem": {"placeholders": {"epoch": {"type": "int"}, "id": {"type": "String"}}},
   "arcaModeEpochsAcknowledge": "Reconhecer",
