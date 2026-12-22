@@ -3666,11 +3666,66 @@ async fn an_incomplete_manifest_left_in_the_replica_is_dropped_before_the_cycle_
         hide(&hub, id);
     }
 
-    let report = g.b.engine.arca_sync(&g.b_store, 20).await.expect("nothing was delivered with parts missing in this cycle");
+    write(&g.b, "local.md", "mine");
 
-    assert_eq!(report.merges, 0, "the leftover is not merged");
+    let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("what was left is still incomplete"));
+
+    assert!(why.contains("parts missing"), "{why}");
     assert!(!files(&g.b.vault).contains_key("later.md"), "{:?}", files(&g.b.vault));
     assert!(!replica(&g.b).has(&later).await.unwrap());
+    // Had the leftover been counted as a tip, there would be two and no snapshot: the edit would have stayed here.
+    g.a.engine.arca_sync(&g.a_store, 21).await.unwrap();
+    assert!(files(&g.a.vault).contains_key("local.md"), "{:?}", files(&g.a.vault));
+    assert!(!files(&g.a.vault).contains_key("gone.md"), "{:?}", files(&g.a.vault));
+}
+
+#[tokio::test]
+async fn what_was_set_aside_is_used_once_its_parent_arrives_without_being_downloaded_again() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "cycle-aside").await;
+    let [_, removed, later, fourth] = a_removal_b_has_not_seen(&g).await;
+    let bytes_of_removed = {
+        let path = hub_manifest_file(&hub, &removed);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        (path, bytes)
+    };
+    g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the cycle reports the gap");
+    // The hub gets the parent back and no longer has the two that waited: only this device's copy can bring them.
+    std::fs::write(&bytes_of_removed.0, bytes_of_removed.1).unwrap();
+    hide(&hub, &later);
+    hide(&hub, &fourth);
+
+    g.b.engine.arca_sync(&g.b_store, 21).await.expect("the history is whole again");
+
+    let on_b = files(&g.b.vault);
+    assert!(on_b.contains_key("later.md") && on_b.contains_key("fourth.md") && !on_b.contains_key("gone.md"), "{on_b:?}");
+}
+
+#[tokio::test]
+async fn one_manifest_hidden_and_another_damaged_is_told_as_parts_missing() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "cycle-gap-mixed").await;
+    let [_, removed, _, fourth] = a_removal_b_has_not_seen(&g).await;
+    write(&g.a, "fifth.md", "fifth");
+    g.a.engine.arca_sync(&g.a_store, 16).await.unwrap();
+    std::fs::write(hub_manifest_file(&hub, &removed), b"not what the id says").unwrap();
+    hide(&hub, &fourth);
+
+    let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the cycle reports it"));
+
+    assert!(why.contains("parts missing"), "{why}");
+}
+
+#[tokio::test]
+async fn a_damaged_manifest_in_the_replica_does_not_stop_the_acceptance_of_the_logins() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "accept-damaged").await;
+    let damaged = ObjectId { kind: ObjectKind::Manifest, hash: [0xaau8; 32] };
+    std::fs::write(store_path_for(&g.b.manifest).join(damaged.to_string()), b"not what the id says").unwrap();
+    assert!(replica(&g.b).list(ObjectKind::Manifest).await.unwrap().contains(&damaged), "premise: the replica lists it");
+
+    g.b.engine.arca_accept_logins().await.expect("as before P218: only the tips are read here");
 }
 
 #[tokio::test]
@@ -3738,6 +3793,8 @@ async fn an_accepted_manifest_lost_from_the_local_disk_comes_back_and_nothing_is
     }
 }
 
+/// LIMIT, fixed here as it is (P218): an accepted manifest lost from this disk AND withheld by the hub leaves the older one as a tip
+/// with no common ancestor, so the merge is a union and the removed note comes back, with no error. Older than P218.
 #[tokio::test]
 async fn a_gap_below_what_was_already_accepted_does_not_stop_the_cycle() {
     let hub = hub().await;
@@ -3752,7 +3809,8 @@ async fn a_gap_below_what_was_already_accepted_does_not_stop_the_cycle() {
     g.b.engine.arca_sync(&g.b_store, 22).await.unwrap();
 
     let store = replica(&g.b);
-    assert!(store.has(&later).await.unwrap() && store.has(&fourth).await.unwrap(), "nothing accepted is deleted");
+    assert!(store.has(&later).await.unwrap() && store.has(&fourth).await.unwrap(), "nothing accepted is moved away");
+    assert!(files(&g.b.vault).contains_key("gone.md"), "the limit above: {:?}", files(&g.b.vault));
 }
 
 #[tokio::test]

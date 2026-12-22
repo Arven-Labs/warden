@@ -33,7 +33,7 @@ use arca_core::scan::Skipped;
 
 use crate::arca_key_swap::KeySwapError;
 use crate::arca_mode::{
-    conflicts_dir_for, folder_path_for, load_mode, load_verify_state, mode_path_for, save_mode, save_verify_state, state_path_for, store_path_for, verify_state_path_for, ArcaMode, ArcaVerifyState,
+    conflicts_dir_for, folder_path_for, incomplete_path_for, load_mode, load_verify_state, mode_path_for, save_mode, save_verify_state, state_path_for, store_path_for, verify_state_path_for, ArcaMode, ArcaVerifyState,
 };
 use crate::manifest::{close_to_owner, create_private_dir, write_atomic};
 use crate::oauth::is_login_file_name;
@@ -744,6 +744,7 @@ impl SyncEngine {
         let new = crate::manifest::SyncSecrets { vault_key, key_epoch, ..old };
         let state_path = state_path_for(&self.manifest_path);
         remove_if_there(&store_path_for(&self.manifest_path), true).map_err(failed)?;
+        remove_if_there(&incomplete_path_for(&self.manifest_path), true).map_err(failed)?;
         remove_if_there(&state_path, false).map_err(failed)?;
         let (engine, roots) = self.arca_engine_with(new.clone(), mode.secret_accepted, false).map_err(failed)?;
         // The base of the next merge, as `arca_enable` makes it: the folder as it is, at the new epoch. The state does not exist yet,
@@ -1001,7 +1002,7 @@ impl SyncEngine {
     }
 
     /// `drop_incomplete` on this device's replica, with what the folder reflects and the anti-rollback head as what was accepted. Call
-    /// it with the `sync_lock` held. Without a readable folder pointer nothing is removed: what was accepted cannot be told.
+    /// it with the `sync_lock` held. Without a readable folder pointer nothing is moved: what was accepted cannot be told.
     async fn drop_incomplete_manifests(&self, keys: &EpochKeys) -> anyhow::Result<Vec<[u8; 32]>> {
         let Ok(folder) = load_folder(&folder_path_for(&self.manifest_path)) else { return Ok(Vec::new()) };
         let mut accepted = vec![folder.hash];
@@ -1009,7 +1010,7 @@ impl SyncEngine {
             accepted.push(state.last_accepted.0);
         }
         let store = DiskStore::open(store_path_for(&self.manifest_path))?;
-        drop_incomplete(&store, keys, &accepted).await.context("removing the incomplete manifests from the local arca storage")
+        drop_incomplete(&store, &incomplete_path_for(&self.manifest_path), keys, &accepted).await.context("setting the incomplete manifests aside")
     }
 
     /// P207 (1): removes the `.tmp-<16 hex>` of `arca-conflicts/` that are `ORPHAN_MIN_AGE` old or older. Called by the cycle with the
@@ -1168,10 +1169,13 @@ impl SyncEngine {
             mark_logins_synced(logins);
         }
 
-        // Every round in this call (P218): a pull cut at the byte limit leaves children without parents, which the cleanup of the
-        // next cycle would remove and download again, forever.
+        // P218: what was set aside goes back before the pull, so what was already downloaded is not asked for again.
+        let store = DiskStore::open(store_path_for(&self.manifest_path))?;
+        restore_incomplete(&store, &incomplete_path_for(&self.manifest_path)).await.context("bringing back the manifests that waited for their parents")?;
+        // Every round in this call (P218): a pull cut at the byte limit leaves children without parents, and the person would be told of
+        // a gap that the next round fills.
         let pulled = pull_to_the_end(&engine, hub, MAX_PULL_ROUNDS).await.map_err(|e| engine_failure(e, "pulling from the hub"))?;
-        ensure_complete(&pulled, "pull", true)?;
+        let unserved = deferred_incompleteness(&pulled)?;
         report.pulled = pulled.copied;
         report.forged = pulled.forged.len();
         // P218: what the hub delivered with a parent missing is left out, and the cycle goes on with the rest. It ends in the error
@@ -1253,6 +1257,9 @@ impl SyncEngine {
                 anyhow::bail!(HISTORY_DAMAGED);
             }
             anyhow::bail!(HISTORY_WITH_PARTS_MISSING);
+        }
+        if let Some(error) = unserved {
+            return Err(error);
         }
         Ok(report)
     }
@@ -1656,10 +1663,22 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
 }
 
 /// The two ends of a cycle that left something out because a manifest it builds on did not arrive (P218).
-const HISTORY_WITH_PARTS_MISSING: &str = "the hub is delivering the vault history with parts missing. The incomplete part was left out and the rest was synced. Sync the other devices with this hub; if it keeps happening, do not trust this hub, or switch to a new key.";
-const HISTORY_DAMAGED: &str = "manifests on the hub are damaged or could not be read. What depends on them was left out and the rest was synced. Tell whoever runs the hub, or switch to a new key.";
+const HISTORY_WITH_PARTS_MISSING: &str = "the hub is delivering the vault history with parts missing. The incomplete part was left out and the rest was synced. Sync the other devices with this hub; if it keeps happening, do not trust this hub, or switch to a new key from a device that is up to date.";
+const HISTORY_DAMAGED: &str = "manifests on the hub are damaged or could not be read. What depends on them was left out and the rest was synced. If it keeps happening, tell whoever runs the hub, or switch to a new key from a device that is up to date.";
 
-/// The most rounds the cycle pulls, the same bound as the key change (see its cost there).
+/// The pull of the cycle: a round in which only manifests were listed and not handed over (arca#405) holds nothing back, so its
+/// error waits for the end of the cycle, after the merge and the push (P218). Any other incomplete round is an error now.
+fn deferred_incompleteness(pulled: &ReplicateReport) -> anyhow::Result<Option<anyhow::Error>> {
+    match ensure_complete(pulled, "pull", true) {
+        Ok(()) => Ok(None),
+        Err(error) if !pulled.manifests_withheld && !pulled.byte_limit_reached => Ok(Some(error)),
+        Err(error) => Err(error),
+    }
+}
+
+/// The most rounds the cycle pulls, the same bound as the key change. What it costs here: all of them run under the `sync_lock`, so
+/// on a very big or a hostile hub one cycle can copy up to about 64 GiB and keep other commands waiting until they give up. Before,
+/// a cycle copied about 1 GiB and the next one went on; the disk it ends up filling is the same, since the replica is kept.
 const MAX_PULL_ROUNDS: usize = MAX_SWAP_PULL_ROUNDS;
 
 /// The most rounds the key change pulls (64 GiB at the arca's default limit of 1 GiB a round). A guess, not measured: without a bound a
@@ -1689,7 +1708,8 @@ const MAX_SWAP_PULL_ROUNDS: usize = 64;
 /// object, which can be a hiccup. An `Err` of any round is returned as it came:
 /// nothing is swallowed. The sync cycle uses it too (P218), so that a pull cut in the middle of the manifests does not stay cut.
 ///
-/// `copied` and `forged` are those of every round (a forged object is not listed again by a later one); the rest is the last round's.
+/// `copied` and `forged` are those of every round (a forged object is read and listed again by each one, so it is counted once);
+/// the rest is the last round's.
 async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote: &R, max_rounds: usize) -> Result<ReplicateReport, EngineError> {
     let mut report = engine.pull(remote).await?;
     let mut rounds = 1;
@@ -1732,23 +1752,30 @@ async fn missing_parents(store: &DiskStore, keys: &EpochKeys) -> Result<Vec<[u8;
     Ok(missing)
 }
 
-/// P218: removes from the replica every manifest opened by `keys` whose history is not whole (a parent that is absent, or itself
-/// removed), and returns the absent parents that caused it. Empty means nothing was removed.
+/// P218: moves out of the replica, into `aside`, every manifest opened by `keys` whose history is not whole (a parent that is absent,
+/// or itself moved), and returns the absent parents that caused it. Empty means nothing was moved: the history is whole, or it could
+/// not be judged.
 ///
-/// What is reached from `accepted` (the manifests this device already took) is never removed, whatever it lacks: deleting it would
-/// throw away history that cannot come back, and a gap inside it was lived with already. While one of `accepted` is not in the store,
-/// or does not open with `keys`, nothing is removed, because what hangs from it cannot be told: the pull is what gives it back.
+/// What is reached from `accepted` (the manifests this device already took) is never moved, whatever it lacks: a gap inside it was
+/// accepted before. It cannot be judged, and nothing is moved, while one of `accepted` is not in the store or does not open with
+/// `keys`, or while a manifest of the store is damaged: what hangs from it cannot be told, so it is left to `heads` and `merge`, which
+/// refuse a store with a manifest they cannot read.
 ///
-/// Why removing and not only refusing: a hub that hides a manifest leaves its child citing nothing present, so the older one stays a
-/// tip and the next merge brings back what had been removed (T15). Keeping the child, unmerged, would leave a second tip, which
-/// refuses the key change. To this device a manifest without its parents is one that has not been delivered yet; the next pull copies
-/// it again.
-async fn drop_incomplete(store: &DiskStore, keys: &EpochKeys, accepted: &[[u8; 32]]) -> Result<Vec<[u8; 32]>, StoreError> {
+/// Why move and not only refuse: a hub that hides a manifest leaves its child citing nothing present, so the older one stays a tip
+/// and the next merge brings back what had been removed (T15). Keeping the child in the store, unmerged, would leave a second tip,
+/// which refuses the key change. To this device a manifest without its parents is one that has not been delivered yet. It waits in
+/// `aside`, and `restore_incomplete` brings it back before the next pull, so that what one pull got is not asked for again.
+async fn drop_incomplete(store: &DiskStore, aside: &Path, keys: &EpochKeys, accepted: &[[u8; 32]]) -> Result<Vec<[u8; 32]>, StoreError> {
     let listed = store.list(ObjectKind::Manifest).await?;
     let present: HashSet<[u8; 32]> = listed.iter().map(|id| id.hash).collect();
     let mut parents: HashMap<[u8; 32], Vec<[u8; 32]>> = HashMap::new();
     for id in &listed {
-        let Some(bytes) = verified_get(store, id).await? else { continue };
+        let bytes = match verified_get(store, id).await {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => continue,
+            Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
         let Ok(manifest) = Manifest::open(keys, &bytes) else { continue };
         parents.insert(id.hash, manifest.base_version.iter().chain(&manifest.merged_from).map(|parent| parent.0).collect());
     }
@@ -1762,27 +1789,57 @@ async fn drop_incomplete(store: &DiskStore, keys: &EpochKeys, accepted: &[[u8; 3
             next.extend(parents.get(&hash).into_iter().flatten());
         }
     }
-    let mut dropped: HashSet<[u8; 32]> = HashSet::new();
-    loop {
-        let found: Vec<[u8; 32]> = parents
-            .iter()
-            .filter(|(hash, _)| !protected.contains(*hash) && !dropped.contains(*hash))
-            .filter(|(_, of)| of.iter().any(|parent| !present.contains(parent) || dropped.contains(parent)))
-            .map(|(hash, _)| *hash)
-            .collect();
-        if found.is_empty() {
-            break;
+    // Who names each manifest, and, to start from, those that name one that is not here.
+    let mut children: HashMap<[u8; 32], Vec<[u8; 32]>> = HashMap::new();
+    let mut waiting = Vec::new();
+    for (hash, of) in &parents {
+        for parent in of {
+            children.entry(*parent).or_default().push(*hash);
         }
-        dropped.extend(found);
+        if of.iter().any(|parent| !present.contains(parent)) {
+            waiting.push(*hash);
+        }
+    }
+    let mut dropped: HashSet<[u8; 32]> = HashSet::new();
+    while let Some(hash) = waiting.pop() {
+        if !protected.contains(&hash) && dropped.insert(hash) {
+            waiting.extend(children.get(&hash).into_iter().flatten());
+        }
     }
     let mut absent = Vec::new();
+    if dropped.is_empty() {
+        return Ok(absent);
+    }
+    let aside = DiskStore::open(aside.to_path_buf())?;
     for hash in &dropped {
         absent.extend(parents.get(hash).into_iter().flatten().filter(|parent| !present.contains(*parent)));
-        store.delete(&ObjectId { kind: ObjectKind::Manifest, hash: *hash }).await?;
+        let id = ObjectId { kind: ObjectKind::Manifest, hash: *hash };
+        // The copy first: a stop between the two leaves it in both, and the next cleanup moves it again.
+        if let Some(bytes) = verified_get(store, &id).await? {
+            aside.put(&id, &bytes).await?;
+        }
+        store.delete(&id).await?;
     }
     absent.sort_unstable();
     absent.dedup();
     Ok(absent)
+}
+
+/// P218: puts back into the store what `drop_incomplete` set aside. What cannot be read there is thrown away: the hub has it.
+async fn restore_incomplete(store: &DiskStore, aside: &Path) -> Result<(), StoreError> {
+    if !aside.exists() {
+        return Ok(());
+    }
+    let aside = DiskStore::open(aside.to_path_buf())?;
+    for id in aside.list(ObjectKind::Manifest).await? {
+        match verified_get(&aside, &id).await {
+            Ok(Some(bytes)) => store.put(&id, &bytes).await?,
+            Ok(None) | Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => {}
+            Err(error) => return Err(error),
+        }
+        aside.delete(&id).await?;
+    }
+    Ok(())
 }
 
 /// An engine call that failed, as an error the person can read: `what` is what the cycle was doing.
@@ -2153,10 +2210,14 @@ mod tests {
 
     // ---------- `drop_incomplete` (P218) ----------
 
+    fn aside_of(store: &DiskStore) -> std::path::PathBuf {
+        store.root().with_extension("aside")
+    }
+
     /// Runs the cleanup with `accepted` as the manifests this device already took, and returns what it named as missing.
     async fn dropped_for(store: &DiskStore, accepted: &[Hash32]) -> Vec<[u8; 32]> {
         let accepted: Vec<[u8; 32]> = accepted.iter().map(|hash| hash.0).collect();
-        drop_incomplete(store, &EpochKeys::derive(&VaultKey::from_bytes([3u8; 32]), 1), &accepted).await.unwrap()
+        drop_incomplete(store, &aside_of(store), &EpochKeys::derive(&VaultKey::from_bytes([3u8; 32]), 1), &accepted).await.unwrap()
     }
 
     async fn kept(store: &DiskStore, hash: Hash32) -> bool {
@@ -2227,6 +2288,52 @@ mod tests {
         for hash in [first, left, right, merge] {
             assert!(kept(&store, hash).await);
         }
+    }
+
+    #[tokio::test]
+    async fn what_is_set_aside_comes_back_whole() {
+        let store = gap_store("drop-restore");
+        let first = sealed_child(&store, 1, None, &[], 1, true).await;
+        let hidden = sealed_child(&store, 1, Some(first), &[], 2, false).await;
+        let child = sealed_child(&store, 1, Some(hidden), &[], 3, true).await;
+        assert_eq!(dropped_for(&store, &[first]).await, vec![hidden.0]);
+        assert!(!kept(&store, child).await, "premise: it is out of the store");
+
+        restore_incomplete(&store, &aside_of(&store)).await.unwrap();
+
+        assert!(kept(&store, child).await);
+        let aside = DiskStore::open(aside_of(&store)).unwrap();
+        assert_eq!(aside.list(ObjectKind::Manifest).await.unwrap(), vec![], "nothing is left waiting");
+    }
+
+    #[tokio::test]
+    async fn nothing_is_dropped_while_a_manifest_of_the_store_is_damaged() {
+        let store = gap_store("drop-damaged");
+        let first = sealed_child(&store, 1, None, &[], 1, true).await;
+        let hidden = sealed_child(&store, 1, Some(first), &[], 2, false).await;
+        let child = sealed_child(&store, 1, Some(hidden), &[], 3, true).await;
+        let damaged = ObjectId { kind: ObjectKind::Manifest, hash: [0xaau8; 32] };
+        std::fs::write(store.root().join(damaged.to_string()), b"not what the id says").unwrap();
+        assert!(store.list(ObjectKind::Manifest).await.unwrap().contains(&damaged), "premise: the store lists it");
+
+        assert_eq!(dropped_for(&store, &[first]).await, Vec::<[u8; 32]>::new());
+
+        assert!(kept(&store, child).await);
+    }
+
+    #[test]
+    fn only_a_manifest_the_hub_does_not_hand_over_waits_for_the_end_of_the_cycle() {
+        let manifest = ObjectId { kind: ObjectKind::Manifest, hash: [1u8; 32] };
+        let blob = ObjectId { kind: ObjectKind::Blob, hash: [2u8; 32] };
+
+        assert!(deferred_incompleteness(&ReplicateReport::default()).unwrap().is_none(), "a whole round");
+        let unserved = ReplicateReport { missing: vec![manifest], ..Default::default() };
+        let later = deferred_incompleteness(&unserved).unwrap().expect("kept for the end");
+        assert!(format!("{later:#}").contains("did not hand over"), "{later:#}");
+        let held = ReplicateReport { missing: vec![manifest, blob], manifests_withheld: true, ..Default::default() };
+        assert!(deferred_incompleteness(&held).is_err(), "with the manifests held back the cycle stops now");
+        let cut = ReplicateReport { missing: vec![manifest], byte_limit_reached: true, ..Default::default() };
+        assert!(deferred_incompleteness(&cut).is_err(), "and so does a round cut at the limit");
     }
 
     // ---------- `pull_to_the_end` (P187): the key change repeats the pull until the hub is copied ----------

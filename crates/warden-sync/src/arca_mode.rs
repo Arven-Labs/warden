@@ -42,6 +42,11 @@ pub fn store_path_for(manifest_path: &Path) -> PathBuf {
     manifest_path.with_file_name("arca-store")
 }
 
+/// Where the manifests that arrived without their parents wait, outside the store, until the parents arrive (P218). Sealed, like the store.
+pub fn incomplete_path_for(manifest_path: &Path) -> PathBuf {
+    manifest_path.with_file_name("arca-incomplete")
+}
+
 /// The arca's "last accepted manifest" file (the anti-rollback state of `Engine::with_state`).
 pub fn state_path_for(manifest_path: &Path) -> PathBuf {
     manifest_path.with_file_name("arca_state.json")
