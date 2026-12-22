@@ -1259,7 +1259,7 @@ impl SyncEngine {
             // As in the key change: "damaged" only when every absent parent is one the hub lists and could not give whole, since
             // syncing another device does not put those back.
             let damaged: HashSet<[u8; 32]> = pulled.corrupt.iter().chain(&pulled.unreadable).map(|id| id.hash).collect();
-            if absent.iter().all(|parent| damaged.contains(parent)) {
+            if absent.iter().any(|parent| damaged.contains(parent)) {
                 anyhow::bail!(HISTORY_DAMAGED);
             }
             anyhow::bail!(HISTORY_WITH_PARTS_MISSING);
