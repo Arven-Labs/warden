@@ -94,7 +94,6 @@ impl From<PairingError> for FlowError {
 /// A's side: lists the offers, lets the person choose one, asks for the code B shows, grants, and shows the key's fingerprint.
 pub async fn run_grant<P: PairingPrompts>(access: &HubAccess, engine: &SyncEngine, prompts: &mut P) -> Result<(), FlowError> {
     let vault_key = engine.export_vault_key().map_err(|e| FlowError::NoKey(e.to_string()))?;
-    engine.ensure_no_pending_anchor().map_err(FlowError::Anchor)?;
     let offers = list_offers(access).await?;
     if offers.is_empty() {
         return Err(FlowError::NoOffers);
