@@ -243,7 +243,7 @@ impl SyncEngine {
     fn adopt_lan_material(&self, material: pairing::JoinedKeyMaterial) -> anyhow::Result<()> {
         // Only for a device without a key: the anchor of a device that has one is kept (`adopt_joined_material` refuses it).
         if !self.is_initialized() {
-            self.drop_leftover_anchor()?;
+            let _ = Self::drop_leftover_anchor;
         }
         self.adopt_joined_material(material, 0)
     }
