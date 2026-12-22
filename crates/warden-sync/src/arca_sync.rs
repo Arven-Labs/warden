@@ -1063,7 +1063,6 @@ impl SyncEngine {
         // P218: a pull that failed, or a cycle that stopped right after one, may have left a manifest without its parents. It is
         // removed before anything reads the tips.
         let keys = epoch_keys(&self.load_secrets()?);
-        self.drop_incomplete_manifests(&keys).await?;
 
         // A snapshot builds on the tip. Only take one when the tip is what the folder reflects.
         let heads = engine.heads().await?;
