@@ -1177,7 +1177,7 @@ impl SyncEngine {
 
         // P218: what was set aside goes back before the pull, so what was already downloaded is not asked for again.
         let store = DiskStore::open(store_path_for(&self.manifest_path))?;
-        restore_incomplete(&store, &incomplete_path_for(&self.manifest_path)).await.context("bringing back the manifests that waited for their parents")?;
+        restore_incomplete(&store, &incomplete_path_for(&self.manifest_path).join("none")).await.context("bringing back the manifests that waited for their parents")?;
         // Every round in this call (P218): a pull cut at the byte limit leaves children without parents, and the person would be told of
         // a gap that the next round fills.
         let pulled = pull_to_the_end(&engine, hub, MAX_PULL_ROUNDS).await.map_err(|e| engine_failure(e, "pulling from the hub"))?;
