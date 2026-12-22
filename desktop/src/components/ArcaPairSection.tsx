@@ -145,7 +145,6 @@ function ArcaPairSection() {
       }
       setConfirmingReplace(true);
     } catch (e) {
-      if (asked !== askedRef.current) return;
       setResult({ ok: false, text: t("arcaPair.failed", { message: String(e) }) });
     }
   }
