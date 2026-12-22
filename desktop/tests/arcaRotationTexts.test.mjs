@@ -53,10 +53,10 @@ describe("a resume that was refused", () => {
     assert.doesNotMatch(textPt, /não são as da troca/);
   });
 
-  test("a newer epoch gives the advice in the order of the engine: pair again if you trust it, look at the pending epochs and only then acknowledge if you do not recognise it", () => {
+  test("a newer epoch gives the advice in the order of the engine: replace the key if you trust it, look at the pending epochs and only then acknowledge if you do not recognise it", () => {
     for (const [text, trust, unknown, look, then] of [
-      [en["arca.rotationResumeNewerEpoch"], "pair this device again", "If you do not recognise it", "look at the pending key changes first", "only then accept them"],
-      [ptBR["arca.rotationResumeNewerEpoch"], "pareie este dispositivo de novo", "Se você não reconhece a troca", "veja primeiro as trocas de chave pendentes", "só então aceite-as"],
+      [en["arca.rotationResumeNewerEpoch"], `use “${en["arcaPair.swapReplaceStart"]}” on this device, and on the device that changed the key choose “${en["arcaPair.swapGrantStart"]}”.`, "If you do not recognise it", "look at the pending key changes first", "only then accept them"],
+      [ptBR["arca.rotationResumeNewerEpoch"], `use “${ptBR["arcaPair.swapReplaceStart"]}” neste dispositivo e, no dispositivo que trocou a chave, escolha “${ptBR["arcaPair.swapGrantStart"]}”.`, "Se você não reconhece a troca", "veja primeiro as trocas de chave pendentes", "só então aceite-as"],
     ]) {
       const at = (needle) => {
         assert.ok(text.includes(needle), `${needle}: ${text}`);
@@ -155,15 +155,17 @@ describe("nothing to resume (nothing was published)", () => {
     assert.match(ptBR["arca.rotationNothingPublished"], /descartada/);
   });
 
-  test("the way out is the buttons the block has, in both languages: pair, cancel the interrupted change, change the key", () => {
-    assert.match(en["arca.rotationNothingToResume"], /pair this device/);
+  test("the way out is the buttons the block has, in both languages: replace the key, cancel the interrupted change, change the key", () => {
+    assert.ok(en["arca.rotationNothingToResume"].includes(`keep them, sync, and when the newer key shows up use “${en["arcaPair.swapReplaceStart"]}”.`), en["arca.rotationNothingToResume"]);
+    assert.doesNotMatch(en["arca.rotationNothingToResume"], /pair this device/);
     assert.ok(en["arca.rotationNothingToResume"].toLowerCase().includes(en["arca.rotationCancelHalfDone"].toLowerCase()), "it names the cancel button");
     assert.ok(ptBR["arca.rotationNothingToResume"].includes("a troca interrompida") && ptBR["arca.rotationCancelHalfDone"].includes("a troca interrompida"), "it names the cancel button");
     // A phrase of a change that already finished (an old paper) lands here too: the text must not claim that nothing was ever published.
     assert.doesNotMatch(en["arca.rotationNothingToResume"], /nothing was published/i);
     assert.doesNotMatch(ptBR["arca.rotationNothingToResume"], /nada foi publicado/i);
     assert.match(en["arca.rotationNothingToResume"], new RegExp(en["arca.rotationStart"]));
-    assert.match(ptBR["arca.rotationNothingToResume"], /pareie este dispositivo/);
+    assert.ok(ptBR["arca.rotationNothingToResume"].includes(`guarde-as, sincronize e, quando aparecer a chave mais nova, use “${ptBR["arcaPair.swapReplaceStart"]}”.`), ptBR["arca.rotationNothingToResume"]);
+    assert.doesNotMatch(ptBR["arca.rotationNothingToResume"], /pareie este dispositivo/);
     assert.match(ptBR["arca.rotationNothingToResume"], new RegExp(ptBR["arca.rotationStart"]));
     assert.match(en["arca.rotationNothingPublished"], new RegExp(en["arca.rotationStart"]));
     assert.match(ptBR["arca.rotationNothingPublished"], new RegExp(ptBR["arca.rotationStart"]));

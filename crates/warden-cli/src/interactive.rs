@@ -5763,6 +5763,13 @@ mod tests {
         // A device in arca mode already has a key, so `/arca pair offer` would refuse it: the texts must not send it there.
         let nothing_newer = key_swap_lines(&KeySwapError::NothingNewer).join("\n");
         assert!(nothing_newer.contains("acknowledged") && !nothing_newer.contains("/arca pair offer"), "{nothing_newer}");
+        // The command only reads what this device already synced, so it says to sync here; and an acknowledged notice comes back only
+        // with a new publication of the newer key.
+        assert!(nothing_newer.contains("If the other device changed the key recently, run /arca sync here first. A notice you already acknowledged is not offered again; if the other device publishes again with the newer key, the next /arca sync offers it again."), "{nothing_newer}");
+        speak(i18n::Locale::PtBr);
+        let nothing_newer_pt = key_swap_lines(&KeySwapError::NothingNewer).join("\n");
+        assert!(nothing_newer_pt.contains("Se o outro dispositivo trocou a chave há pouco, rode /arca sync aqui primeiro. Um aviso que você já reconheceu não é oferecido de novo; se o outro dispositivo publicar de novo com a chave nova, o próximo /arca sync o oferece outra vez."), "{nothing_newer_pt}");
+        speak(i18n::Locale::En);
         // `Failed` can come from either device, so the text names where to run what.
         let failed = key_swap_lines(&KeySwapError::Failed("disk gone".into())).join("\n");
         assert!(failed.contains("disk gone") && failed.contains("/arca sync") && failed.contains("/arca swap offer") && failed.contains("replacing its key"), "{failed}");

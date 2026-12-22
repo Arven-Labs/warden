@@ -40,7 +40,7 @@ pub enum RotationError {
     /// of the folders and some re-sealed ones were sent.
     Refused(String),
     /// A newer key epoch than this device's is already in the store and was not acknowledged. This attempt wrote nothing, but a new
-    /// key will hit the same wall: either another device rotated (pair again or look at the pending epochs), or an earlier rotation
+    /// key will hit the same wall: either another device rotated (replace the key or look at the pending epochs), or an earlier rotation
     /// of this device stopped half way with **another** phrase (type the 24 words of that one).
     NewerEpoch,
     /// It may have stopped half way: the new manifest can be out while the folder pointer or the secrets are not saved yet. Type
@@ -57,7 +57,7 @@ impl std::fmt::Display for RotationError {
             RotationError::NotInArcaMode => f.write_str("this vault is not in arca mode: turn it on first"),
             RotationError::Refused(why) => write!(f, "this attempt wrote nothing: {why}"),
             RotationError::NewerEpoch => f.write_str(
-                "a newer key epoch is already stored and this device has not accepted it, so this attempt wrote nothing. If an earlier change of key on this device stopped half way with another phrase, finish it with the 24 words of that one, and do not acknowledge its epoch. If it was you or a device you trust that changed the key, pair this device again to get the new key. If you do not recognise it, look at the pending epochs first and only then acknowledge them: the epoch of an object is not authenticated, so anyone who holds the old key can forge one",
+                "a newer key epoch is already stored and this device has not accepted it, so this attempt wrote nothing. If an earlier change of key on this device stopped half way with another phrase, finish it with the 24 words of that one, and do not acknowledge its epoch. If it was you or a device you trust that changed the key, replace this device's key to get the new one (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed the key hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you do not recognise it, look at the pending epochs first and only then acknowledge them: the epoch of an object is not authenticated, so anyone who holds the old key can forge one",
             ),
             RotationError::Failed(why) => write!(f, "the key was not rotated: {why}"),
         }
@@ -106,7 +106,7 @@ impl Remedy {
             Remedy::StorageChanged => "the storage no longer continues the history this device accepted: check the hub or folder it syncs with before trying again (a new key does not fix it). Do not delete state files to get around it: that turns off the protection against the storage going back in time",
             Remedy::NeedsRepair => "something this device needs cannot be used (the arca's state or journal file is damaged, a manifest in the local storage cannot be read, the logins folder is not usable, or no next key epoch exists): this screen cannot fix it, and a new key does not either. Do not delete state files to get around it: that turns off the protection against the storage going back in time",
             Remedy::ClassEmptied => "a class that the already published manifest has is empty in the folder (it can be the logins class, not only the vault): put back ALL the files of that class that you did not mean to delete, only files that were there when the change started (for example from the trash) and NEVER an old backup as a whole, because files deleted on purpose would come back and be published to every device, credentials included. One file is only the minimum the program demands: the rest would be published as removed on every device. Then finish with the SAME 24 words (a new key would meet the epoch already published). If you emptied it on purpose: put any one file back, finish the change with the same 24 words, and only then delete it and sync",
-            Remedy::NothingToResume => "no manifest of a new key is in this device's local storage, so there is nothing to finish here and these 24 words complete nothing. If they are the key another of your devices already uses, do not throw them away: pair this device with it instead. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (the phrase of an attempt that published nothing is not needed)",
+            Remedy::NothingToResume => "no manifest of a new key is in this device's local storage, so there is nothing to finish here and these 24 words complete nothing. If they are the key another of your devices already uses, do not throw them away: sync, and when the newer key shows up, replace this device's key with it instead. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (the phrase of an attempt that published nothing is not needed)",
         }
     }
 }
@@ -252,11 +252,13 @@ mod tests {
         assert!(text.contains("do not acknowledge"), "{text}");
         assert!(text.contains("not authenticated"), "{text}");
         assert!(text.contains("anyone who holds the old key can forge one"), "{text}");
-        // The ORDER is the advice (the same as `engine_failure`): if it was you or a device you trust, PAIR again; only if you do not
-        // recognise the change, look at the pending epochs and only then acknowledge. Acknowledging a legitimate epoch hides the real
-        // rotation, and pairing would then find nothing newer (`NothingNewer`).
+        // The ORDER is the advice (the same as `engine_failure`): if it was you or a device you trust, REPLACE the key; only if you do
+        // not recognise the change, look at the pending epochs and only then acknowledge. Acknowledging a legitimate epoch hides the
+        // real rotation, and the swap would then find nothing newer (`NothingNewer`).
         let at = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("missing {needle:?}: {text}"));
-        assert!(at("pair this device again") < at("If you do not recognise it"), "{text}");
+        let swap = "replace this device's key to get the new one (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed the key hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\")";
+        assert!(!text.contains("pair this device again"), "a device with a key cannot pair: {text}");
+        assert!(at(swap) < at("If you do not recognise it"), "{text}");
         assert!(at("If you do not recognise it") < at("look at the pending epochs first"), "{text}");
         assert!(at("look at the pending epochs first") < at("only then acknowledge them"), "{text}");
         assert!(!text.contains("acknowledge them only if you recognise"), "the inverted advice: {text}");
@@ -276,7 +278,7 @@ mod tests {
     #[test]
     fn each_remedy_says_exactly_what_resolves_it() {
         let expected: [(Remedy, &str); 7] = [
-            (Remedy::NothingToResume, "no manifest of a new key is in this device's local storage, so there is nothing to finish here and these 24 words complete nothing. If they are the key another of your devices already uses, do not throw them away: pair this device with it instead. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (the phrase of an attempt that published nothing is not needed)"),
+            (Remedy::NothingToResume, "no manifest of a new key is in this device's local storage, so there is nothing to finish here and these 24 words complete nothing. If they are the key another of your devices already uses, do not throw them away: sync, and when the newer key shows up, replace this device's key with it instead. If an interrupted change is shown, cancel it, then make a new key with \"Change the key\" (the phrase of an attempt that published nothing is not needed)"),
             (Remedy::SameKey, "that key is already the one in use: if you were finishing a change, it is already done. If an earlier change stopped half way with ANOTHER phrase, type the 24 words of that one (a new key meets the epoch already published). Otherwise make a new key"),
             (Remedy::Busy, "another program is using this vault's folder or Warden's sync state: close it and try again in a while (a new key is not needed)"),
             (Remedy::SyncFirst, "run a sync first: it joins diverging copies and finishes an interrupted apply; then try again (a new key is not needed)"),

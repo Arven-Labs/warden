@@ -166,7 +166,7 @@ pub fn swap_outcome(result: Result<(), KeySwapError>) -> Result<Outcome, String>
 pub fn key_swap_message(error: &KeySwapError) -> String {
     match error {
         KeySwapError::NotInArcaMode => "this vault is not in arca mode: there is no key to hand over or replace. Nothing was changed.".to_string(),
-        KeySwapError::NothingNewer => "no newer key epoch is pending on this device, so there is nothing to swap to (an epoch you already acknowledged is not offered again). Nothing was changed.".to_string(),
+        KeySwapError::NothingNewer => "no newer key epoch is pending on this device, so there is nothing to swap to (if the other device changed the key recently, sync here first; a notice you already acknowledged is not offered again; if the other device publishes again with the newer key, the next sync offers it again). Nothing was changed.".to_string(),
         KeySwapError::NotNewer => "the key that arrived is not newer than this device's. Nothing was changed: check that the other device really switched to a new key.".to_string(),
         KeySwapError::NoKey(why) => format!("this device has no key or no accepted manifest to hand over ({why}). Nothing was changed."),
         KeySwapError::NoOffers => "no device is waiting for a key: start the swap on the device that is replacing its key, then try again.".to_string(),
