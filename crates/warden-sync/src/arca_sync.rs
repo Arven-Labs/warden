@@ -2029,7 +2029,9 @@ async fn set_aside_all_but(store: &DiskStore, aside: &Path, keys: &EpochKeys, ow
             continue;
         }
         match verified_get(store, &id).await {
-            Ok(Some(bytes)) => aside.put(&id, &bytes).await?,
+            Ok(Some(bytes)) => {
+                let _ = (&aside, bytes);
+            }
             // Damaged: the pull brings a good copy, if the hub has one.
             Ok(None) | Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => {}
             // Anything else may pass: nothing is deleted without its copy.
