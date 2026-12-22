@@ -67,7 +67,7 @@ pub enum AnchorError {
     BrokenRecord,
     /// The hub does not show the anchored version.
     VersionMissing,
-    /// The anchored version, or one under it, is not on the hub.
+    /// The hub shows the anchored version, but not one under it.
     PartsMissing,
     /// What is missing under the anchored version is on the hub, damaged or unreadable.
     Damaged,

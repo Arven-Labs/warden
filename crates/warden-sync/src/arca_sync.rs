@@ -1063,7 +1063,13 @@ impl SyncEngine {
     /// later key, or one that cannot be read, is refused.
     fn pairing_anchor(&self, key_epoch: u32) -> anyhow::Result<Option<DeviceState>> {
         let path = anchor_path_for(&self.manifest_path);
-        let Some(anchor) = DeviceState::load(&path).map_err(|_| AnchorError::BrokenRecord)? else { return Ok(None) };
+        let anchor = match DeviceState::load(&path) {
+            Ok(Some(anchor)) => anchor,
+            Ok(None) => return Ok(None),
+            Err(EngineError::CorruptState) => return Err(AnchorError::BrokenRecord.into()),
+            // A read that fails now may work later: the cycle stops, but the person is not told to pair again.
+            Err(error) => return Err(engine_failure(error, "reading the pairing record")),
+        };
         if anchor.key_epoch > key_epoch {
             return Err(AnchorError::BrokenRecord.into());
         }
@@ -1087,6 +1093,17 @@ impl SyncEngine {
             anchor.save(&path).map_err(failed)?;
         }
         remove_if_there(&anchor_path_for(&self.manifest_path), false)
+    }
+
+    /// P215: moves out of the replica what is not under this device's own history (what the folder reflects and the anti-rollback
+    /// head), so that a snapshot can still be taken. Call it with the `sync_lock` held and only while the anchor is pending.
+    async fn keep_only_own_history(&self, keys: &EpochKeys, folder: &ObjectId) -> anyhow::Result<()> {
+        let mut own = vec![folder.hash];
+        if let Some(state) = DeviceState::load(&state_path_for(&self.manifest_path)).map_err(|e| engine_failure(e, "reading this device's sync state"))? {
+            own.push(state.last_accepted.0);
+        }
+        let store = DiskStore::open(store_path_for(&self.manifest_path))?;
+        set_aside_all_but(&store, &incomplete_path_for(&self.manifest_path), keys, &own).await.context("setting aside what the hub delivered")
     }
 
     /// `drop_incomplete` on this device's replica, with what the folder reflects and the anti-rollback head as what was accepted. Call
@@ -1147,6 +1164,11 @@ impl SyncEngine {
         // P218: a pull that failed, or a cycle that stopped right after one, may have left a manifest without its parents. It is
         // removed before anything reads the tips.
         let keys = epoch_keys(&self.load_secrets()?);
+        // P215: a cycle held by the anchor may have stopped before putting away what the hub delivered. Before the tips are read,
+        // or an edit made meanwhile would not be part of any snapshot.
+        if anchor.is_some() {
+            self.keep_only_own_history(&keys, &folder).await?;
+        }
         self.drop_incomplete_manifests(&keys).await?;
 
         // A snapshot builds on the tip. Only take one when the tip is what the folder reflects.
@@ -1284,7 +1306,7 @@ impl SyncEngine {
             Some((_, Some(why))) => {
                 // A newer key is told first: it is what has to be done before anything else.
                 let heads = engine.heads().await;
-                set_aside_all_but(&store, &incomplete_path_for(&self.manifest_path), &keys, folder.hash).await.context("setting aside what the hub delivered")?;
+                self.keep_only_own_history(&keys, &folder).await?;
                 return Err(match heads {
                     Err(error @ EngineError::NeedsNewKey { .. }) => engine_failure(error, "checking the version from the pairing"),
                     _ => why.into(),
@@ -1984,7 +2006,7 @@ fn anchor_verdict(history: &History, anchor: [u8; 32], pulled: &ReplicateReport)
     if history.absent.is_empty() && !history.unopened {
         return None;
     }
-    let damaged: HashSet<[u8; 32]> = pulled.missing.iter().chain(&pulled.corrupt).chain(&pulled.unreadable).map(|id| id.hash).collect();
+    let damaged: HashSet<[u8; 32]> = [&pulled.missing, &pulled.corrupt, &pulled.unreadable, &pulled.malformed].into_iter().flatten().map(|id| id.hash).collect();
     Some(if history.absent.iter().all(|hash| damaged.contains(hash)) {
         AnchorError::Damaged
     } else if history.absent.contains(&anchor) {
@@ -1994,17 +2016,24 @@ fn anchor_verdict(history: &History, anchor: [u8; 32], pulled: &ReplicateReport)
     })
 }
 
-/// P215: a cycle held back by the anchor moves out of the replica what is not under `own` (this device's own history), so that one
-/// tip is left and the next cycle can still take a snapshot of the folder. `restore_incomplete` brings it back before the next pull.
-async fn set_aside_all_but(store: &DiskStore, aside: &Path, keys: &EpochKeys, own: [u8; 32]) -> Result<(), StoreError> {
-    let keep = history_of(store, keys, own).await?.reached;
+/// P215: moves out of the replica what is not under any of `own` (this device's own history), so that the next cycle can still take
+/// a snapshot of the folder. `restore_incomplete` brings it back before the next pull.
+async fn set_aside_all_but(store: &DiskStore, aside: &Path, keys: &EpochKeys, own: &[[u8; 32]]) -> Result<(), StoreError> {
+    let mut keep = HashSet::new();
+    for hash in own {
+        keep.extend(history_of(store, keys, *hash).await?.reached);
+    }
     let aside = DiskStore::open(aside.to_path_buf())?;
     for id in store.list(ObjectKind::Manifest).await? {
         if keep.contains(&id.hash) {
             continue;
         }
-        if let Ok(Some(bytes)) = verified_get(store, &id).await {
-            aside.put(&id, &bytes).await?;
+        match verified_get(store, &id).await {
+            Ok(Some(bytes)) => aside.put(&id, &bytes).await?,
+            // Damaged: the pull brings a good copy, if the hub has one.
+            Ok(None) | Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => {}
+            // Anything else may pass: nothing is deleted without its copy.
+            Err(error) => return Err(error),
         }
         store.delete(&id).await?;
     }
