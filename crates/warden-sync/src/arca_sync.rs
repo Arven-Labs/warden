@@ -555,7 +555,6 @@ impl SyncEngine {
         let Some(mode) = load_mode(&mode_path_for(&self.manifest_path)).map_err(open_refusal)? else {
             return Err(RotationError::NotInArcaMode.into());
         };
-        self.ensure_no_pending_anchor().map_err(|why| RotationFailure::refused(Remedy::SyncFirst, why.to_string()))?;
         // The engine is opened WITHOUT creating the vault folder: `arca_engine_with` would turn "folder gone" into "folder empty"
         // before the check below, and a refusal would leave a folder the person never had here.
         let secrets = self.load_secrets().map_err(open_refusal)?;
