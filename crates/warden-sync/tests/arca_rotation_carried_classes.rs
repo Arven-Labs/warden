@@ -607,9 +607,8 @@ async fn accepting_the_logins_on_a_stopped_rotation_says_the_way_out() {
 }
 
 fn assert_says_the_way_out_of_the_stopped_change(err: &str) {
-    assert!(err.starts_with("this device already holds data saved under a newer key (epoch 1; this device has 0)"), "{err}");
-    assert!(err.contains("finish it with the same 24 words (`/arca rotate resume` in the CLI"), "{err}");
-    assert!(!err.contains("another device switched"), "{err}");
+    assert!(err.starts_with("a newer key is announced for this vault (epoch 1; this device has 0)"), "{err}");
+    assert!(err.contains("finish it with the same 24 words (`/arca rotate resume`"), "{err}");
 }
 
 /// The same resume, after the person acknowledged the epoch of the stopped rotation (what the text of `NewerEpoch` says not to do, but

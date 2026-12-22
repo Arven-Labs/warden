@@ -2213,13 +2213,13 @@ mod tests {
         format!("{:#}", engine_failure(error, what))
     }
 
-    /// P220 (9): a newer key found by `heads` is mostly a change of key of this device that stopped half way (the pull does not write
-    /// objects of another epoch), so the text does not say that another device did it. The whole text is fixed here.
+    /// P220 (9): `heads` fails with `NeedsNewKey` both when this device stopped its own change of key half way and when it only noted
+    /// that another device changed the key, so one text serves both. The whole text is fixed here.
     #[test]
-    fn heads_failure_says_the_way_out_of_a_newer_key_found_in_this_store() {
+    fn heads_failure_says_the_way_out_of_a_newer_key() {
         assert_eq!(
             format!("{:#}", heads_failure(EngineError::NeedsNewKey { have: 1, found: 2 })),
-            "this device already holds data saved under a newer key (epoch 2; this device has 1), so it cannot sync. If a key change started here did not finish, finish it with the same 24 words (`/arca rotate resume` in the CLI; \"Resume an interrupted change…\" in the desktop). If you were getting the new key from another device, replace this device's key from that device again (`/arca swap offer` in the CLI; \"Replace this device's key with the newer one\" in the desktop)."
+            "a newer key is announced for this vault (epoch 2; this device has 1), so it cannot sync. If a key change started on this device did not finish, finish it with the same 24 words (`/arca rotate resume`; desktop: \"Resume an interrupted change…\") and do not acknowledge the epoch. If another device changed the key, replace this device's key (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"). If you recognise neither, do not trust it: the epoch is not authenticated, so anyone with the old key can forge one."
         );
     }
 
