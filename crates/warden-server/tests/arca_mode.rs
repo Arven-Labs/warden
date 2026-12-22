@@ -3576,7 +3576,9 @@ async fn a_hub_that_hides_a_manifest_in_the_middle_stops_the_swap_and_the_remove
     assert_eq!(left.key_epoch, epoch, "of the new epoch");
     assert_ne!(left.last_accepted, Hash32(head.hash), "the head is not seeded");
     let stopped = g.b.engine.arca_sync(&g.b_store, 21).await.expect_err("still on the old key");
-    assert!(format!("{stopped:#}").contains("newer key epoch"), "the cycle stops on the newer epoch: {stopped:#}");
+    let why = format!("{stopped:#}");
+    assert!(why.starts_with(&format!("this device already holds data saved under a newer key (epoch {epoch}; this device has ")), "{why}");
+    assert!(why.contains("`/arca swap offer` in the CLI"), "{why}");
     assert_eq!(files(&g.b.vault), b_files, "and the vault is still as it was");
 
     std::fs::write(&hidden, bytes).unwrap();

@@ -593,7 +593,23 @@ async fn a_cycle_on_a_stopped_rotation_with_a_recreated_logins_folder_stops_on_t
 
     let err = format!("{:#}", device.engine.arca_sync(&hub, 100).await.unwrap_err());
 
-    assert!(err.contains("newer key epoch"), "{err}");
+    assert_says_the_way_out_of_the_stopped_change(&err);
+}
+
+/// P220 (9): the other reader of the tips, "use the group's logins", says the same on a stopped rotation.
+#[tokio::test]
+async fn accepting_the_logins_on_a_stopped_rotation_says_the_way_out() {
+    let StoppedRotation { device, .. } = rotation_stopped_with_the_logins_folder_emptied("accept-stopped").await;
+
+    let err = format!("{:#}", device.engine.arca_accept_logins().await.unwrap_err());
+
+    assert_says_the_way_out_of_the_stopped_change(&err);
+}
+
+fn assert_says_the_way_out_of_the_stopped_change(err: &str) {
+    assert!(err.starts_with("this device already holds data saved under a newer key (epoch 1; this device has 0)"), "{err}");
+    assert!(err.contains("finish it with the same 24 words (`/arca rotate resume` in the CLI"), "{err}");
+    assert!(!err.contains("another device switched"), "{err}");
 }
 
 /// The same resume, after the person acknowledged the epoch of the stopped rotation (what the text of `NewerEpoch` says not to do, but

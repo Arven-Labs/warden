@@ -831,7 +831,7 @@ impl SyncEngine {
         let (engine, roots) = self.arca_engine(true, true)?;
         // P218: before the tips are read, so a leftover without its parents is neither applied nor counted as a second version.
         self.drop_incomplete_manifests(&epoch_keys(&self.load_secrets()?)).await?;
-        let heads = engine.heads().await?;
+        let heads = engine.heads().await.map_err(heads_failure)?;
         match heads.tips.as_slice() {
             [] => {}
             [tip] => {
@@ -1111,7 +1111,7 @@ impl SyncEngine {
         self.drop_incomplete_manifests(&keys).await?;
 
         // A snapshot builds on the tip. Only take one when the tip is what the folder reflects.
-        let heads = engine.heads().await?;
+        let heads = engine.heads().await.map_err(heads_failure)?;
         if !heads.rejected.is_empty() {
             anyhow::bail!("{} manifests in the local arca storage cannot be read; refusing to build on them", heads.rejected.len());
         }
@@ -1976,6 +1976,11 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
     }
 }
 
+/// What a failed `heads` says (the start of a cycle and of `arca_accept_logins`).
+fn heads_failure(error: EngineError) -> anyhow::Error {
+    anyhow::Error::from(error)
+}
+
 /// `engine_failure` for the merge of the cycle (the one caller of `merge_with_losers`).
 ///
 /// A merge that goes over `MAX_FILES` reaches here as `InvalidManifest("too many files")`, not as `MergedManifestTooLarge`: the arca
@@ -2198,6 +2203,21 @@ mod tests {
 
     fn said(error: EngineError, what: &str) -> String {
         format!("{:#}", engine_failure(error, what))
+    }
+
+    /// P220 (9): a newer key found by `heads` is mostly a change of key of this device that stopped half way (the pull does not write
+    /// objects of another epoch), so the text does not say that another device did it. The whole text is fixed here.
+    #[test]
+    fn heads_failure_says_the_way_out_of_a_newer_key_found_in_this_store() {
+        assert_eq!(
+            format!("{:#}", heads_failure(EngineError::NeedsNewKey { have: 1, found: 2 })),
+            "this device already holds data saved under a newer key (epoch 2; this device has 1), so it cannot sync. If a key change started here did not finish, finish it with the same 24 words (`/arca rotate resume` in the CLI; \"Resume an interrupted change…\" in the desktop). If you were getting the new key from another device, replace this device's key from that device again (`/arca swap offer` in the CLI; \"Replace this device's key with the newer one\" in the desktop)."
+        );
+    }
+
+    #[test]
+    fn heads_failure_leaves_every_other_error_as_it_was() {
+        assert_eq!(format!("{:#}", heads_failure(EngineError::Busy)), EngineError::Busy.to_string());
     }
 
     // ---------- `missing_parents` (T15) ----------
