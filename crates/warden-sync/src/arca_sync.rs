@@ -1846,7 +1846,6 @@ async fn restore_incomplete(store: &DiskStore, aside: &Path) -> Result<(), Store
             Ok(None) | Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => {}
             Err(error) => return Err(error),
         }
-        aside.delete(&id).await?;
     }
     Ok(())
 }
