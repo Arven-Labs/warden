@@ -1070,7 +1070,7 @@ impl SyncEngine {
             // A read that fails now may work later: the cycle stops, but the person is not told to pair again.
             Err(error) => return Err(engine_failure(error, "reading the pairing record")),
         };
-        if anchor.key_epoch > key_epoch {
+        if anchor.key_epoch > key_epoch + 1 {
             return Err(AnchorError::BrokenRecord.into());
         }
         if anchor.key_epoch < key_epoch {
