@@ -4283,6 +4283,96 @@ async fn a_cycle_held_by_the_anchor_does_not_block_an_edit_made_before_the_next_
 
     let on_b = files(&g.b.vault);
     assert!(on_b.contains_key("later.md") && !on_b.contains_key("gone.md"), "{on_b:?}");
+    assert!(on_b.values().any(|contents| contents == "mine"), "the edit is kept, in place or as the loser of a conflict: {on_b:?}");
+}
+
+#[tokio::test]
+async fn a_hub_outage_between_two_held_cycles_does_not_strand_an_edit() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-outage").await;
+    hide(&hub, &g.removed);
+    hide(&hub, &g.anchor);
+    assert_eq!(held_back(&g).await, AnchorError::VersionMissing);
+    let nowhere = HubStore::new("http://127.0.0.1:1", "no-such-token").unwrap();
+    g.b.engine.arca_sync(&nowhere, 21).await.expect_err("premise: the hub is out of reach");
+
+    write(&g.b, "note.md", "mine");
+    g.a.engine.arca_sync(&g.a_store, 22).await.unwrap();
+    g.b.engine.arca_sync(&g.b_store, 23).await.expect("the edit was taken in before the pull");
+
+    assert!(files(&g.b.vault).values().any(|contents| contents == "mine"));
+}
+
+#[tokio::test]
+async fn a_held_cycle_keeps_the_manifest_this_device_accepted() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-accepted").await;
+    hide(&hub, &g.removed);
+    hide(&hub, &g.anchor);
+    assert_eq!(held_back(&g).await, AnchorError::VersionMissing);
+    let folder = folder_path_for(&g.b.manifest);
+    let before = std::fs::read_to_string(&folder).unwrap();
+    write(&g.b, "local.md", "mine");
+    g.b.engine.arca_sync(&g.b_store, 21).await.expect_err("still held");
+    // As a stop between the snapshot and the folder pointer leaves it: the state names the new manifest, the pointer the old one.
+    assert_ne!(std::fs::read_to_string(&folder).unwrap(), before, "premise: the held cycle took a snapshot");
+    std::fs::write(&folder, before).unwrap();
+    g.b.engine.arca_sync(&g.b_store, 22).await.expect_err("still held");
+
+    g.a.engine.arca_sync(&g.a_store, 23).await.unwrap();
+    g.b.engine.arca_sync(&g.b_store, 24).await.expect("the hub shows the anchored version now");
+
+    let on_b = files(&g.b.vault);
+    assert!(on_b.contains_key("later.md") && on_b.contains_key("local.md") && !on_b.contains_key("gone.md"), "{on_b:?}");
+}
+
+#[tokio::test]
+async fn a_checked_anchor_is_the_state_before_anything_is_merged() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-seeded").await;
+    // The cycle stops between the check and the merge: a file where the folder of the conflict copies goes.
+    std::fs::write(g.b.manifest.with_file_name("arca-conflicts"), b"in the way").unwrap();
+
+    g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("premise: the cycle stops before the merge");
+
+    assert!(!anchor_path_for(&g.b.manifest).exists(), "premise: the anchor was checked");
+    let state = DeviceState::load(&state_path_for(&g.b.manifest)).unwrap().unwrap();
+    assert_eq!(state.last_accepted, Hash32(g.anchor.hash));
+}
+
+#[tokio::test]
+async fn a_gap_above_the_anchored_version_takes_the_anchor_and_syncs_the_rest() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-above").await;
+    write(&g.a, "next.md", "next");
+    g.a.engine.arca_sync(&g.a_store, 11).await.unwrap();
+    let next = g.a.engine.arca_head_id().await.unwrap();
+    write(&g.a, "last.md", "last");
+    g.a.engine.arca_sync(&g.a_store, 12).await.unwrap();
+    hide(&hub, &next);
+
+    let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the gap is told"));
+
+    assert!(why.contains("parts missing"), "{why}");
+    let on_b = files(&g.b.vault);
+    assert!(on_b.contains_key("later.md") && !on_b.contains_key("gone.md") && !on_b.contains_key("last.md"), "{on_b:?}");
+    assert!(!anchor_path_for(&g.b.manifest).exists());
+}
+
+#[tokio::test]
+async fn an_anchor_that_cannot_be_read_right_now_is_not_called_damaged() {
+    use std::os::unix::fs::PermissionsExt;
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-unreadable").await;
+    let path = anchor_path_for(&g.b.manifest);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(std::fs::read(&path).is_err(), "premise: not run as root");
+
+    let error = g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the cycle stops");
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(error.downcast_ref::<AnchorError>(), None, "{error:#}");
+    assert!(files(&g.b.vault).is_empty());
 }
 
 #[tokio::test]

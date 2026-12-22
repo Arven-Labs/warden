@@ -2332,6 +2332,39 @@ mod tests {
         format!("{:#}", engine_failure(error, what))
     }
 
+    // ---------- `anchor_verdict` (P215) ----------
+
+    #[test]
+    fn the_anchor_verdict_tells_the_four_cases_apart() {
+        const ANCHOR: [u8; 32] = [1; 32];
+        const UNDER: [u8; 32] = [2; 32];
+        const OTHER: [u8; 32] = [3; 32];
+        let id = |hash| ObjectId { kind: ObjectKind::Manifest, hash };
+        let history = |absent: &[[u8; 32]], unopened| History { reached: HashSet::new(), absent: absent.to_vec(), unopened };
+        let nothing = ReplicateReport::default();
+        let under = vec![id(UNDER)];
+        let cases = [
+            ("whole", history(&[], false), nothing.clone(), None),
+            ("one does not open", history(&[], true), nothing.clone(), Some(AnchorError::Damaged)),
+            ("the anchor is absent", history(&[ANCHOR], false), nothing.clone(), Some(AnchorError::VersionMissing)),
+            ("one under it is absent", history(&[UNDER], false), nothing.clone(), Some(AnchorError::PartsMissing)),
+            ("listed and not served", history(&[UNDER], false), ReplicateReport { missing: under.clone(), ..nothing.clone() }, Some(AnchorError::Damaged)),
+            ("served with other bytes", history(&[UNDER], false), ReplicateReport { corrupt: under.clone(), ..nothing.clone() }, Some(AnchorError::Damaged)),
+            ("could not be read", history(&[UNDER], false), ReplicateReport { unreadable: under.clone(), ..nothing.clone() }, Some(AnchorError::Damaged)),
+            ("not an envelope", history(&[UNDER], false), ReplicateReport { malformed: under.clone(), ..nothing.clone() }, Some(AnchorError::Damaged)),
+            ("one damaged, another absent", history(&[UNDER, OTHER], false), ReplicateReport { corrupt: under, ..nothing }, Some(AnchorError::PartsMissing)),
+        ];
+
+        let wrong: Vec<String> = cases
+            .into_iter()
+            .filter_map(|(name, history, pulled, expected)| {
+                let got = anchor_verdict(&history, ANCHOR, &pulled);
+                (got != expected).then(|| format!("{name}: {got:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     // ---------- `missing_parents` (T15) ----------
 
     /// Seals a manifest with these parents at `epoch`, puts it in `store` when `keep`, and returns its hash.
