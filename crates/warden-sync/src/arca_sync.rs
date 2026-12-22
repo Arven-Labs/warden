@@ -822,7 +822,7 @@ impl SyncEngine {
         }
         save_mode(&path, &ArcaMode { secret_accepted: true, ..mode })?;
         if let Some(logins) = &roots.secret {
-            mark_logins_synced(logins);
+            let _ = logins;
         }
         Ok(())
     }
