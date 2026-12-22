@@ -313,11 +313,14 @@ describe("pairing a device with arca on the desktop", () => {
 
     test("the confirmation to replace uses the epochs as they are when it is clicked, not as they were when the screen opened", { timeout: TIMEOUT }, async () => {
       // Pending when the screen opens; gone by the click (acknowledged or rotated from the Arca mode section).
-      let asks = 0;
-      const opened = await openSync("grant", deferred(), { arca_epochs_pending: () => (++asks === 1 ? [NEWER] : []) });
+      let pending = [NEWER];
+      const opened = await openSync("grant", deferred(), { arca_epochs_pending: () => pending });
       const { context, page, calls, errors } = opened;
       try {
-        await page.getByRole("button", { name: SWAP_REPLACE, exact: true }).click();
+        const button = page.getByRole("button", { name: SWAP_REPLACE, exact: true });
+        await button.waitFor();
+        pending = [];
+        await button.click();
         await page.getByText(/No newer key epoch is pending on this device any more/).waitFor();
         assert.equal(await page.getByRole("button", { name: "Yes, replace the key", exact: true }).count(), 0, "no confirmation for something that is gone");
         assert.equal(calls.filter((c) => c.cmd === "arca_swap_run").length, 0, "nothing was published");
@@ -348,6 +351,149 @@ describe("pairing a device with arca on the desktop", () => {
         assert.deepEqual(second.errors, [], "the page raised no error");
       } finally {
         await second.context.close();
+      }
+    });
+
+    // P224 (1): the Arca mode section is who learns about a newer epoch (after a cycle, a sync, turning the mode on or an
+    // acknowledgement); this section has to follow it without the screen being reopened.
+    const NOTHING_NEWER = /No newer key epoch is pending on this device any more/;
+    const WAIT = { timeout: 10_000 };
+    const replaceButton = (page) => page.getByRole("button", { name: SWAP_REPLACE, exact: true });
+    const asked = (calls, cmd) => calls.filter((c) => c.cmd === cmd).length;
+
+    /** A round of the automatic cycle: the loop's event, with `arca_loop_last` answering a newer time each round. */
+    function cycle() {
+      let atMs = 0;
+      return {
+        arca_loop_last: () => (atMs === 0 ? null : { atMs, report: null, error: null, stopped: false }),
+        async run(opened) {
+          atMs += 1000;
+          let listener;
+          for (let i = 0; i < 100 && !listener; i++) {
+            listener = opened.calls.find((c) => c.cmd === "plugin:event|listen" && c.args.event === "arca-loop-report");
+            if (!listener) await opened.page.waitForTimeout(100);
+          }
+          assert.ok(listener, "the screen listens to the cycle");
+          await opened.page.evaluate(
+            (handler) => window.__TAURI_INTERNALS__.runCallback(handler, { event: "arca-loop-report", id: 1, payload: null }),
+            listener.args.handler,
+          );
+        },
+      };
+    }
+
+    async function acknowledge(page) {
+      await page.getByRole("button", { name: "Acknowledge and keep syncing", exact: true }).click();
+      await page.getByRole("button", { name: "Yes, acknowledge", exact: true }).click();
+      await page.getByText("Acknowledged. Syncing can go on.").waitFor(WAIT);
+    }
+
+    test("an epoch found by a cycle while the screen is open brings the replace button", { timeout: TIMEOUT }, async () => {
+      let pending = [];
+      const loop = cycle();
+      const opened = await openSync("grant", deferred(), { arca_epochs_pending: () => pending, arca_loop_last: loop.arca_loop_last });
+      try {
+        await opened.page.getByRole("button", { name: SWAP_GRANT, exact: true }).waitFor();
+        assert.equal(await replaceButton(opened.page).count(), 0, "nothing pending when the screen opens");
+        pending = [NEWER];
+        await loop.run(opened);
+        await replaceButton(opened.page).waitFor(WAIT);
+        assert.deepEqual(opened.errors, [], "the page raised no error");
+      } finally {
+        await opened.context.close();
+      }
+    });
+
+    test("turning the arca mode on brings the swap buttons without reopening the screen", { timeout: TIMEOUT }, async () => {
+      let status = { hasKey: true, on: false, pendingSend: false };
+      const opened = await openSync("grant", deferred(), {
+        arca_mode_status: () => status,
+        arca_epochs_pending: () => [NEWER],
+        arca_mode_enable: () => {
+          status = { hasKey: true, on: true, pendingSend: false };
+          return { needsReload: false };
+        },
+      });
+      const { context, page, errors } = opened;
+      try {
+        await page.getByRole("button", { name: "Turn on arca mode", exact: true }).click();
+        assert.equal(await page.getByRole("button", { name: SWAP_GRANT, exact: true }).count(), 0, "mode off: no swap yet");
+        await page.getByRole("button", { name: "Yes, turn it on", exact: true }).click();
+        await page.getByRole("button", { name: SWAP_GRANT, exact: true }).waitFor(WAIT);
+        await replaceButton(page).waitFor(WAIT);
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("acknowledging the epoch takes the replace button away", { timeout: TIMEOUT }, async () => {
+      let pending = [NEWER];
+      const opened = await openSync("grant", deferred(), {
+        arca_epochs_pending: () => pending,
+        arca_epochs_acknowledge: () => {
+          pending = [];
+        },
+      });
+      const { context, page, errors } = opened;
+      try {
+        await replaceButton(page).waitFor();
+        await acknowledge(page);
+        await replaceButton(page).waitFor({ state: "detached", ...WAIT });
+        assert.equal(await page.getByText(NOTHING_NEWER).count(), 0, "no confirmation was open: nothing to say");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("an epoch acknowledged under an open confirmation closes it, says why and publishes nothing", { timeout: TIMEOUT }, async () => {
+      let pending = [NEWER];
+      const opened = await openSync("grant", deferred(), {
+        arca_epochs_pending: () => pending,
+        arca_epochs_acknowledge: () => {
+          pending = [];
+        },
+      });
+      const { context, page, calls, errors } = opened;
+      try {
+        await replaceButton(page).click();
+        const yes = page.getByRole("button", { name: "Yes, replace the key", exact: true });
+        await yes.waitFor();
+        await acknowledge(page);
+        await page.getByText(NOTHING_NEWER).waitFor(WAIT);
+        assert.equal(await yes.count(), 0, "no confirmation for something that is gone");
+        assert.equal(asked(calls, "arca_swap_run"), 0, "nothing was published");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("a failed re-read keeps the open confirmation and claims nothing", { timeout: TIMEOUT }, async () => {
+      // After the cycle the Arca mode section asks first and is answered; the pairing section asks next and fails.
+      let answers = Infinity;
+      const loop = cycle();
+      const opened = await openSync("grant", deferred(), {
+        arca_loop_last: loop.arca_loop_last,
+        arca_epochs_pending: () => (answers-- > 0 ? [NEWER] : Promise.reject("the state file could not be read")),
+      });
+      const { context, page, calls, errors } = opened;
+      try {
+        await replaceButton(page).click();
+        const yes = page.getByRole("button", { name: "Yes, replace the key", exact: true });
+        await yes.waitFor();
+        const before = asked(calls, "arca_epochs_pending");
+        answers = 1;
+        await loop.run(opened);
+        for (let i = 0; i < 100 && asked(calls, "arca_epochs_pending") < before + 2; i++) await page.waitForTimeout(100);
+        assert.equal(asked(calls, "arca_epochs_pending"), before + 2, "the pairing section asked again after the cycle");
+        await page.waitForTimeout(500);
+        assert.equal(await yes.count(), 1, "the confirmation stays");
+        assert.equal(await page.getByText(NOTHING_NEWER).count(), 0, "a read that failed does not say there is nothing newer");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
       }
     });
   });
