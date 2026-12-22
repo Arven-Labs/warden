@@ -4353,7 +4353,7 @@ async fn a_gap_above_the_anchored_version_takes_the_anchor_and_syncs_the_rest() 
 
     let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the gap is told"));
 
-    assert!(why.contains("parts missing"), "{why}");
+    assert!(why.contains("The incomplete part was left out and the rest was synced"), "{why}");
     let on_b = files(&g.b.vault);
     assert!(on_b.contains_key("later.md") && !on_b.contains_key("gone.md") && !on_b.contains_key("last.md"), "{on_b:?}");
     assert!(!anchor_path_for(&g.b.manifest).exists());

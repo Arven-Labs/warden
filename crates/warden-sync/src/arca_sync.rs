@@ -1306,7 +1306,6 @@ impl SyncEngine {
             Some((_, Some(why))) => {
                 // A newer key is told first: it is what has to be done before anything else.
                 let heads = engine.heads().await;
-                self.keep_only_own_history(&keys, &folder).await?;
                 return Err(match heads {
                     Err(error @ EngineError::NeedsNewKey { .. }) => engine_failure(error, "checking the version from the pairing"),
                     _ => why.into(),
@@ -2381,7 +2380,8 @@ mod tests {
             ("served with other bytes", history(&[UNDER], false), ReplicateReport { corrupt: under.clone(), ..nothing.clone() }, Some(AnchorError::Damaged)),
             ("could not be read", history(&[UNDER], false), ReplicateReport { unreadable: under.clone(), ..nothing.clone() }, Some(AnchorError::Damaged)),
             ("not an envelope", history(&[UNDER], false), ReplicateReport { malformed: under.clone(), ..nothing.clone() }, Some(AnchorError::Damaged)),
-            ("one damaged, another absent", history(&[UNDER, OTHER], false), ReplicateReport { corrupt: under, ..nothing }, Some(AnchorError::PartsMissing)),
+            ("one damaged, another absent", history(&[UNDER, OTHER], false), ReplicateReport { corrupt: under, ..nothing.clone() }, Some(AnchorError::PartsMissing)),
+            ("the anchor itself is damaged", history(&[ANCHOR], false), ReplicateReport { corrupt: vec![id(ANCHOR)], ..nothing }, Some(AnchorError::Damaged)),
         ];
 
         let wrong: Vec<String> = cases
@@ -2422,6 +2422,48 @@ mod tests {
     fn gap_store(name: &str) -> DiskStore {
         let dir = std::env::temp_dir().join(format!("warden-history-gap-{name}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         DiskStore::open(dir).unwrap()
+    }
+
+    // ---------- `history_of` and `set_aside_all_but` (P215) ----------
+
+    #[tokio::test]
+    async fn a_manifest_that_is_there_and_does_not_open_counts_against_the_history() {
+        let keys = EpochKeys::derive(&VaultKey::from_bytes([3u8; 32]), 1);
+        let dir = scratch_dir("history-unopened");
+        let store = DiskStore::open(dir.clone()).unwrap();
+        // Sealed at another epoch: it is there, its hash is right and these keys do not open it.
+        let foreign = sealed_child(&store, 2, None, &[], 1, true).await;
+        let child = sealed_child(&store, 1, Some(foreign), &[], 2, true).await;
+
+        let history = history_of(&store, &keys, child.0).await.unwrap();
+        assert!(history.unopened && history.absent.is_empty(), "does not open");
+
+        std::fs::write(dir.join(ObjectId { kind: ObjectKind::Manifest, hash: child.0 }.to_string()), b"other bytes").unwrap();
+        let history = history_of(&store, &keys, child.0).await.unwrap();
+        assert!(history.unopened && history.absent.is_empty(), "other bytes than the id says");
+    }
+
+    #[tokio::test]
+    async fn setting_aside_deletes_only_what_it_copied_or_found_damaged() {
+        use std::os::unix::fs::PermissionsExt;
+        let keys = EpochKeys::derive(&VaultKey::from_bytes([3u8; 32]), 1);
+        let dir = scratch_dir("set-aside");
+        let aside = dir.join("aside");
+        let store = DiskStore::open(dir.join("store")).unwrap();
+        let own = sealed_child(&store, 1, None, &[], 1, true).await;
+        let other = sealed_child(&store, 1, None, &[], 2, true).await;
+        let file = dir.join("store").join(ObjectId { kind: ObjectKind::Manifest, hash: other.0 }.to_string());
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(std::fs::read(&file).is_err(), "premise: not run as root");
+
+        let unread = set_aside_all_but(&store, &aside, &keys, &[own.0]).await;
+
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(unread.is_err() && file.is_file(), "not deleted without its copy");
+        std::fs::write(&file, b"other bytes").unwrap();
+        set_aside_all_but(&store, &aside, &keys, &[own.0]).await.unwrap();
+        assert!(!file.exists(), "a damaged one is deleted");
+        assert!(dir.join("store").join(ObjectId { kind: ObjectKind::Manifest, hash: own.0 }.to_string()).is_file(), "this device's own stays");
     }
 
     #[tokio::test]
