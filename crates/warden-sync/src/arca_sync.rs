@@ -1092,7 +1092,7 @@ impl SyncEngine {
         if !past {
             anchor.save(&path).map_err(failed)?;
         }
-        remove_if_there(&anchor_path_for(&self.manifest_path), false)
+        Ok(())
     }
 
     /// P215: moves out of the replica what is not under this device's own history (what the folder reflects and the anti-rollback
