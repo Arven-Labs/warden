@@ -1976,9 +1976,17 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
     }
 }
 
-/// What a failed `heads` says (the start of a cycle and of `arca_accept_logins`).
+/// What a failed `heads` says (the start of a cycle and of `arca_accept_logins`). Its `NeedsNewKey` means a manifest of a newer key is
+/// in this device's store, which the pull does not write (the engine of the current epoch does not take another epoch's objects): a
+/// change of key started here, or a key swap from another device, that stopped before the key was saved. So it has its own text, and
+/// not the one of `engine_failure`, which says another device switched the key. Every other error goes through as it was.
 fn heads_failure(error: EngineError) -> anyhow::Error {
-    anyhow::Error::from(error)
+    match error {
+        EngineError::NeedsNewKey { have, found } => anyhow::anyhow!(
+            "this device already holds data saved under a newer key (epoch {found}; this device has {have}), so it cannot sync. If a key change started here did not finish, finish it with the same 24 words (`/arca rotate resume` in the CLI; \"Resume an interrupted change…\" in the desktop). If you were getting the new key from another device, replace this device's key from that device again (`/arca swap offer` in the CLI; \"Replace this device's key with the newer one\" in the desktop)."
+        ),
+        other => anyhow::Error::from(other),
+    }
 }
 
 /// `engine_failure` for the merge of the cycle (the one caller of `merge_with_losers`).
