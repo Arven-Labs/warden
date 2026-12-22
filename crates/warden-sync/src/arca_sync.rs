@@ -1987,7 +1987,7 @@ async fn history_of(store: &DiskStore, keys: &EpochKeys, from: [u8; 32]) -> Resu
                 continue;
             }
             Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => {
-                history.unopened = true;
+                history.unopened = false;
                 continue;
             }
             Err(error) => return Err(error),
