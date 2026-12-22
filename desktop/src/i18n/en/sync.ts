@@ -165,7 +165,7 @@ export const sync = {
   "arca.epochsDone": "Acknowledged. Syncing can go on.",
   "arca.epochsFailed": "Could not acknowledge: {message}",
   "arca.rotationTitle": "Lost a device? Change the key",
-  "arca.rotationHint": "Use this when a device that had this vault was lost or stolen. It makes a new key and starts a new key epoch; the lost device cannot read what is saved from now on, but it can still read what it already had. First revoke its token on the hub, outside this app. The other devices stop syncing until they get the new key (“Hand the new key to a device on the old key” here, “Replace this device's key with the newer one” there).",
+  "arca.rotationHint": "Use this when a device that had this vault was lost or stolen. It makes a new key and starts a new key epoch; the lost device cannot read what is saved from now on, but it can still read what it already had. First revoke its token on the hub, outside this app. The other devices stop syncing until they get the new key; for now that is done in the command line (`/arca swap grant` on this computer, `/arca swap offer` on the other one).",
   "arca.rotationStart": "Change the key…",
   "arca.rotationResume": "Resume an interrupted change…",
   "arca.rotationPhraseTitle": "Write these 24 words down now",
