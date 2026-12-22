@@ -525,6 +525,59 @@ describe("pairing a device with arca on the desktop", () => {
       }
     });
 
+    test("of two clicks on 'replace' waiting on the backend, only the answer of the last one counts", { timeout: TIMEOUT }, async () => {
+      let held = null;
+      const opened = await openSync("grant", deferred(), { arca_epochs_pending: () => (held ? held.promise : [NEWER]) });
+      const { context, page, errors } = opened;
+      try {
+        await replaceButton(page).waitFor();
+        await opening(opened);
+        const first = deferred();
+        held = first;
+        await replaceButton(page).click();
+        await reads(opened, 3);
+        const second = deferred();
+        held = second;
+        await replaceButton(page).click();
+        await reads(opened, 4);
+        const yes = page.getByRole("button", { name: "Yes, replace the key", exact: true });
+        first.resolve([NEWER]);
+        await page.waitForTimeout(500);
+        assert.equal(await yes.count(), 0, "the answer of the first click is left behind");
+        second.resolve([NEWER]);
+        await yes.waitFor(WAIT);
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("an answer to 'replace' that arrives while another swap runs opens no confirmation", { timeout: TIMEOUT }, async () => {
+      let held = null;
+      const run = deferred();
+      const opened = await openSync("grant", run, { arca_epochs_pending: () => (held ? held.promise : [NEWER]) });
+      const { context, page, errors } = opened;
+      try {
+        await replaceButton(page).waitFor();
+        await opening(opened);
+        const answer = deferred();
+        held = answer;
+        await replaceButton(page).click();
+        await reads(opened, 3);
+        await page.getByRole("button", { name: SWAP_GRANT, exact: true }).click();
+        held = null;
+        answer.resolve([NEWER]);
+        await page.waitForTimeout(500);
+        run.resolve("done");
+        await page.getByText("Key handed over.", { exact: false }).waitFor(WAIT);
+        await reads(opened, 5);
+        assert.equal(await page.getByRole("button", { name: "Yes, replace the key", exact: true }).count(), 0, "nothing opens by itself");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
     test("a late answer to 'replace' changes nothing after another swap was started and finished", { timeout: TIMEOUT }, async () => {
       // The read waits on the backend behind a sync cycle, so the person may start, and finish, something else meanwhile.
       const late = [
