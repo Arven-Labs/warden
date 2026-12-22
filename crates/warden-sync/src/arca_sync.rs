@@ -873,7 +873,7 @@ impl SyncEngine {
         let mut names = Vec::new();
         for entry in manifest.files.iter().filter(|f| f.class == Class::Secret && is_login_entry(f)) {
             let path = dir.join(&entry.path);
-            let Ok(found) = std::fs::symlink_metadata(&path) else { continue };
+            let Ok(found) = std::fs::metadata(&path) else { continue };
             // The size first: only a file as small as the group's is read.
             let differs = !found.is_file()
                 || found.len() != entry.size
