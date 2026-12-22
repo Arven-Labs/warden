@@ -31,6 +31,8 @@ function ArcaPairSection() {
   // read) and rebuilds the local copy, so "Cancel" would promise what it cannot do.
   const [committed, setCommitted] = useState(false);
   const runningRef = useRef(false);
+  // Counts what the person asked for on this block, so that the late answer of an older click can be told apart and dropped.
+  const askedRef = useRef(0);
 
   // The swap only exists with the arca mode on (the backend refuses it otherwise), and the epochs are only asked then, as the mode
   // section does. Best effort: a failed question keeps what the screen had, so before the first answer there are no swap buttons (the
@@ -97,6 +99,7 @@ function ArcaPairSection() {
   async function start(side: SwapSide | null = null) {
     // The backend refuses a second pairing too, but a second click must not hide the screen of the one that runs.
     if (runningRef.current) return;
+    askedRef.current += 1;
     setResult(null);
     setView(emptyView);
     setTyped("");
@@ -129,11 +132,12 @@ function ArcaPairSection() {
   /** Opens the confirmation of "replace" with the epochs as they are NOW: the Arca mode section (or a rotation) may have changed them
    * since this screen opened, and the offer must not be published for something that is no longer pending. */
   async function askToReplace() {
+    const asked = ++askedRef.current;
     setResult(null);
     try {
       const fresh = (await invoke<PendingEpoch[] | null>("arca_epochs_pending")) ?? [];
-      // The answer waits behind a sync cycle: a pairing started meanwhile owns the screen now.
-      if (runningRef.current) return;
+      // The answer waits behind a sync cycle: whatever the person started meanwhile, running or finished, owns the screen now.
+      if (asked !== askedRef.current) return;
       setEpochs(fresh);
       if (fresh.length === 0) {
         setResult({ ok: false, text: t("arcaPair.swapNothingNewer"), nothingNewer: true });
@@ -141,7 +145,7 @@ function ArcaPairSection() {
       }
       setConfirmingReplace(true);
     } catch (e) {
-      if (runningRef.current) return;
+      if (asked !== askedRef.current) return;
       setResult({ ok: false, text: t("arcaPair.failed", { message: String(e) }) });
     }
   }
