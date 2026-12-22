@@ -1994,7 +1994,7 @@ async fn history_of(store: &DiskStore, keys: &EpochKeys, from: [u8; 32]) -> Resu
         };
         match Manifest::open(keys, &bytes) {
             Ok(manifest) => next.extend(manifest.base_version.iter().chain(&manifest.merged_from).map(|parent| parent.0)),
-            Err(_) => history.unopened = true,
+            Err(_) => {}
         }
     }
     Ok(history)
