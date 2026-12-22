@@ -6,6 +6,20 @@
 
 ---
 
+### 2026-12-21 (6) — P218: o ciclo da arca deixa de fora o manifest sem os pais (warden#694, este PR)
+
+- **Pedido**: "pode seguir". Plano em plan mode, aprovado pelo ExitPlanMode (confirmação §4). Decisões do dono por pergunta: seguir e errar no fim; texto dos dois erros; trocar a chave só "from a device that is up to date"; "If it keeps happening" no texto de dano; o manifest listado e não entregue também só erra no fim; a perda local de um manifest aceito fica como limite.
+- **Reprodução**: run `50952091215` (`8abb7a1`): o arquivo apagado voltou no outro aparelho pelo ciclo comum; 11 testes caíram, um deles (`a_newer_key_is_told_before_the_gap_and_nothing_is_sent`) por defeito do próprio teste, então 10 provam o produto.
+- **Feito**: `drop_incomplete` move para `arca-incomplete/` o manifest com pai ausente, protegendo o que se alcança da pasta e do último aceito; `restore_incomplete` o devolve antes do `pull`; o ciclo usa `pull_to_the_end`; `accept_logins` e a troca de chave limpam antes de ler as pontas. ADR 0005.
+- **Fora do plano (mudança minha, reversível)**: mover em vez de apagar, por achado da auditoria e da revisão.
+- **CI**: `d82badf` verde (`50954118162`). `d868504`: a tentativa 1 (`50956326611`) caiu em um teste, `code_engine::process::tests::a_server_that_died_is_started_again` ("Text file busy"), em arquivo que o PR não toca; a tentativa 2 passou, causa não conhecida. O estado do head final está no PR.
+- **Revisão**: `security-auditor` (plano, diff, delta) e `adversarial-reviewer` (diff, delta), relatórios literais em `scratchpad/p218/`; sem crítico. O revisor corrigiu a própria recomendação sobre o texto ("um aparelho em dia" não evita a volta do apagado) e o dono escolheu avisar o efeito.
+- **Sem rodada vermelha**: os testes das correções entraram junto com o código; a prova deles são as mutações.
+- **Não verificado**: nada compilado na VM; hub e aparelhos reais, telas, Windows; os limites do P221 são leitura.
+- **Próximo (fonte: P215, linha do PENDING)**: âncora do primeiro pareamento.
+
+---
+
 ### 2026-12-21 (5) — P216: pasta de logins recriada não remove os logins dos outros (warden#684, este PR)
 
 - **Pedido**: "pode seguir" (reproduzir o P216). Plano em plan mode, aprovado pelo ExitPlanMode (confirmação §4). Decisões do dono por pergunta: marca dentro da pasta; o aviso diz que "faltam nela logins que este computador já tinha sincronizado" e traz a saída quando o aceite recusa; a frase da recusa vale para qualquer login daqui diferente do do grupo (não só reconectado).

@@ -3778,7 +3778,7 @@ async fn a_hidden_manifest_that_is_only_damaged_on_the_hub_is_told_as_damage() {
 }
 
 #[tokio::test]
-async fn an_accepted_manifest_lost_from_the_local_disk_comes_back_and_nothing_is_dropped() {
+async fn an_ancestor_lost_from_the_local_disk_comes_back_and_nothing_is_dropped() {
     let hub = hub().await;
     let g = swapped_group(&hub, "cycle-local-loss").await;
     let [_, removed, later, fourth] = a_removal_b_has_not_seen(&g).await;
