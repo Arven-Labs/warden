@@ -4468,6 +4468,24 @@ async fn with_the_anchor_pending_the_key_is_neither_changed_nor_handed_over_and_
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// The hub shows the whole history, so the version from the pairing passes: the newer key is told in the same words all the same.
+#[tokio::test]
+async fn a_newer_key_on_a_whole_history_is_told_in_the_same_words_at_the_first_cycle() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-rotated-whole").await;
+    rotate(&g.a, 10).await.unwrap();
+    g.a.engine.arca_sync(&g.a_store, 11).await.unwrap();
+
+    let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the key changed"));
+    assert!(why.contains("a newer key is announced for this vault") && why.contains("/arca swap offer"), "{why}");
+    assert!(files(&g.b.vault).is_empty(), "nothing was applied");
+    assert!(!anchor_path_for(&g.b.manifest).exists(), "the version from the pairing was checked");
+
+    let (key, epoch, seed) = handed_over(&g.a).await;
+    g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 21).await.unwrap();
+    g.b.engine.arca_sync(&g.b_store, 22).await.expect("the swapped device syncs");
+}
+
 #[tokio::test]
 async fn a_newer_key_is_told_before_the_anchor_and_the_swap_ends_it() {
     let hub = hub().await;
