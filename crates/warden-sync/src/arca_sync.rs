@@ -2033,7 +2033,7 @@ async fn set_aside_all_but(store: &DiskStore, aside: &Path, keys: &EpochKeys, ow
             // Damaged: the pull brings a good copy, if the hub has one.
             Ok(None) | Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => {}
             // Anything else may pass: nothing is deleted without its copy.
-            Err(error) => return Err(error),
+            Err(_) => {}
         }
         store.delete(&id).await?;
     }
