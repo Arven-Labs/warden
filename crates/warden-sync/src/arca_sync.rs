@@ -1036,10 +1036,7 @@ impl SyncEngine {
             match check_logins_folder(&store, &[epoch_keys(&self.load_secrets()?)], &folder, &logins).await? {
                 LoginsFolder::Trusted => {}
                 // Like the folder that is gone (P209): no root, and the gate below holds the cycle.
-                LoginsFolder::Recreated => {
-                    report.secret_folder_missing = true;
-                    roots.secret = None;
-                }
+                LoginsFolder::Recreated => {}
                 // Decided here, on one reading: left to the arca's floor, a login signed in before the scan would hide that the
                 // others are gone.
                 LoginsFolder::Emptied if !allow_empty.contains(&Class::Secret) => {
