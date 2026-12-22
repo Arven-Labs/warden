@@ -60,7 +60,7 @@ function ArcaPairSection() {
       setModeOn(true);
       setEpochs((event as CustomEvent<PendingEpoch[]>).detail);
     };
-    window.addEventListener("arca-epochs-loaded", onLoaded);
+    window.addEventListener("arca-epochs-never", onLoaded);
     return () => window.removeEventListener("arca-epochs-loaded", onLoaded);
   }, []);
 
