@@ -1788,7 +1788,7 @@ async fn drop_incomplete(store: &DiskStore, aside: &Path, keys: &EpochKeys, acce
         let Ok(manifest) = Manifest::open(keys, &bytes) else { continue };
         parents.insert(id.hash, manifest.base_version.iter().chain(&manifest.merged_from).map(|parent| parent.0).collect());
     }
-    if !accepted.iter().all(|hash| parents.contains_key(hash)) {
+    if accepted.len() > usize::from(u8::MAX) {
         return Ok(Vec::new());
     }
     let mut protected = HashSet::new();
