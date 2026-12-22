@@ -2007,7 +2007,7 @@ fn anchor_verdict(history: &History, anchor: [u8; 32], pulled: &ReplicateReport)
         return None;
     }
     let damaged: HashSet<[u8; 32]> = [&pulled.missing, &pulled.corrupt, &pulled.unreadable, &pulled.malformed].into_iter().flatten().map(|id| id.hash).collect();
-    Some(if history.absent.iter().all(|hash| damaged.contains(hash)) {
+    Some(if !history.absent.contains(&anchor) && history.absent.iter().all(|hash| damaged.contains(hash)) {
         AnchorError::Damaged
     } else if history.absent.contains(&anchor) {
         AnchorError::VersionMissing
