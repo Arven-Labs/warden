@@ -44,7 +44,7 @@ void main() {
     expect(find.text('ABCD234567'), findsOneWidget);
 
     waits.single.completeError('exposed');
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(errors.last, 'exposed');
     expect(find.text('ABCD234567'), findsNothing, reason: 'the exposed code is still on screen');
     expect(show, findsOneWidget, reason: 'no way to ask for a new code');
@@ -59,7 +59,8 @@ void main() {
     expect(find.text(l10n.syncWaitingDevice), findsOneWidget);
 
     waits.last.complete();
-    await tester.pump();
+    // One pump may only run the continuation, leaving the rebuild it asks for to a later frame.
+    await tester.pumpAndSettle();
     expect(find.text('done'), findsOneWidget);
     expect(paired, 1);
   });
