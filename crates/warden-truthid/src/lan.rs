@@ -73,8 +73,9 @@ pub async fn push_content(host: Ipv4Addr, port: u16, session_id: &str, blob: &[u
 /// Phase 2: `GET http://{host}:{port}/session/{lan_session_token(session_id)}`, expects `200 {"blob": "<base64>"}`,
 /// matching `lan_sweep_client.dart::fetchSessionBlob`. `Ok(None)` means this host:port has no
 /// result yet (or isn't the phone) — not necessarily an error. As in [`push_content`], nothing is retried with the session id.
-/// A 200 whose body is missing, malformed, invalid base64, over `MAX_RESULT_BODY_BYTES` or stalled
-/// before the request deadline is `Ok(None)` too: one bad responder does not end the sweep.
+/// A 200 whose body is missing, malformed, invalid base64, over `MAX_RESULT_BODY_BYTES`, stalled
+/// before the request deadline or cut off mid-body is `Ok(None)` too: one bad responder does not end
+/// the sweep. `Err` only comes from building the local HTTP client, never from the host's answer.
 pub async fn fetch_result(host: Ipv4Addr, port: u16, session_id: &str) -> anyhow::Result<Option<Vec<u8>>> {
     #[derive(serde::Deserialize)]
     struct Envelope {
@@ -245,7 +246,8 @@ mod tests {
     fn assert_not_the_phone(result: anyhow::Result<Option<Vec<u8>>>) {
         match result {
             Ok(None) => {}
-            other => panic!("a bad answer must count as this host not being the phone: {other:?}"),
+            Ok(Some(bytes)) => panic!("a bad answer must count as this host not being the phone, got {} bytes", bytes.len()),
+            Err(e) => panic!("a bad answer must count as this host not being the phone, got error: {e}"),
         }
     }
 
@@ -259,9 +261,15 @@ mod tests {
     /// the exchange: the sweep has to keep looking at the other hosts.
     #[tokio::test]
     async fn fetch_result_ignores_an_invalid_envelope_missing_blob_and_bad_base64() {
-        assert_not_the_phone(fetch_with_body("not json").await);
-        assert_not_the_phone(fetch_with_body("{}").await);
-        assert_not_the_phone(fetch_with_body(r#"{"blob":"???"}"#).await);
+        let mut accepted = Vec::new();
+        for body in ["not json", "{}", r#"{"blob":"???"}"#] {
+            match fetch_with_body(body).await {
+                Ok(None) => {}
+                Ok(Some(bytes)) => accepted.push(format!("{body:?} -> {} bytes", bytes.len())),
+                Err(e) => accepted.push(format!("{body:?} -> {e}")),
+            }
+        }
+        assert!(accepted.is_empty(), "a bad answer must count as this host not being the phone: {accepted:?}");
     }
 
     #[tokio::test]
@@ -279,25 +287,72 @@ mod tests {
         assert_not_the_phone(fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await);
     }
 
+    /// The same oversized body delivered in two chunks that are each under the cap: the cap counts
+    /// the accumulated body, not each chunk.
+    #[tokio::test]
+    async fn fetch_result_ignores_a_body_over_the_result_cap_split_across_chunks() {
+        use tokio::io::AsyncWriteExt;
+
+        let body = format!(r#"{{"blob":"{}"}}"#, "A".repeat(70_000));
+        let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len());
+        let (first, second) = body.split_at(35_000);
+        let (first, second) = (first.to_string(), second.to_string());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(first.as_bytes()).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let _ = socket.write_all(second.as_bytes()).await;
+        });
+
+        assert_not_the_phone(fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await);
+    }
+
+    #[tokio::test]
+    async fn fetch_result_accepts_a_body_at_the_result_cap_and_refuses_one_byte_more() {
+        let envelope = r#"{"blob":"aGVsbG8="}"#;
+        let at_cap = format!("{envelope}{}", " ".repeat(MAX_RESULT_BODY_BYTES - envelope.len()));
+        let path = "/session/{id}";
+        let router = Router::new().route(path, get(move || { let at_cap = at_cap.clone(); async move { at_cap } }));
+        let port = spawn_test_server(router).await;
+        assert_eq!(fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await.unwrap(), Some(b"hello".to_vec()));
+
+        let over = format!("{envelope} {}", " ".repeat(MAX_RESULT_BODY_BYTES - envelope.len()));
+        let router = Router::new().route(path, get(move || { let over = over.clone(); async move { over } }));
+        let port = spawn_test_server(router).await;
+        assert_not_the_phone(fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await);
+    }
+
     /// A 200 that sends the headers and then stalls the body past the request deadline counts as
-    /// this host not being the phone too.
+    /// this host not being the phone, and comes back at the deadline — not after the server answers.
     #[tokio::test]
     async fn fetch_result_ignores_a_stalled_body() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+        let body = r#"{"blob":"aGVsbG8="}"#;
+        let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut buf = [0u8; 1024];
             let _ = socket.read(&mut buf).await;
-            socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 12\r\n\r\n").await.unwrap();
+            socket.write_all(head.as_bytes()).await.unwrap();
             socket.flush().await.unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(2400)).await;
-            let _ = socket.write_all(b"{\"blob\":\"\"}").await;
+            let _ = socket.write_all(body.as_bytes()).await;
         });
 
-        assert_not_the_phone(fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await);
+        let started = std::time::Instant::now();
+        let result = fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await;
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(1500),
+            "the stalled body waited for the server instead of the request deadline: {:?}",
+            started.elapsed()
+        );
+        assert_not_the_phone(result);
     }
 
     /// The probe budget is not the whole request budget when the PUT carries a large body: a

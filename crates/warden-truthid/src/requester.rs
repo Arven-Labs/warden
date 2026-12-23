@@ -107,15 +107,15 @@ impl PendingPin {
             )
         })?;
 
-        let secret = self.ecies.secret.clone();
+        let secret = std::sync::Arc::new(self.ecies.secret.clone());
         self.sweep_until(
             |host, port| {
                 let session_id = session_id.clone();
                 let secret = secret.clone();
                 async move {
-                    let blob = match lan::fetch_result(host, port, &session_id).await {
-                        Ok(Some(blob)) => blob,
-                        _ => return Ok(None),
+                    let blob = match lan::fetch_result(host, port, &session_id).await? {
+                        Some(blob) => blob,
+                        None => return Ok(None),
                     };
                     let Ok(plaintext) = crypto::ecies_decrypt(&blob, &secret) else {
                         return Ok(None);
