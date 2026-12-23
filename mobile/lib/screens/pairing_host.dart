@@ -31,7 +31,6 @@ class PairingHostController extends ChangeNotifier {
 
   Future<void> start() async {
     onError(null);
-    _code = null;
     _set(PairingHostStatus.hosting);
     try {
       final code = await begin();
