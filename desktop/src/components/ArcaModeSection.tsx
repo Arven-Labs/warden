@@ -135,6 +135,14 @@ function ArcaModeSection() {
       .catch(() => {});
   }
 
+  /** The rotation block runs its own sync after the confirmation; once that ends, the loop and the pending epochs (the pairing
+   * section follows the epochs through `arca-epochs-loaded`) are read again. `manualAt` is the manual sync's time and also what
+   * triggers the epoch effect below; `refreshLoop` re-reads the loop's report and the lists that come with it. */
+  function refreshAfterRotationSync() {
+    setManualAt(Date.now());
+    refreshLoop();
+  }
+
   /** Acknowledges the pairs shown, after the second click. Nothing is deleted and the newer key is not adopted: the cycle just goes on. */
   async function acknowledgeEpochs() {
     if (busyRef.current) return;
@@ -724,7 +732,7 @@ function ArcaModeSection() {
         )}
         {integrityError && <p className="settings-error-banner">{t("arca.verifyFailed", { message: integrityError })}</p>}
         {rotationHalfDoneShown(status) && <p className="settings-error-banner">{t("arca.rotationHalfDone")}</p>}
-        {view === "on" && <ArcaRotationBlock hubId={selected} halfDone={rotationHalfDoneShown(status)} onChanged={refreshStatus} />}
+        {view === "on" && <ArcaRotationBlock hubId={selected} halfDone={rotationHalfDoneShown(status)} onChanged={refreshStatus} onSynced={refreshAfterRotationSync} />}
         {view === "on" && (epochs.length > 0 || epochsResult !== null) && epochsBlock()}
         {view === "on" && (losers.length > 0 || losersResult !== null) && losersBlock()}
         {view === "on" && (kept.length > 0 || keptResult !== null) && keptBlock()}
