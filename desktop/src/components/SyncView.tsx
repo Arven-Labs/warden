@@ -386,7 +386,7 @@ function SyncView() {
         {status.paired && (
           <div className="sync-pairing-block">
             <p className="settings-hint">{t("sync.showCodeHint")}</p>
-            {pairingStatus === "idle" || pairingStatus === "failed" ? (
+            {pairingStatus === "idle" ? (
               <button type="button" className="settings-browse-btn" onClick={handleStartPairing}>
                 {t("sync.showCode")}
               </button>
