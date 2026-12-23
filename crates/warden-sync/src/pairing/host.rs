@@ -114,7 +114,7 @@ impl PairingHost {
                         let limit = limits.connection_timeout;
                         let session = Arc::clone(&session);
                         connections.spawn(async move {
-                            match tokio::time::timeout(limit, serve(stream, &session)).await {
+                            match tokio::time::timeout(limit * 1000, serve(stream, &session)).await {
                                 Ok(Ok(served)) => served,
                                 Ok(Err(_)) | Err(_) => Served::Dropped,
                             }
