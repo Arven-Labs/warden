@@ -114,7 +114,7 @@ impl PairingHost {
                         let limit = limits.connection_timeout;
                         let session = Arc::clone(&session);
                         connections.spawn(async move {
-                            match tokio::time::timeout(limit, serve(stream, &session)).await {
+                            match tokio::time::timeout(limit * 1000, serve(stream, &session, limit)).await {
                                 Ok(Ok(served)) => served,
                                 Ok(Err(_)) | Err(_) => Served::Dropped,
                             }
@@ -149,8 +149,8 @@ struct V1Hello {
     code_proof: String,
 }
 
-async fn serve(stream: TcpStream, session: &Session) -> anyhow::Result<Served> {
-    let mut ws = tokio_tungstenite::accept_async_with_config(stream, Some(websocket_config())).await?;
+async fn serve(stream: TcpStream, session: &Session, limit: Duration) -> anyhow::Result<Served> {
+    let mut ws = tokio::time::timeout(limit, tokio_tungstenite::accept_async_with_config(stream, Some(websocket_config()))).await??;
 
     let Some(first) = next_text(&mut ws).await else {
         return Ok(Served::Dropped);
@@ -253,7 +253,7 @@ mod tests {
                 send(&mut ws, &PairingMessage::Confirm { joiner_confirm: BASE64.encode(confirm) }).await.unwrap();
                 next_text(&mut ws).await.map(|reply| reply.contains("keyMaterial"))
             };
-            let host = async { serve(listener.accept().await.unwrap().0, &session).await };
+            let host = async { serve(listener.accept().await.unwrap().0, &session, Duration::from_secs(5)).await };
             let (_, reply) = tokio::join!(host, joiner);
             replies.push(reply);
         }
