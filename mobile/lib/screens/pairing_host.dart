@@ -75,8 +75,9 @@ class PairingHostView extends StatelessWidget {
     final code = controller.code;
     switch (controller.status) {
       case PairingHostStatus.idle:
-      case PairingHostStatus.failed:
         return OutlinedButton(onPressed: controller.start, child: Text(l10n.syncShowCode));
+      case PairingHostStatus.failed:
+        return const SizedBox.shrink();
       case PairingHostStatus.hosting:
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
