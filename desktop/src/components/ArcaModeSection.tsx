@@ -140,7 +140,6 @@ function ArcaModeSection() {
    * keeps two syncs in the same millisecond from leaving the state equal and skipping the effect. */
   function noteManualSync() {
     setManualAt((at) => Math.max(Date.now(), at + 1));
-    refreshLoop();
   }
 
   /** Acknowledges the pairs shown, after the second click. Nothing is deleted and the newer key is not adopted: the cycle just goes on. */
