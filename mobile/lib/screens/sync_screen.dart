@@ -5,6 +5,7 @@ import '../l10n/generated/app_localizations.dart';
 import '../services/vault_paths.dart';
 import 'arca_mode_screen.dart';
 import 'arca_pair_screen.dart';
+import 'pairing_host.dart';
 import '../src/rust/api/sync.dart' as bridge;
 
 /// Phase 4.4 — vault + `config.toml` sync via Arweave (paid through the TruthID app), same engine
@@ -18,8 +19,6 @@ class SyncScreen extends StatefulWidget {
   State<SyncScreen> createState() => _SyncScreenState();
 }
 
-enum _PairingHostStatus { idle, hosting, completed, failed }
-
 class _SyncScreenState extends State<SyncScreen> {
   VaultPaths? _paths;
   bridge.SyncStatusDto? _status;
@@ -30,8 +29,14 @@ class _SyncScreenState extends State<SyncScreen> {
   bridge.PushResultDto? _pushResult;
   bridge.PullResultDto? _pullResult;
 
-  _PairingHostStatus _pairingHostStatus = _PairingHostStatus.idle;
-  String? _pairingCode;
+  late final PairingHostController _pairingHost = PairingHostController(
+    begin: _beginPairingHost,
+    wait: bridge.bridgePairingHostWait,
+    onError: (message) {
+      if (mounted) setState(() => _error = message);
+    },
+    onPaired: _refreshStatus,
+  );
 
   final _joinCodeController = TextEditingController();
   final _joinHostController = TextEditingController();
@@ -46,6 +51,7 @@ class _SyncScreenState extends State<SyncScreen> {
 
   @override
   void dispose() {
+    _pairingHost.dispose();
     _joinCodeController.dispose();
     _joinHostController.dispose();
     super.dispose();
@@ -156,33 +162,15 @@ class _SyncScreenState extends State<SyncScreen> {
     }
   }
 
-  Future<void> _handleStartPairingHost() async {
-    final paths = _paths;
-    if (paths == null) return;
-    setState(() {
-      _error = null;
-      _pairingHostStatus = _PairingHostStatus.hosting;
-    });
-    try {
-      final code = await bridge.bridgePairingHostStart(
-        vaultRoot: paths.vaultRoot,
-        configPath: paths.configPath,
-        secretsPath: paths.secretsPath,
-        manifestPath: paths.manifestPath,
-      );
-      if (!mounted) return;
-      setState(() => _pairingCode = code);
-      await bridge.bridgePairingHostWait();
-      if (!mounted) return;
-      setState(() => _pairingHostStatus = _PairingHostStatus.completed);
-      await _refreshStatus();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _pairingHostStatus = _PairingHostStatus.failed;
-        _error = e.toString();
-      });
-    }
+  /// Only offered once the status is on screen, so the paths are known.
+  Future<String> _beginPairingHost() {
+    final paths = _paths!;
+    return bridge.bridgePairingHostStart(
+      vaultRoot: paths.vaultRoot,
+      configPath: paths.configPath,
+      secretsPath: paths.secretsPath,
+      manifestPath: paths.manifestPath,
+    );
   }
 
   Future<void> _handleJoin() async {
@@ -211,26 +199,6 @@ class _SyncScreenState extends State<SyncScreen> {
       setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _joining = false);
-    }
-  }
-
-  Widget _buildPairingHostStatus(AppLocalizations l10n) {
-    switch (_pairingHostStatus) {
-      case _PairingHostStatus.idle:
-        return OutlinedButton(onPressed: _handleStartPairingHost, child: Text(l10n.syncShowCode));
-      case _PairingHostStatus.hosting:
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_pairingCode case final code?) _PairingCodeText(code: code),
-            const SizedBox(height: 4),
-            Text(l10n.syncWaitingDevice),
-          ],
-        );
-      case _PairingHostStatus.completed:
-        return _SuccessBanner(message: l10n.syncPaired);
-      case _PairingHostStatus.failed:
-        return _pairingCode == null ? const SizedBox.shrink() : _PairingCodeText(code: _pairingCode!);
     }
   }
 
@@ -298,7 +266,7 @@ class _SyncScreenState extends State<SyncScreen> {
                     if (status.paired) ...[
                       Text(l10n.syncShowThisCode),
                       const SizedBox(height: 8),
-                      _buildPairingHostStatus(l10n),
+                      PairingHostView(controller: _pairingHost, completed: _SuccessBanner(message: l10n.syncPaired)),
                       const SizedBox(height: 16),
                     ],
                     Text(l10n.syncHaveCode),
@@ -306,7 +274,7 @@ class _SyncScreenState extends State<SyncScreen> {
                     TextField(
                       controller: _joinCodeController,
                       enabled: !_joining,
-                      decoration: InputDecoration(labelText: l10n.syncCodeLabel, hintText: 'XXXXXXXX'),
+                      decoration: InputDecoration(labelText: l10n.syncCodeLabel, hintText: 'XXXXXXXXXXXX'),
                       textCapitalization: TextCapitalization.characters,
                     ),
                     const SizedBox(height: 8),
@@ -415,17 +383,6 @@ class _PushQrCard extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-class _PairingCodeText extends StatelessWidget {
-  const _PairingCodeText({required this.code});
-
-  final String code;
-
-  @override
-  Widget build(BuildContext context) {
-    return SelectableText(code, style: Theme.of(context).textTheme.headlineSmall?.copyWith(letterSpacing: 4));
   }
 }
 
