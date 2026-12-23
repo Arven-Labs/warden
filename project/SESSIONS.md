@@ -6,6 +6,18 @@
 
 ---
 
+### 2026-12-23 (1) — P227 (2): o cliente da LAN não segue redirect nem usa proxy (warden#803, este PR)
+
+- **Pedido**: "segue a recomendação" (abertura: P227 (2), depois do P222).
+- **Feito**: `crates/warden-truthid/src/lan.rs::client()` usa `redirect::Policy::none()` e `.no_proxy()` (o mesmo par de `warden-sync/src/arca_pairing.rs:135`); `push_content` e `fetch_result` herdam. Testes: redirect 307 em push e fetch (`lan::tests::a_redirect_is_not_followed_for_push`, `..._fetch`) e proxy do sistema ignorado (`tests/lan_client_no_proxy.rs::push_and_fetch_ignore_the_system_proxy`, binário próprio por alterar variáveis de ambiente do processo).
+- **Rodada vermelha**: `51366726652` (`9ab9d79`, testes já na forma final): 3 caíram por asserção — "push reported success through a redirect", "fetch returned a body through a redirect" e "the proxy received: [PUT/GET no caminho do token]". A correção (`f507a28`) não alterou testes.
+- **CI**: `f507a28` verde (`51369546077`, clippy + `cargo test --workspace --no-fail-fast`); o commit do registro é o head final, com o CI lido no PR.
+- **Revisão**: `security-auditor` e `adversarial-reviewer`, relatórios literais em `/tmp/opencode/warden-p227/` (scratchpad); sem crítico nem importante. Sugestão do revisor (guard que restaura as variáveis de ambiente no teste de proxy) não aplicada: o binário tem um teste só e o cabeçalho avisa que ele altera variáveis do processo.
+- **Mutações** (2, #804 e #805, fechadas; base `f507a28`): M1 sem `.redirect(Policy::none())` derrubou `lan::tests::a_redirect_is_not_followed_for_push` e `lan::tests::a_redirect_is_not_followed_for_fetch` (`51373009193`); M2 sem `.no_proxy()` derrubou `push_and_fetch_ignore_the_system_proxy` (`51373028926`). As duas caíram nos testes previstos, sem outros nomes.
+- **Não verificado**: proxy de sistema real em macOS/Windows (a feature `system-proxy` está desligada no workspace; a leitura de `reqwest`/`hyper-util` cobre as variáveis), app Dart/TruthID e tráfego reais.
+- **Produto da vez**: não conta para o marco (anchor).
+- **Próximo**: P227 (1) e (3)–(6) seguem abertos; o P226 está na outra sessão (#802).
+
 ### 2026-12-22 (7) — P222: a URL da rede local leva um código, não o sessionId (warden#790, este PR)
 
 - **Pedido**: ler o P222 e, depois do "bora", planejar em plan mode; aprovado pelo ExitPlanMode (confirmação §4). Decisão do dono: o erro da entrega passa a citar a rede e a versão 2.2.11.
