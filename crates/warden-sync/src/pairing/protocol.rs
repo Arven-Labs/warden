@@ -27,7 +27,7 @@ pub const PAIRING_TIMEOUT: Duration = Duration::from_secs(300);
 /// No `0/O/1/I/L` — characters that are easy to misread when copying a code by eye.
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 /// The code of `generate_pairing_code`, which the bot pairing also uses.
-const CODE_LEN: usize = 8;
+const CODE_LEN: usize = 12;
 /// The LAN pairing code: longer, to make the proof an old Warden gives away expensive to reverse. That proof depends on the code
 /// alone, so it can also be attacked with a table built beforehand: the length raises the cost, it does not rule it out (ADR 0006).
 const LAN_CODE_LEN: usize = 12;
