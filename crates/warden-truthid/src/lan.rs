@@ -8,6 +8,10 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(800);
 /// Floor assumed for the link that carries a pin body: 1 Mbps = 125 bytes per millisecond.
 const MIN_UPLOAD_RATE_BYTES_PER_MS: u64 = 125;
 
+/// Cap on the `GET` result body: a phone's result is a small JSON envelope with a base64 blob, and
+/// a host on the LAN that answers 200 must not grow the client's memory (50 probes run at once).
+const MAX_RESULT_BODY_BYTES: usize = 64 * 1024;
+
 /// Deadline for one `PUT`: the probe budget plus what a 1 Mbps payload floor (125 bytes per
 /// millisecond) needs to send `body_len` bytes, rounded up. The 800 ms are shared by connect,
 /// response and protocol overhead, so below that floor (or with a connect near the cap) a slow
@@ -69,6 +73,8 @@ pub async fn push_content(host: Ipv4Addr, port: u16, session_id: &str, blob: &[u
 /// Phase 2: `GET http://{host}:{port}/session/{lan_session_token(session_id)}`, expects `200 {"blob": "<base64>"}`,
 /// matching `lan_sweep_client.dart::fetchSessionBlob`. `Ok(None)` means this host:port has no
 /// result yet (or isn't the phone) — not necessarily an error. As in [`push_content`], nothing is retried with the session id.
+/// A 200 whose body is missing, malformed, invalid base64, over `MAX_RESULT_BODY_BYTES` or stalled
+/// before the request deadline is `Ok(None)` too: one bad responder does not end the sweep.
 pub async fn fetch_result(host: Ipv4Addr, port: u16, session_id: &str) -> anyhow::Result<Option<Vec<u8>>> {
     #[derive(serde::Deserialize)]
     struct Envelope {
@@ -76,15 +82,32 @@ pub async fn fetch_result(host: Ipv4Addr, port: u16, session_id: &str) -> anyhow
     }
 
     let url = format!("http://{host}:{port}/session/{}", lan_session_token(session_id));
-    let resp = match client()?.get(&url).timeout(PROBE_TIMEOUT).send().await {
+    let mut resp = match client()?.get(&url).timeout(PROBE_TIMEOUT).send().await {
         Ok(resp) => resp,
         Err(_) => return Ok(None),
     };
     if !resp.status().is_success() {
         return Ok(None);
     }
-    let envelope: Envelope = resp.json().await?;
-    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &envelope.blob)?;
+    let mut body = Vec::new();
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => {
+                if body.len() + chunk.len() > MAX_RESULT_BODY_BYTES {
+                    return Ok(None);
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => return Ok(None),
+        }
+    }
+    let Ok(envelope) = serde_json::from_slice::<Envelope>(&body) else {
+        return Ok(None);
+    };
+    let Ok(bytes) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &envelope.blob) else {
+        return Ok(None);
+    };
     Ok(Some(bytes))
 }
 
