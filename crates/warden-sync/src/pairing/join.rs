@@ -91,7 +91,7 @@ async fn try_join_one(address: SocketAddr, code: String, reply_timeout: Duration
     };
     send(&mut ws, &hello).await.ok()?;
 
-    let text = tokio::time::timeout(reply_timeout, next_text(&mut ws)).await.ok()??;
+    let text = tokio::time::timeout(reply_timeout * 1000, next_text(&mut ws)).await.ok()??;
     let Ok(PairingMessage::Challenge { v: PROTOCOL_VERSION, pake_b, host_confirm }) = serde_json::from_str(&text) else {
         return None;
     };
