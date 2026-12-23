@@ -38,7 +38,7 @@ fn client() -> anyhow::Result<reqwest::Client> {
 /// necessarily an error — the phone may just not be up yet, or not be this host at all). A 404 (a phone whose app predates
 /// the code) or any other failure is never retried with the session id: that would hand it to whoever answers.
 pub async fn push_content(host: Ipv4Addr, port: u16, session_id: &str, blob: &[u8]) -> anyhow::Result<bool> {
-    let url = format!("http://{host}:{port}/session/{}/content", lan_session_token(session_id));
+    let url = format!("http://{host}:{port}/session/{session_id}/content");
     match client()?.put(&url).body(blob.to_vec()).send().await {
         Ok(resp) => Ok(resp.status().is_success()),
         Err(_) => Ok(false),
