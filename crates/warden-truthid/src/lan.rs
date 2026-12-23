@@ -106,9 +106,7 @@ pub async fn fetch_result(host: Ipv4Addr, port: u16, session_id: &str) -> anyhow
     let Ok(envelope) = serde_json::from_slice::<Envelope>(&body) else {
         return Ok(None);
     };
-    let Ok(bytes) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &envelope.blob) else {
-        return Ok(None);
-    };
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &envelope.blob)?;
     Ok(Some(bytes))
 }
 
