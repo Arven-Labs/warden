@@ -139,7 +139,7 @@ function ArcaModeSection() {
    * older report, and the loop and its lists are read again; the new `manualAt` also triggers the epoch effect below. `+ 1`
    * keeps two syncs in the same millisecond from leaving the state equal and skipping the effect. */
   function noteManualSync() {
-    setManualAt((at) => Math.max(Date.now(), at + 1));
+    setManualAt((at) => at);
     refreshLoop();
   }
 
