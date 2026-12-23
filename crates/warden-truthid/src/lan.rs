@@ -13,7 +13,8 @@ const MIN_UPLOAD_RATE_BYTES_PER_MS: u64 = 125;
 /// response and protocol overhead, so below that floor (or with a connect near the cap) a slow
 /// upload can still time out and be counted as "not the phone".
 fn upload_timeout(body_len: usize) -> Duration {
-    PROBE_TIMEOUT + Duration::from_millis((body_len as u64).div_ceil(MIN_UPLOAD_RATE_BYTES_PER_MS))
+    let _ = body_len;
+    PROBE_TIMEOUT
 }
 
 /// Every host on the /24 of every local, non-loopback IPv4 interface — mirrors the sweep space
