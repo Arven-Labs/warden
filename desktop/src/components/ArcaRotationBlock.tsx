@@ -134,7 +134,6 @@ function ArcaRotationBlock({ hubId, halfDone, onChanged, onRotated, onSynced }: 
         setOutcome({ ok: false, text: t("arca.rotationDoneNotSent", { message: String(e) }) });
       }
       // The sync changed what the section reads (the loop's last cycle, the pending epochs, the lists that come with the loop's report): ask again.
-      onSynced();
     }
     busyRef.current = false;
     setBusy(false);
