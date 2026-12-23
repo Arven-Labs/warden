@@ -6,7 +6,7 @@ use crate::crypto::lan_session_token;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(800);
 
 /// Floor assumed for the link that carries a pin body: 1 Mbps = 125 bytes per millisecond.
-const MIN_UPLOAD_RATE_BYTES_PER_MS: u64 = 125;
+const MIN_UPLOAD_RATE_BYTES_PER_MS: u64 = 500;
 
 /// Deadline for one `PUT`: the probe budget plus what a 1 Mbps payload floor (125 bytes per
 /// millisecond) needs to send `body_len` bytes, rounded up. The 800 ms are shared by connect,
