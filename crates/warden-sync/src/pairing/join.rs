@@ -104,7 +104,7 @@ async fn try_join_one(address: SocketAddr, code: String, reply_timeout: Duration
     let confirm = PairingMessage::Confirm { joiner_confirm: BASE64.encode(mac(&keys.joiner_confirm, &transcript)) };
     send(&mut ws, &confirm).await.ok()?;
 
-    let text = tokio::time::timeout(reply_timeout, next_text(&mut ws)).await.ok()??;
+    let text = tokio::time::timeout(reply_timeout * 1000, next_text(&mut ws)).await.ok()??;
     let Ok(PairingMessage::KeyMaterial { v: PROTOCOL_VERSION, payload_b64, mac: tag }) = serde_json::from_str(&text) else {
         return None;
     };
