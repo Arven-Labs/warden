@@ -731,7 +731,7 @@ function ArcaModeSection() {
         )}
         {integrityError && <p className="settings-error-banner">{t("arca.verifyFailed", { message: integrityError })}</p>}
         {rotationHalfDoneShown(status) && <p className="settings-error-banner">{t("arca.rotationHalfDone")}</p>}
-        {view === "on" && <ArcaRotationBlock hubId={selected} halfDone={rotationHalfDoneShown(status)} onChanged={refreshStatus} onRotated={refreshEpochs} onSynced={noteManualSync} />}
+        {view === "on" && <ArcaRotationBlock hubId={selected} halfDone={rotationHalfDoneShown(status)} onChanged={refreshStatus} onRotated={() => {}} onSynced={noteManualSync} />}
         {view === "on" && (epochs.length > 0 || epochsResult !== null) && epochsBlock()}
         {view === "on" && (losers.length > 0 || losersResult !== null) && losersBlock()}
         {view === "on" && (kept.length > 0 || keptResult !== null) && keptBlock()}
