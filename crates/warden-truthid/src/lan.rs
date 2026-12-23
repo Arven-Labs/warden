@@ -33,7 +33,6 @@ pub fn candidate_hosts() -> anyhow::Result<Vec<Ipv4Addr>> {
 /// (same rule as the pairing hub client in `warden-sync`).
 fn client() -> anyhow::Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .timeout(PROBE_TIMEOUT)
         .build()?)
