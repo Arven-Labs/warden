@@ -34,7 +34,7 @@ const LAN_TOKEN_HKDF_INFO: &[u8] = b"path-v1";
 /// HKDF-SHA256(ikm = the session id TEXT in UTF-8, not the bytes of its hex, salt = "TruthID LAN", info = "path-v1"),
 /// 16 bytes, lowercase hex.
 pub fn lan_session_token(session_id: &str) -> String {
-    let hk = Hkdf::<Sha256>::new(Some(LAN_TOKEN_HKDF_SALT), session_id.as_bytes());
+    let hk = Hkdf::<Sha256>::new(Some(LAN_TOKEN_HKDF_SALT), &hex::decode(session_id).unwrap_or_default());
     let mut token = [0u8; 16];
     hk.expand(LAN_TOKEN_HKDF_INFO, &mut token).expect("16 bytes is a valid HKDF-SHA256 output length");
     hex::encode(token)
