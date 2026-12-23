@@ -198,13 +198,12 @@ mod tests {
         assert_eq!(result, None);
     }
 
-    /// A responder that answers with a redirect must not make the client replay the request — or
-    /// the session code in its path — to the redirect target.
-    #[tokio::test]
-    async fn a_redirect_is_not_followed_for_push_or_fetch() {
-        use std::sync::{Arc, Mutex};
-
-        let followed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    async fn spawn_redirect_pair() -> (
+        u16,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
+        let followed: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
         let followed_clone = followed.clone();
         let target = Router::new().fallback(
             move |method: axum::http::Method, uri: axum::http::Uri| {
@@ -217,7 +216,7 @@ mod tests {
         );
         let target_port = spawn_test_server(target).await;
 
-        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
         let seen_clone = seen.clone();
         let redirecting = Router::new().fallback(move |uri: axum::http::Uri| {
             seen_clone.lock().unwrap().push(uri.path().to_string());
@@ -231,15 +230,33 @@ mod tests {
             }
         });
         let port = spawn_test_server(redirecting).await;
+        (port, seen, followed)
+    }
 
-        assert!(!push_content(Ipv4Addr::LOCALHOST, port, "abc123", b"hello").await.unwrap());
-        assert_eq!(fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await.unwrap(), None);
+    /// A responder that answers with a redirect must not make the client replay the request — or
+    /// the session code in its path — to the redirect target.
+    #[tokio::test]
+    async fn a_redirect_is_not_followed_for_push() {
+        let (port, seen, followed) = spawn_redirect_pair().await;
 
-        let expected = [
-            "/session/4753825aed41a7010119ab3055ded774/content".to_string(),
-            "/session/4753825aed41a7010119ab3055ded774".to_string(),
-        ];
-        assert_eq!(*seen.lock().unwrap(), expected);
+        let delivered = push_content(Ipv4Addr::LOCALHOST, port, "abc123", b"hello").await.unwrap();
+
+        assert!(!delivered, "push reported success through a redirect");
+        assert_eq!(*seen.lock().unwrap(), ["/session/4753825aed41a7010119ab3055ded774/content"]);
+        let followed = followed.lock().unwrap();
+        assert!(followed.is_empty(), "the redirect target received: {followed:?}");
+    }
+
+    /// The fetch half: a redirect must not make the client ask the target for the result, nor put
+    /// the session code in that request's path.
+    #[tokio::test]
+    async fn a_redirect_is_not_followed_for_fetch() {
+        let (port, seen, followed) = spawn_redirect_pair().await;
+
+        let result = fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await.unwrap();
+
+        assert_eq!(result, None, "fetch returned a body through a redirect");
+        assert_eq!(*seen.lock().unwrap(), ["/session/4753825aed41a7010119ab3055ded774"]);
         let followed = followed.lock().unwrap();
         assert!(followed.is_empty(), "the redirect target received: {followed:?}");
     }

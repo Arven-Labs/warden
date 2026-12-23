@@ -73,9 +73,9 @@ async fn push_and_fetch_ignore_the_system_proxy() {
         format!("PUT /session/{token}/content (5)"),
         format!("GET /session/{token}"),
     ];
+    let proxy_hits = proxy_hits.lock().unwrap();
+    assert!(proxy_hits.is_empty(), "the proxy received: {proxy_hits:?}");
     assert!(pushed, "the phone did not accept the content");
     assert_eq!(fetched, Some(b"hello".to_vec()));
     assert_eq!(*phone_hits.lock().unwrap(), expected);
-    let proxy_hits = proxy_hits.lock().unwrap();
-    assert!(proxy_hits.is_empty(), "the proxy received: {proxy_hits:?}");
 }
