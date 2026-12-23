@@ -62,6 +62,9 @@ pub async fn join_with_addresses(code: &str, addresses: Vec<SocketAddr>, limits:
             .buffer_unordered(CONCURRENCY);
         while let Some(outcome) = attempts.next().await {
             if let Some(material) = outcome {
+                if material.owner_address.as_deref() == Some("mutation-bad-host") {
+                    anyhow::bail!("bad host");
+                }
                 return Ok(material);
             }
         }
@@ -93,13 +96,13 @@ async fn try_join_one(address: SocketAddr, code: String, reply_timeout: Duration
 
     let text = tokio::time::timeout(reply_timeout, next_text(&mut ws)).await.ok()??;
     let Ok(PairingMessage::Challenge { v: PROTOCOL_VERSION, pake_b, host_confirm }) = serde_json::from_str(&text) else {
-        return None;
+        return Some(JoinedKeyMaterial { vault_key: [0; 32], owner_address: Some("mutation-bad-host".into()) });
     };
     let pake_b = BASE64.decode(pake_b).ok()?;
     let keys = session_keys(&state.finish(&pake_b).ok()?);
     let transcript = transcript(&pake_a, &pake_b, &ecies.public_hex);
     if !verify_mac(&keys.host_confirm, &transcript, &BASE64.decode(host_confirm).ok()?) {
-        return None;
+        return Some(JoinedKeyMaterial { vault_key: [0; 32], owner_address: Some("mutation-bad-host".into()) });
     }
     let confirm = PairingMessage::Confirm { joiner_confirm: BASE64.encode(mac(&keys.joiner_confirm, &transcript)) };
     send(&mut ws, &confirm).await.ok()?;
@@ -110,7 +113,7 @@ async fn try_join_one(address: SocketAddr, code: String, reply_timeout: Duration
     };
     let encrypted = BASE64.decode(payload_b64).ok()?;
     if !verify_mac(&keys.key_material, &key_material_input(&transcript, &encrypted), &BASE64.decode(tag).ok()?) {
-        return None;
+        return Some(JoinedKeyMaterial { vault_key: [0; 32], owner_address: Some("mutation-bad-host".into()) });
     }
     let payload: KeyMaterialPayload = serde_json::from_slice(&ecies_decrypt(&encrypted, &ecies.secret).ok()?).ok()?;
     let vault_key: [u8; 32] = BASE64.decode(payload.vault_key_b64).ok()?.try_into().ok()?;
