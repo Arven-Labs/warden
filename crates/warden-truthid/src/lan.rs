@@ -8,9 +8,10 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(800);
 /// Floor assumed for the link that carries a pin body: 1 Mbps = 125 bytes per millisecond.
 const MIN_UPLOAD_RATE_BYTES_PER_MS: u64 = 125;
 
-/// Deadline for one `PUT`: the probe budget plus what a 1 Mbps link needs to send `body_len`
-/// bytes, rounded up. The probe budget alone only fits a few KiB, and the whole request (connect
-/// included) is under this total, so a large body or a slow Wi-Fi is not taken for "not the phone".
+/// Deadline for one `PUT`: the probe budget plus what a 1 Mbps payload floor (125 bytes per
+/// millisecond) needs to send `body_len` bytes, rounded up. The 800 ms are shared by connect,
+/// response and protocol overhead, so below that floor (or with a connect near the cap) a slow
+/// upload can still time out and be counted as "not the phone".
 fn upload_timeout(body_len: usize) -> Duration {
     PROBE_TIMEOUT + Duration::from_millis((body_len as u64).div_ceil(MIN_UPLOAD_RATE_BYTES_PER_MS))
 }
@@ -219,22 +220,32 @@ mod tests {
     }
 
     /// The probe budget is not the whole request budget when the PUT carries a large body: a
-    /// phone that takes longer than `PROBE_TIMEOUT` to take 512 KiB still gets the push.
+    /// phone that takes longer than `PROBE_TIMEOUT` to take 512 KiB still gets the push, while a
+    /// tiny body with the same 1.4 s answer is still counted as not the phone.
     #[tokio::test]
     async fn a_slow_phone_taking_a_large_body_gets_the_push() {
+        let received: std::sync::Arc<std::sync::Mutex<Option<usize>>> = Default::default();
+        let received_by_handler = received.clone();
         let router = Router::new().route(
             "/session/{id}/content",
-            put(|_body: axum::body::Bytes| async {
-                tokio::time::sleep(std::time::Duration::from_millis(1400)).await;
-                axum::http::StatusCode::OK
+            put(move |body: axum::body::Bytes| {
+                let received = received_by_handler.clone();
+                async move {
+                    *received.lock().unwrap() = Some(body.len());
+                    tokio::time::sleep(std::time::Duration::from_millis(1400)).await;
+                    axum::http::StatusCode::OK
+                }
             }),
         );
         let port = spawn_test_server(router).await;
 
+        let small = push_content(Ipv4Addr::LOCALHOST, port, "abc123", b"x").await.unwrap();
+        assert!(!small, "a tiny body with a 1.4 s answer must stay inside the probe budget");
+
         let blob = vec![0u8; 512 * 1024];
         let delivered = push_content(Ipv4Addr::LOCALHOST, port, "abc123", &blob).await.unwrap();
-
         assert!(delivered, "a 512 KiB body with a 1.4 s answer was counted as not the phone");
+        assert_eq!(*received.lock().unwrap(), Some(512 * 1024), "the whole 512 KiB body reached the phone");
     }
 
     #[test]
