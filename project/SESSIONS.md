@@ -6,14 +6,14 @@
 
 ---
 
-### 2026-12-23 — P226: o pareamento na rede local exige o código dos dois lados (warden#802, este PR)
+### 2026-12-23 (2) — P226: o pareamento na rede local exige o código dos dois lados (warden#802, este PR)
 
 - **Pedido**: retomada da sessão que morreu planejando o P226. Plano aprovado pelo dono em 2026-12-23 (confirmação §4: criptografia e dependência nova), com as decisões: spake2 0.4.0 com confirmação de chave própria, aceito o RUSTSEC-2026-0620; prazo por conexão neste PR; Warden antigo com o código certo encerra a sessão; o núcleo exige o código inteiro; os dois timeouts citam a versão.
 - **Feito**: protocolo v2 (ADR 0006). Vetor em `project/vetores/pairing_v2.py` (o CI não o roda). `Cargo.lock`: só `spake2`, `curve25519-dalek` 4.1.3, `curve25519-dalek-derive` e `fiat-crypto`.
 - **A sessão anterior afirmou ao dono, errado**: que o crate reaproveitava `curve25519-dalek` (não estava no lock) e que era a RFC 9382 (não é). Corrigido antes da aprovação.
 - **Rodada vermelha**: `66ab8b8` (run 51240900521), sobre o código v1 com portas injetáveis: 20 testes caíram, mas eles não valem o mesmo. **8 caíram só porque o esqueleto não falava o v2**, antes da propriedade (repetição, `Ack` autenticado, troca em andamento, entrante sem código, teto de quadro, versão, host sem o código, `keyMaterial` inválido), e a prova deles fica para as mutações; o vetor e o controle `a_host_that_knows_the_code_is_adopted` também não provam propriedade; os outros 10 caíram pelo motivo certo, entre eles os dois ataques no formato v1 (a prova repetida recebeu o `keyMaterial`; o host sem o código foi adotado). Verde de primeira, caracterização: o vetor da prova v1, o descarte de uma prova v1 errada e os dois de `fake_pairing_peer.rs`.
 - **CI**: no `891c339` (run 51242741600) clippy e testes, navegador e Flutter verdes; o APK caiu baixando do Maven (429 Too Many Requests) antes de compilar qualquer coisa do projeto. No head `03205cc` (run 51244530759), tudo verde, com o APK.
-- **Revisões** (`security-auditor` e `adversarial-reviewer` no `03205cc`): nada crítico nem alto. Faltava prova da trava do código queimado, do teto de 16 conexões, do prazo total, dos prazos de quem entra e de a varredura seguir depois de um host ruim; os testes foram acrescentados ou reforçados depois da implementação, então **não têm rodada vermelha**: só mutações os provam, e nenhuma foi rodada. Saiu um `min` sem efeito no prazo por conexão.
+- **Revisões** (`security-auditor` e `adversarial-reviewer` no `03205cc`): nada crítico nem alto. Faltava prova da trava do código queimado, do teto de 16 conexões, do prazo total, dos prazos de quem entra e de a varredura seguir depois de um host ruim; os testes foram acrescentados ou reforçados depois da implementação, então **não têm rodada vermelha**: só mutações os provam, e nenhuma tinha sido rodada então (ver Mutações, abaixo). Saiu um `min` sem efeito no prazo por conexão.
 - **Decididas pelo dono depois das revisões**: código da rede local com 10 caracteres (depois 12, abaixo; o do bot segue com 8), contra o atacante que impede o alarme do aparelho antigo: a chance de quebrar em 300 s com uma GPU cai de cerca de 77% para cerca de 0,08% (premissas no ADR 0006, não medidas). Desktop e celular escondem o código depois da falha e oferecem outro; o estado do pareamento do celular foi para `pairing_host.dart`, para ter teste.
 - **Rodada vermelha das duas decisões**: `bf765f42` (CI 51358729761 e Desktop E2E 51358729753): 9 de `pairing_v2`, 1 do celular e 1 do desktop caíram por asserção. O teste do celular mudou depois dela só no `pump` (faltava um quadro no fim).
 - **Releitura do delta** (`security-auditor` e `adversarial-reviewer` no `d88953c9`): a conta dos 10 caracteres não contava a tabela calculada antes (a prova antiga depende só do código) nem o viés de `byte % 31`. O dono passou o código para **12** e o erro de tamanho passou a citar a versão. Doze encarecem a tabela (cerca de 4.100 dias de 1 GPU e 42 TB), não a impedem; premissas não medidas, no ADR 0006.
@@ -23,6 +23,18 @@
 - **Sem teste**: a ligação da tela do celular com a ponte (`sync_screen.dart`) e o texto do campo do celular.
 - **Não verificado**: dois aparelhos reais, armv7, custo do SPAKE2 no celular; `Ack{ok:false}` e versão errada no `Challenge` e no `KeyMaterial` sem teste.
 - **Produto da vez**: não conta para o marco (anchor).
+
+### 2026-12-23 (1) — P227 (2): o cliente da LAN não segue redirect nem usa proxy (warden#803, este PR)
+
+- **Pedido**: "segue a recomendação" (abertura: P227 (2), depois do P222).
+- **Feito**: `crates/warden-truthid/src/lan.rs::client()` usa `redirect::Policy::none()` e `.no_proxy()` (o mesmo par de `warden-sync/src/arca_pairing.rs:135`); `push_content` e `fetch_result` herdam. Testes: redirect 307 em push e fetch (`lan::tests::a_redirect_is_not_followed_for_push`, `..._fetch`) e proxy do sistema ignorado (`tests/lan_client_no_proxy.rs::push_and_fetch_ignore_the_system_proxy`, binário próprio por alterar variáveis de ambiente do processo).
+- **Rodada vermelha**: `51366726652` (`9ab9d79`, testes já na forma final): 3 caíram por asserção — "push reported success through a redirect", "fetch returned a body through a redirect" e "the proxy received: [PUT/GET no caminho do token]". A correção (`f507a28`) não alterou testes.
+- **CI**: `f507a28` verde (`51369546077`, clippy + `cargo test --workspace --no-fail-fast`); o commit do registro é o head final, com o CI lido no PR.
+- **Revisão**: `security-auditor` e `adversarial-reviewer`, relatórios literais em `/tmp/opencode/warden-p227/` (scratchpad); sem crítico nem importante. Sugestão do revisor (guard que restaura as variáveis de ambiente no teste de proxy) não aplicada: o binário tem um teste só e o cabeçalho avisa que ele altera variáveis do processo.
+- **Mutações** (2, #804 e #805, fechadas; base `f507a28`): M1 sem `.redirect(Policy::none())` derrubou `lan::tests::a_redirect_is_not_followed_for_push` e `lan::tests::a_redirect_is_not_followed_for_fetch` (`51373009193`); M2 sem `.no_proxy()` derrubou `push_and_fetch_ignore_the_system_proxy` (`51373028926`). As duas caíram nos testes previstos, sem outros nomes.
+- **Não verificado**: proxy de sistema real em macOS/Windows (a feature `system-proxy` está desligada no workspace; a leitura de `reqwest`/`hyper-util` cobre as variáveis), app Dart/TruthID e tráfego reais.
+- **Produto da vez**: não conta para o marco (anchor).
+- **Próximo**: P227 (1) e (3)–(6) seguem abertos; o P226 está na outra sessão (#802).
 
 ### 2026-12-22 (7) — P222: a URL da rede local leva um código, não o sessionId (warden#790, este PR)
 
