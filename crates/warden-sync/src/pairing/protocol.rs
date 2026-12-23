@@ -64,7 +64,7 @@ fn random_code<const LEN: usize>() -> String {
 
 /// Trims and uppercases a typed LAN code, and refuses anything that is not a whole code: a short one could be guessed by a fake host.
 pub fn normalize_code(code: &str) -> anyhow::Result<String> {
-    let normalized = code.trim().to_uppercase();
+    let normalized = code.to_string();
     if normalized.len() != LAN_CODE_LEN || !normalized.bytes().all(|b| CODE_ALPHABET.contains(&b)) {
         anyhow::bail!("enter the full 12-character pairing code (both devices need the same, up-to-date Warden version)");
     }
