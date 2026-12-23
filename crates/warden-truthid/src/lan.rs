@@ -100,7 +100,7 @@ pub async fn fetch_result(host: Ipv4Addr, port: u16, session_id: &str) -> anyhow
                 body.extend_from_slice(&chunk);
             }
             Ok(None) => break,
-            Err(_) => return Ok(None),
+            Err(e) => return Err(e.into()),
         }
     }
     let Ok(envelope) = serde_json::from_slice::<Envelope>(&body) else {
