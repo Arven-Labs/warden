@@ -35,7 +35,8 @@ fn client() -> anyhow::Result<reqwest::Client> {
 /// Phase 1: `PUT http://{host}:{port}/session/{lan_session_token(session_id)}/content`, raw bytes as the body — no
 /// JSON envelope, matching `lan_sweep_client.dart::putSessionContent`. `Ok(true)` means some
 /// phone answered 200 (content delivered); `Ok(false)` means this host:port didn't answer (not
-/// necessarily an error — the phone may just not be up yet, or not be this host at all).
+/// necessarily an error — the phone may just not be up yet, or not be this host at all). A 404 (a phone whose app predates
+/// the code) or any other failure is never retried with the session id: that would hand it to whoever answers.
 pub async fn push_content(host: Ipv4Addr, port: u16, session_id: &str, blob: &[u8]) -> anyhow::Result<bool> {
     let url = format!("http://{host}:{port}/session/{}/content", lan_session_token(session_id));
     match client()?.put(&url).body(blob.to_vec()).send().await {
@@ -44,11 +45,9 @@ pub async fn push_content(host: Ipv4Addr, port: u16, session_id: &str, blob: &[u
     }
 }
 
-/// A 404 (a phone whose app predates the code) is not retried with the session id: that would hand it to whoever answers.
-///
 /// Phase 2: `GET http://{host}:{port}/session/{lan_session_token(session_id)}`, expects `200 {"blob": "<base64>"}`,
 /// matching `lan_sweep_client.dart::fetchSessionBlob`. `Ok(None)` means this host:port has no
-/// result yet (or isn't the phone) — not necessarily an error.
+/// result yet (or isn't the phone) — not necessarily an error. As in [`push_content`], nothing is retried with the session id.
 pub async fn fetch_result(host: Ipv4Addr, port: u16, session_id: &str) -> anyhow::Result<Option<Vec<u8>>> {
     #[derive(serde::Deserialize)]
     struct Envelope {
@@ -166,6 +165,29 @@ mod tests {
 
         assert_eq!(result, None);
         assert_eq!(*asked.lock().unwrap(), ["/session/4753825aed41a7010119ab3055ded774"]);
+    }
+
+    /// The other way a request fails: no answer within `PROBE_TIMEOUT`.
+    #[tokio::test]
+    async fn a_host_that_never_answers_is_not_given_the_session_id() {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let asked_clone = asked.clone();
+        let router = Router::new().fallback(move |uri: axum::http::Uri| {
+            asked_clone.lock().unwrap().push(uri.path().to_string());
+            async {
+                tokio::time::sleep(PROBE_TIMEOUT * 3).await;
+                axum::http::StatusCode::OK
+            }
+        });
+        let port = spawn_test_server(router).await;
+
+        assert!(!push_content(Ipv4Addr::LOCALHOST, port, "abc123", b"hello").await.unwrap());
+        assert_eq!(fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await.unwrap(), None);
+
+        assert_eq!(
+            *asked.lock().unwrap(),
+            ["/session/4753825aed41a7010119ab3055ded774/content", "/session/4753825aed41a7010119ab3055ded774"]
+        );
     }
 
     #[tokio::test]

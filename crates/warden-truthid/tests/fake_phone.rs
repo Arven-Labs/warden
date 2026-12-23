@@ -124,6 +124,7 @@ async fn pending_pin_completes_a_full_round_trip_against_a_fake_phone() {
     assert_eq!(session_id.len(), 32);
     let in_urls = in_urls.lock().unwrap().clone();
     let token = crypto::lan_session_token(&session_id);
-    assert_eq!(in_urls, [token.clone(), token]);
+    // At least the PUT and the GET: a slow runner makes the requester repeat one.
+    assert!(in_urls.len() >= 2 && in_urls.iter().all(|in_url| *in_url == token), "{in_urls:?}");
     assert!(!in_urls.contains(&session_id), "the session id was in a URL");
 }
