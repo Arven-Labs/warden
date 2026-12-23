@@ -31,7 +31,6 @@ class PairingHostController extends ChangeNotifier {
 
   Future<void> start() async {
     onError(null);
-    _code = null;
     _set(PairingHostStatus.hosting);
     try {
       final code = await begin();
@@ -44,7 +43,6 @@ class PairingHostController extends ChangeNotifier {
       await onPaired();
     } catch (e) {
       if (_disposed) return;
-      _code = null; // whoever heard the failed exchange may know it
       _set(PairingHostStatus.failed);
       onError(e.toString());
     }
