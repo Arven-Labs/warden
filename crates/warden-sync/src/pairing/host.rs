@@ -194,8 +194,8 @@ async fn serve(stream: TcpStream, session: &Session) -> anyhow::Result<Served> {
         mac: BASE64.encode(mac(&keys.key_material, &key_material_input(&transcript, &encrypted))),
     };
     {
-        let burned = session.burned.lock().await;
-        if *burned {
+        let burned = *session.burned.lock().await;
+        if burned {
             return Ok(Served::Dropped);
         }
         send(&mut ws, &material).await?;
