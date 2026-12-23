@@ -120,7 +120,7 @@ impl PendingPin {
                     let Ok(plaintext) = crypto::ecies_decrypt(&blob, &secret) else {
                         return Ok(None);
                     };
-                    Ok(serde_json::from_slice::<PinResult>(&plaintext).ok())
+                    Ok(Some(serde_json::from_slice::<PinResult>(&plaintext)?))
                 }
             },
             &host_source,
