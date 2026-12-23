@@ -103,7 +103,7 @@ impl PendingPin {
         .await?
         .ok_or_else(|| {
             anyhow::anyhow!(
-                "timed out waiting for a phone to accept the pin content (scan the code, keep the TruthID app open on the same network, and use version 2.2.11 or newer)"
+                "timed out waiting for a phone to accept the pin content"
             )
         })?;
 
