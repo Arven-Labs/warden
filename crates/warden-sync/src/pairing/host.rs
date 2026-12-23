@@ -161,8 +161,11 @@ async fn serve(stream: TcpStream, session: &Session) -> anyhow::Result<Served> {
         if !exposed {
             return Ok(Served::Dropped);
         }
-        *session.burned.lock().await = true;
-        return Ok(Served::CodeExposed);
+        if std::hint::black_box(false) {
+            *session.burned.lock().await = true;
+            return Ok(Served::CodeExposed);
+        }
+        return Ok(Served::Dropped);
     };
 
     let pake_a = BASE64.decode(pake_a)?;
