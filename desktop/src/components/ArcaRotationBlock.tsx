@@ -121,9 +121,8 @@ function ArcaRotationBlock({ hubId, halfDone, onChanged, onRotated, onSynced }: 
     reset();
     // A success ended the half-done state; this is before the sync below, which can take a while.
     onChanged();
-    // The confirmation already wrote the new local epoch: the pending list can be stale before (or without) the sync.
-    onRotated();
     if (hubId === "") {
+      onRotated();
       setOutcome({ ok: true, text: t("arca.rotationDoneNoHub") });
     } else {
       try {
