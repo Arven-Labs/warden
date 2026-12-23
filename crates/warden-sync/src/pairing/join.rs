@@ -12,7 +12,7 @@ use super::protocol::{
     websocket_config, KeyMaterialPayload, PairingMessage, PAIRING_PORTS, PAIRING_TIMEOUT, PROTOCOL_VERSION,
 };
 
-const TIMED_OUT: &str = "pairing timed out — no device answered with this code on the local network (both devices need the same, up-to-date Warden version)";
+const TIMED_OUT: &str = "pairing timed out — no device answered with this code on the local network";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(800);
 const SWEEP_RETRY_INTERVAL: Duration = Duration::from_secs(2);
