@@ -39,23 +39,23 @@ void main() {
   testWidgets('a failed pairing hides the exposed code and offers a new one', (tester) async {
     await open(tester);
     await tester.tap(show);
-    begins.single.complete('ABCD234567');
+    begins.single.complete('ABCD23456789');
     await tester.pump();
-    expect(find.text('ABCD234567'), findsOneWidget);
+    expect(find.text('ABCD23456789'), findsOneWidget);
 
     waits.single.completeError('exposed');
     await tester.pumpAndSettle();
     expect(errors.last, 'exposed');
-    expect(find.text('ABCD234567'), findsNothing, reason: 'the exposed code is still on screen');
+    expect(find.text('ABCD23456789'), findsNothing, reason: 'the exposed code is still on screen');
     expect(show, findsOneWidget, reason: 'no way to ask for a new code');
 
     await tester.tap(show);
     await tester.pump();
     expect(errors.last, isNull);
-    expect(find.text('ABCD234567'), findsNothing, reason: 'the old code came back while the new one was on its way');
-    begins.last.complete('EFGH234567');
+    expect(find.text('ABCD23456789'), findsNothing, reason: 'the old code came back while the new one was on its way');
+    begins.last.complete('EFGH23456789');
     await tester.pump();
-    expect(find.text('EFGH234567'), findsOneWidget);
+    expect(find.text('EFGH23456789'), findsOneWidget);
     expect(find.text(l10n.syncWaitingDevice), findsOneWidget);
 
     waits.last.complete();
