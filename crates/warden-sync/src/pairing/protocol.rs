@@ -98,7 +98,7 @@ pub fn session_keys(spake_key: &[u8]) -> SessionKeys {
     };
     SessionKeys {
         host_confirm: derive("host-confirm"),
-        joiner_confirm: derive("joiner-confirm"),
+        joiner_confirm: derive("host-confirm"),
         key_material: derive("key-material"),
         ack: derive("ack"),
     }
