@@ -31,6 +31,7 @@ class PairingHostController extends ChangeNotifier {
 
   Future<void> start() async {
     onError(null);
+    _code = null;
     _set(PairingHostStatus.hosting);
     try {
       final code = await begin();
@@ -43,6 +44,7 @@ class PairingHostController extends ChangeNotifier {
       await onPaired();
     } catch (e) {
       if (_disposed) return;
+      _code = null; // whoever heard the failed exchange may know it
       _set(PairingHostStatus.failed);
       onError(e.toString());
     }
@@ -73,6 +75,7 @@ class PairingHostView extends StatelessWidget {
     final code = controller.code;
     switch (controller.status) {
       case PairingHostStatus.idle:
+      case PairingHostStatus.failed:
         return OutlinedButton(onPressed: controller.start, child: Text(l10n.syncShowCode));
       case PairingHostStatus.hosting:
         return Column(
@@ -85,8 +88,6 @@ class PairingHostView extends StatelessWidget {
         );
       case PairingHostStatus.completed:
         return completed;
-      case PairingHostStatus.failed:
-        return code == null ? const SizedBox.shrink() : _PairingCodeText(code: code);
     }
   }
 }

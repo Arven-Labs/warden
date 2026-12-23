@@ -21,12 +21,15 @@ type HmacSha256 = Hmac<Sha256>;
 /// `pin()` session running on the same LAN at the same time.
 pub const PAIRING_PORTS: [u16; 5] = [48070, 48071, 48072, 48073, 48074];
 
-/// Generous — this is a human typing an 8-char code from one screen into another device.
+/// Generous — this is a human typing a 10-char code from one screen into another device.
 pub const PAIRING_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// No `0/O/1/I/L` — characters that are easy to misread when copying a code by eye.
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+/// The code of `generate_pairing_code`, which the bot pairing also uses.
 const CODE_LEN: usize = 8;
+/// The LAN pairing code: longer, so the proof an old Warden gives away cannot be brute-forced while the code is shown (ADR 0006).
+const LAN_CODE_LEN: usize = 10;
 
 pub(crate) const PROTOCOL_VERSION: u8 = 2;
 
@@ -45,16 +48,24 @@ const V1_HKDF_INFO: &[u8] = b"pairing-auth-v1";
 const V1_PROOF_CONTEXT: &[u8] = b"warden-pairing-hello";
 
 pub fn generate_pairing_code() -> String {
-    let mut bytes = [0u8; CODE_LEN];
+    random_code::<CODE_LEN>()
+}
+
+pub(crate) fn generate_lan_code() -> String {
+    random_code::<LAN_CODE_LEN>()
+}
+
+fn random_code<const LEN: usize>() -> String {
+    let mut bytes = [0u8; LEN];
     OsRng.fill_bytes(&mut bytes);
     bytes.iter().map(|b| CODE_ALPHABET[(*b as usize) % CODE_ALPHABET.len()] as char).collect()
 }
 
-/// Trims and uppercases a typed code, and refuses anything that is not a whole code: a short one could be guessed by a fake host.
+/// Trims and uppercases a typed LAN code, and refuses anything that is not a whole code: a short one could be guessed by a fake host.
 pub fn normalize_code(code: &str) -> anyhow::Result<String> {
     let normalized = code.trim().to_uppercase();
-    if normalized.len() != CODE_LEN || !normalized.bytes().all(|b| CODE_ALPHABET.contains(&b)) {
-        anyhow::bail!("enter the full 8-character pairing code");
+    if normalized.len() != LAN_CODE_LEN || !normalized.bytes().all(|b| CODE_ALPHABET.contains(&b)) {
+        anyhow::bail!("enter the full 10-character pairing code");
     }
     Ok(normalized)
 }

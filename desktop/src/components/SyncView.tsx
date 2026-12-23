@@ -205,6 +205,7 @@ function SyncView() {
 
   async function handleStartPairing() {
     setError(null);
+    setPairingCode(null); // the previous one may be exposed
     setPairingStatus("hosting");
     try {
       const { code } = await invoke<{ code: string }>("pairing_start");
@@ -385,7 +386,7 @@ function SyncView() {
         {status.paired && (
           <div className="sync-pairing-block">
             <p className="settings-hint">{t("sync.showCodeHint")}</p>
-            {pairingStatus === "idle" ? (
+            {pairingStatus === "idle" || pairingStatus === "failed" ? (
               <button type="button" className="settings-browse-btn" onClick={handleStartPairing}>
                 {t("sync.showCode")}
               </button>
@@ -405,7 +406,7 @@ function SyncView() {
             <input
               type="text"
               className="settings-input"
-              placeholder="XXXXXXXX"
+              placeholder="XXXXXXXXXX"
               value={joinCode}
               onChange={(e) => setJoinCode(e.target.value)}
               disabled={joining}

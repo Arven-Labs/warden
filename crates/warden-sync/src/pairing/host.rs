@@ -12,7 +12,7 @@ use warden_truthid::crypto::ecies_encrypt;
 use crate::manifest::{SyncManifest, SyncSecrets};
 
 use super::protocol::{
-    generate_pairing_code, key_material_input, mac, next_text, send, session_keys, start_host, transcript, v1_proof_matches,
+    generate_lan_code, key_material_input, mac, next_text, send, session_keys, start_host, transcript, v1_proof_matches,
     verify_mac, websocket_config, KeyMaterialPayload, PairingMessage, PAIRING_PORTS, PAIRING_TIMEOUT, PROTOCOL_VERSION,
 };
 
@@ -80,7 +80,7 @@ impl PairingHost {
             KeyMaterialPayload { vault_key_b64: BASE64.encode(secrets.vault_key), owner_address: manifest.owner_address.clone() };
 
         Ok(Self {
-            code: generate_pairing_code(),
+            code: generate_lan_code(),
             listener,
             key_material,
             deadline: Instant::now() + limits.session_timeout,
