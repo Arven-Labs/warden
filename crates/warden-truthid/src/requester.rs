@@ -117,9 +117,7 @@ impl PendingPin {
                         Some(blob) => blob,
                         None => return Ok(None),
                     };
-                    let Ok(plaintext) = crypto::ecies_decrypt(&blob, &secret) else {
-                        return Ok(None);
-                    };
+                    let plaintext = crypto::ecies_decrypt(&blob, &secret)?;
                     Ok(serde_json::from_slice::<PinResult>(&plaintext).ok())
                 }
             },
