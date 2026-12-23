@@ -406,7 +406,7 @@ function SyncView() {
             <input
               type="text"
               className="settings-input"
-              placeholder="XXXXXXXXXX"
+              placeholder="XXXXXXXXXXXX"
               value={joinCode}
               onChange={(e) => setJoinCode(e.target.value)}
               disabled={joining}

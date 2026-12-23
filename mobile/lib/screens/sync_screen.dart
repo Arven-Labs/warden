@@ -274,7 +274,7 @@ class _SyncScreenState extends State<SyncScreen> {
                     TextField(
                       controller: _joinCodeController,
                       enabled: !_joining,
-                      decoration: InputDecoration(labelText: l10n.syncCodeLabel, hintText: 'XXXXXXXXXX'),
+                      decoration: InputDecoration(labelText: l10n.syncCodeLabel, hintText: 'XXXXXXXXXXXX'),
                       textCapitalization: TextCapitalization.characters,
                     ),
                     const SizedBox(height: 8),

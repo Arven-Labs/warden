@@ -21,15 +21,16 @@ type HmacSha256 = Hmac<Sha256>;
 /// `pin()` session running on the same LAN at the same time.
 pub const PAIRING_PORTS: [u16; 5] = [48070, 48071, 48072, 48073, 48074];
 
-/// Generous — this is a human typing a 10-char code from one screen into another device.
+/// Generous — this is a human typing a 12-char code from one screen into another device.
 pub const PAIRING_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// No `0/O/1/I/L` — characters that are easy to misread when copying a code by eye.
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 /// The code of `generate_pairing_code`, which the bot pairing also uses.
 const CODE_LEN: usize = 8;
-/// The LAN pairing code: longer, so the proof an old Warden gives away cannot be brute-forced while the code is shown (ADR 0006).
-const LAN_CODE_LEN: usize = 10;
+/// The LAN pairing code: longer, to make the proof an old Warden gives away expensive to reverse. That proof depends on the code
+/// alone, so it can also be attacked with a table built beforehand: the length raises the cost, it does not rule it out (ADR 0006).
+const LAN_CODE_LEN: usize = 12;
 
 pub(crate) const PROTOCOL_VERSION: u8 = 2;
 
@@ -65,7 +66,7 @@ fn random_code<const LEN: usize>() -> String {
 pub fn normalize_code(code: &str) -> anyhow::Result<String> {
     let normalized = code.trim().to_uppercase();
     if normalized.len() != LAN_CODE_LEN || !normalized.bytes().all(|b| CODE_ALPHABET.contains(&b)) {
-        anyhow::bail!("enter the full 10-character pairing code");
+        anyhow::bail!("enter the full 12-character pairing code (both devices need the same, up-to-date Warden version)");
     }
     Ok(normalized)
 }
