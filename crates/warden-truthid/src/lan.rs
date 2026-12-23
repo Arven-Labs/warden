@@ -94,9 +94,6 @@ pub async fn fetch_result(host: Ipv4Addr, port: u16, session_id: &str) -> anyhow
     loop {
         match resp.chunk().await {
             Ok(Some(chunk)) => {
-                if body.len() + chunk.len() > MAX_RESULT_BODY_BYTES {
-                    return Ok(None);
-                }
                 body.extend_from_slice(&chunk);
             }
             Ok(None) => break,
