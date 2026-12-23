@@ -197,4 +197,50 @@ mod tests {
             .unwrap();
         assert_eq!(result, None);
     }
+
+    /// A responder that answers with a redirect must not make the client replay the request — or
+    /// the session code in its path — to the redirect target.
+    #[tokio::test]
+    async fn a_redirect_is_not_followed_for_push_or_fetch() {
+        use std::sync::{Arc, Mutex};
+
+        let followed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let followed_clone = followed.clone();
+        let target = Router::new().fallback(
+            move |method: axum::http::Method, uri: axum::http::Uri| {
+                let followed = followed_clone.clone();
+                async move {
+                    followed.lock().unwrap().push(format!("{method} {uri}"));
+                    (axum::http::StatusCode::OK, r#"{"blob":"aGVsbG8="}"#)
+                }
+            },
+        );
+        let target_port = spawn_test_server(target).await;
+
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_clone = seen.clone();
+        let redirecting = Router::new().fallback(move |uri: axum::http::Uri| {
+            seen_clone.lock().unwrap().push(uri.path().to_string());
+            let location = format!("http://127.0.0.1:{target_port}{}", uri.path());
+            async move {
+                axum::response::Response::builder()
+                    .status(axum::http::StatusCode::TEMPORARY_REDIRECT)
+                    .header(axum::http::header::LOCATION, location)
+                    .body(axum::body::Body::empty())
+                    .unwrap()
+            }
+        });
+        let port = spawn_test_server(redirecting).await;
+
+        assert!(!push_content(Ipv4Addr::LOCALHOST, port, "abc123", b"hello").await.unwrap());
+        assert_eq!(fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await.unwrap(), None);
+
+        let expected = [
+            "/session/4753825aed41a7010119ab3055ded774/content".to_string(),
+            "/session/4753825aed41a7010119ab3055ded774".to_string(),
+        ];
+        assert_eq!(*seen.lock().unwrap(), expected);
+        let followed = followed.lock().unwrap();
+        assert!(followed.is_empty(), "the redirect target received: {followed:?}");
+    }
 }
