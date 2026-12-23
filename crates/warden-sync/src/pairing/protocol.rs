@@ -66,7 +66,7 @@ fn random_code<const LEN: usize>() -> String {
 pub fn normalize_code(code: &str) -> anyhow::Result<String> {
     let normalized = code.trim().to_uppercase();
     if normalized.len() != LAN_CODE_LEN || !normalized.bytes().all(|b| CODE_ALPHABET.contains(&b)) {
-        anyhow::bail!("enter the full 12-character pairing code (both devices need the same, up-to-date Warden version)");
+        anyhow::bail!("enter the full 12-character pairing code");
     }
     Ok(normalized)
 }
