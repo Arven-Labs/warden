@@ -32,7 +32,7 @@ fn client() -> anyhow::Result<reqwest::Client> {
     Ok(reqwest::Client::builder().timeout(PROBE_TIMEOUT).build()?)
 }
 
-/// Phase 1: `PUT http://{host}:{port}/session/{session_id}/content`, raw bytes as the body — no
+/// Phase 1: `PUT http://{host}:{port}/session/{lan_session_token(session_id)}/content`, raw bytes as the body — no
 /// JSON envelope, matching `lan_sweep_client.dart::putSessionContent`. `Ok(true)` means some
 /// phone answered 200 (content delivered); `Ok(false)` means this host:port didn't answer (not
 /// necessarily an error — the phone may just not be up yet, or not be this host at all).
@@ -44,7 +44,9 @@ pub async fn push_content(host: Ipv4Addr, port: u16, session_id: &str, blob: &[u
     }
 }
 
-/// Phase 2: `GET http://{host}:{port}/session/{session_id}`, expects `200 {"blob": "<base64>"}`,
+/// A 404 (a phone whose app predates the code) is not retried with the session id: that would hand it to whoever answers.
+///
+/// Phase 2: `GET http://{host}:{port}/session/{lan_session_token(session_id)}`, expects `200 {"blob": "<base64>"}`,
 /// matching `lan_sweep_client.dart::fetchSessionBlob`. `Ok(None)` means this host:port has no
 /// result yet (or isn't the phone) — not necessarily an error.
 pub async fn fetch_result(host: Ipv4Addr, port: u16, session_id: &str) -> anyhow::Result<Option<Vec<u8>>> {

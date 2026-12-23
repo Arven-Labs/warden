@@ -26,9 +26,18 @@ pub fn derive_pin_content_key(session_id_hex: &str) -> anyhow::Result<[u8; 32]> 
     Ok(key)
 }
 
-/// What the LAN URL carries in place of the session id.
+const LAN_TOKEN_HKDF_SALT: &[u8] = b"TruthID LAN";
+const LAN_TOKEN_HKDF_INFO: &[u8] = b"path-v1";
+
+/// What the LAN URL carries in place of the session id, which the phase-1 content key is derived from and so must never
+/// cross the network in clear HTTP. Mirrors `lanSessionToken` of the TruthID app:
+/// HKDF-SHA256(ikm = the session id TEXT in UTF-8, not the bytes of its hex, salt = "TruthID LAN", info = "path-v1"),
+/// 16 bytes, lowercase hex.
 pub fn lan_session_token(session_id: &str) -> String {
-    session_id.to_string()
+    let hk = Hkdf::<Sha256>::new(Some(LAN_TOKEN_HKDF_SALT), session_id.as_bytes());
+    let mut token = [0u8; 16];
+    hk.expand(LAN_TOKEN_HKDF_INFO, &mut token).expect("16 bytes is a valid HKDF-SHA256 output length");
+    hex::encode(token)
 }
 
 /// `nonce(12) || ciphertext || tag(16)`, AES-256-GCM — same wire format as

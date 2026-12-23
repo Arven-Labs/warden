@@ -101,7 +101,11 @@ impl PendingPin {
             &host_source,
         )
         .await?
-        .ok_or_else(|| anyhow::anyhow!("timed out waiting for a phone to accept the pin content"))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "timed out waiting for a phone to accept the pin content (scan the code, keep the TruthID app open on the same network, and use version 2.2.11 or newer)"
+            )
+        })?;
 
         let result_blob = self
             .sweep_until(
