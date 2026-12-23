@@ -130,11 +130,11 @@ function ArcaRotationBlock({ hubId, halfDone, onChanged, onRotated, onSynced }: 
         const report = await invoke<SyncReport>("arca_sync_run", { hubId });
         // A cycle that ended before the hub (an emptied class or a missing logins folder) sent nothing: the new epoch has not left this computer.
         setOutcome(report.cycleSkipped ? { ok: false, text: t("arca.rotationDoneSkipped") } : { ok: true, text: t("arca.rotationDone") });
+        // The sync changed what the section reads (the loop's last cycle, the pending epochs, the lists that come with the loop's report): ask again.
+        onSynced();
       } catch (e) {
         setOutcome({ ok: false, text: t("arca.rotationDoneNotSent", { message: String(e) }) });
       }
-      // The sync changed what the section reads (the loop's last cycle, the pending epochs, the lists that come with the loop's report): ask again.
-      onSynced();
     }
     busyRef.current = false;
     setBusy(false);
