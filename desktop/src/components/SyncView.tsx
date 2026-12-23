@@ -205,7 +205,6 @@ function SyncView() {
 
   async function handleStartPairing() {
     setError(null);
-    setPairingCode(null); // the previous one may be exposed
     setPairingStatus("hosting");
     try {
       const { code } = await invoke<{ code: string }>("pairing_start");
