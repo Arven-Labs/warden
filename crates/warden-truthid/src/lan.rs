@@ -219,6 +219,64 @@ mod tests {
         assert_eq!(result, None);
     }
 
+    fn assert_not_the_phone(result: anyhow::Result<Option<Vec<u8>>>) {
+        match result {
+            Ok(None) => {}
+            other => panic!("a bad answer must count as this host not being the phone: {other:?}"),
+        }
+    }
+
+    async fn fetch_with_body(body: &'static str) -> anyhow::Result<Option<Vec<u8>>> {
+        let router = Router::new().route("/session/{id}", get(move || async move { body }));
+        let port = spawn_test_server(router).await;
+        fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await
+    }
+
+    /// A 200 whose body is not a valid envelope is this host not being the phone, not the end of
+    /// the exchange: the sweep has to keep looking at the other hosts.
+    #[tokio::test]
+    async fn fetch_result_ignores_an_invalid_envelope_missing_blob_and_bad_base64() {
+        assert_not_the_phone(fetch_with_body("not json").await);
+        assert_not_the_phone(fetch_with_body("{}").await);
+        assert_not_the_phone(fetch_with_body(r#"{"blob":"???"}"#).await);
+    }
+
+    #[tokio::test]
+    async fn fetch_result_ignores_a_body_over_the_result_cap() {
+        let huge = format!(r#"{{"blob":"{}"}}"#, "A".repeat(70_000));
+        let router = Router::new().route(
+            "/session/{id}",
+            get(move || {
+                let huge = huge.clone();
+                async move { huge }
+            }),
+        );
+        let port = spawn_test_server(router).await;
+
+        assert_not_the_phone(fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await);
+    }
+
+    /// A 200 that sends the headers and then stalls the body past the request deadline counts as
+    /// this host not being the phone too.
+    #[tokio::test]
+    async fn fetch_result_ignores_a_stalled_body() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            socket.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 12\r\n\r\n").await.unwrap();
+            socket.flush().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(2400)).await;
+            let _ = socket.write_all(b"{\"blob\":\"\"}").await;
+        });
+
+        assert_not_the_phone(fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await);
+    }
+
     /// The probe budget is not the whole request budget when the PUT carries a large body: a
     /// phone that takes longer than `PROBE_TIMEOUT` to take 512 KiB still gets the push, while a
     /// tiny body with the same 1.4 s answer is still counted as not the phone.
