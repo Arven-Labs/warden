@@ -26,10 +26,11 @@ async fn bind_fake_phone() -> tokio::net::TcpListener {
 
 /// Accepts one `PUT .../content`, decrypts it with the phase-1 cipher and keeps the plaintext in `received`, then serves
 /// `result_json` on `GET`, ECIES-encrypted against the pubkey from the requester's QR payload.
-async fn spawn_fake_phone(requester_pub_hex: String, result_json: &'static str, received: Arc<Mutex<Option<Vec<u8>>>>) {
+async fn spawn_fake_phone(session_id: String, requester_pub_hex: String, result_json: &'static str, received: Arc<Mutex<Option<Vec<u8>>>>) {
     let stored = received.clone();
-    let push_route = put(move |Path(session_id): Path<String>, body: axum::body::Bytes| {
+    let push_route = put(move |Path(_in_url): Path<String>, body: axum::body::Bytes| {
         let stored = stored.clone();
+        let session_id = session_id.clone();
         async move {
             let key = crypto::derive_pin_content_key(&session_id).unwrap();
             *stored.lock().unwrap() = Some(crypto::decrypt_pin_content(&body, &key).unwrap());
@@ -87,7 +88,8 @@ async fn publish_with(result_json: &'static str) -> (anyhow::Result<publish::Pub
     let requester_pub_hex = qr["ephemeralPubKey"].as_str().unwrap().to_string();
 
     let received = Arc::new(Mutex::new(None));
-    spawn_fake_phone(requester_pub_hex, result_json, received.clone()).await;
+    let session_id = qr["sessionId"].as_str().unwrap().to_string();
+    spawn_fake_phone(session_id, requester_pub_hex, result_json, received.clone()).await;
     let outcome = publish::run_publish_with_hosts(begin, vec![Ipv4Addr::LOCALHOST]).await;
     let pushed = received.lock().unwrap().clone();
     (outcome, pushed)

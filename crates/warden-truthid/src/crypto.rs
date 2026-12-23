@@ -26,6 +26,11 @@ pub fn derive_pin_content_key(session_id_hex: &str) -> anyhow::Result<[u8; 32]> 
     Ok(key)
 }
 
+/// What the LAN URL carries in place of the session id.
+pub fn lan_session_token(session_id: &str) -> String {
+    session_id.to_string()
+}
+
 /// `nonce(12) || ciphertext || tag(16)`, AES-256-GCM — same wire format as
 /// `pin_content_cipher.dart::encryptPinContent`.
 pub fn encrypt_pin_content(plaintext: &[u8], key: &[u8; 32]) -> anyhow::Result<Vec<u8>> {
@@ -196,6 +201,20 @@ mod tests {
         // `pin_content_round_trips` below.
         let key = derive_pin_content_key("00112233445566778899aabbccddeeff").unwrap();
         assert_eq!(hex::encode(key), "0fb347626731fa0f1b34ceff29470170c69bc06c6c3940dedcc433f55938080d");
+    }
+
+    /// Made by `project/vetores/lan_session_token.py` (not run by CI); the TruthID app pins the same two.
+    #[test]
+    fn lan_session_token_matches_the_vectors_the_phone_pins() {
+        let wrong: Vec<String> = [
+            ("000102030405060708090a0b0c0d0e0f", "2ad01f1172ac73eb4b207ce7583569ab"),
+            ("abc123", "4753825aed41a7010119ab3055ded774"),
+        ]
+        .iter()
+        .filter(|(session_id, token)| lan_session_token(session_id) != *token)
+        .map(|(session_id, _)| format!("{session_id} -> {}", lan_session_token(session_id)))
+        .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

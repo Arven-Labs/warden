@@ -105,10 +105,11 @@ async fn bind_fake_phone() -> tokio::net::TcpListener {
 /// with the id of that new entry. Returns its task so the caller can stop it (and free the LAN
 /// port) before the next push, otherwise the next sweep could reach this one, which only knows
 /// the previous requester key.
-async fn spawn_fake_phone(requester_pub_hex: String, chain: Chain) -> tokio::task::JoinHandle<()> {
+async fn spawn_fake_phone(session_id: String, requester_pub_hex: String, chain: Chain) -> tokio::task::JoinHandle<()> {
     let chain_for_put = chain.clone();
-    let push_route = put(move |AxumPath(session_id): AxumPath<String>, body: axum::body::Bytes| {
+    let push_route = put(move |AxumPath(_in_url): AxumPath<String>, body: axum::body::Bytes| {
         let chain = chain_for_put.clone();
+        let session_id = session_id.clone();
         async move {
             let content_key = warden_truthid::crypto::derive_pin_content_key(&session_id).unwrap();
             let plaintext = warden_truthid::crypto::decrypt_pin_content(&body, &content_key).unwrap();
@@ -146,7 +147,8 @@ async fn try_send(device: &TestDevice, chain: &Chain) -> anyhow::Result<()> {
     let begin = device.engine.begin_push().unwrap().expect("something to send");
     let qr: serde_json::Value = serde_json::from_str(&begin.pending.qr_payload_json().unwrap()).unwrap();
     let requester_pub_hex = qr["ephemeralPubKey"].as_str().unwrap().to_string();
-    let phone = spawn_fake_phone(requester_pub_hex, chain.clone()).await;
+    let session_id = qr["sessionId"].as_str().unwrap().to_string();
+    let phone = spawn_fake_phone(session_id, requester_pub_hex, chain.clone()).await;
     let result = device.engine.finish_push_with_hosts(begin, vec![Ipv4Addr::LOCALHOST]).await;
     phone.abort();
     let _ = phone.await;

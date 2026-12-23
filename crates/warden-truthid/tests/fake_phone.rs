@@ -34,23 +34,34 @@ async fn bind_fake_phone() -> tokio::net::TcpListener {
 /// then re-encrypts `result_json` with ECIES against the requester's pubkey (read straight out of
 /// the pushed session) and serves it on the next `GET` — mirroring the real phone's single-shot
 /// endpoints and the fact that phase 2 only starts answering once phase 1 has landed.
-async fn spawn_fake_phone(expected_content: &'static [u8], result_json: &'static str) {
+///
+/// `session_id` is what the real phone reads from the QR. Returns what each request had in place of it in the URL, to be
+/// checked after the exchange: an assert in here would only leave the requester waiting.
+async fn spawn_fake_phone(session_id: String, expected_content: &'static [u8], result_json: &'static str) -> Arc<Mutex<Vec<String>>> {
     let pushed: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
+    let in_urls: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
 
     let push_state = pushed.clone();
+    let push_urls = in_urls.clone();
     let push_route = put(
-        move |Path(_session_id): Path<String>, body: axum::body::Bytes| {
+        move |Path(in_url): Path<String>, body: axum::body::Bytes| {
             let push_state = push_state.clone();
+            let push_urls = push_urls.clone();
             async move {
+                push_urls.lock().unwrap().push(in_url);
                 *push_state.lock().unwrap() = Some(body.to_vec());
                 axum::http::StatusCode::OK
             }
         },
     );
 
-    let get_route = get(move |Path(session_id): Path<String>| {
+    let get_urls = in_urls.clone();
+    let get_route = get(move |Path(in_url): Path<String>| {
         let pushed = pushed.clone();
+        let get_urls = get_urls.clone();
+        let session_id = session_id.clone();
         async move {
+            get_urls.lock().unwrap().push(in_url);
             let content_key = crypto::derive_pin_content_key(&session_id).unwrap();
             loop {
                 let maybe_blob = pushed.lock().unwrap().clone();
@@ -83,6 +94,7 @@ async fn spawn_fake_phone(expected_content: &'static [u8], result_json: &'static
     });
     // Give the listener a moment to actually accept before the requester starts sweeping.
     tokio::time::sleep(Duration::from_millis(50)).await;
+    in_urls
 }
 
 static REQUESTER_PUB_HEX: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -97,7 +109,8 @@ async fn pending_pin_completes_a_full_round_trip_against_a_fake_phone() {
     assert_eq!(qr["action"], "truthid-pin");
     *REQUESTER_PUB_HEX.lock().unwrap() = Some(qr["ephemeralPubKey"].as_str().unwrap().to_string());
 
-    spawn_fake_phone(content, result_json).await;
+    let session_id = qr["sessionId"].as_str().unwrap().to_string();
+    let in_urls = spawn_fake_phone(session_id.clone(), content, result_json).await;
 
     let result = pending
         .run_with_hosts(content, vec![Ipv4Addr::LOCALHOST])
@@ -107,4 +120,10 @@ async fn pending_pin_completes_a_full_round_trip_against_a_fake_phone() {
     assert_eq!(result.status, "pinned");
     assert_eq!(result.cid.as_deref(), Some("ar://fake-tx-id"));
     assert_eq!(result.providers_ok.as_deref(), Some(&["arweave".to_string()][..]));
+    // The phase-1 key comes from the session id: it must not be on the wire, in either request.
+    assert_eq!(session_id.len(), 32);
+    let in_urls = in_urls.lock().unwrap().clone();
+    let token = crypto::lan_session_token(&session_id);
+    assert_eq!(in_urls, [token.clone(), token]);
+    assert!(!in_urls.contains(&session_id), "the session id was in a URL");
 }
