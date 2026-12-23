@@ -307,11 +307,19 @@ mod tests {
             let _ = socket.write_all(second.as_bytes()).await;
         });
 
-        assert_not_the_phone(fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await);
+        let started = std::time::Instant::now();
+        let result = fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await;
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(700),
+            "the split body waited for the request deadline instead of crossing the cap: {:?}",
+            started.elapsed()
+        );
+        assert_not_the_phone(result);
     }
 
     #[tokio::test]
     async fn fetch_result_accepts_a_body_at_the_result_cap_and_refuses_one_byte_more() {
+        assert_eq!(MAX_RESULT_BODY_BYTES, 64 * 1024, "the cap is the documented 64 KiB limit");
         let envelope = r#"{"blob":"aGVsbG8="}"#;
         let at_cap = format!("{envelope}{}", " ".repeat(MAX_RESULT_BODY_BYTES - envelope.len()));
         let path = "/session/{id}";
