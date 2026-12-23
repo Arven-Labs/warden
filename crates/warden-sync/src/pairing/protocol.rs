@@ -1,10 +1,18 @@
+//! The wire format and the key schedule of the LAN pairing, v2 (ADR 0006).
+
 use std::time::Duration;
 
+use futures_util::{SinkExt, StreamExt};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
+use spake2::{Ed25519Group, Identity, Password, Spake2};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::WebSocketStream;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -20,9 +28,21 @@ pub const PAIRING_TIMEOUT: Duration = Duration::from_secs(300);
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_LEN: usize = 8;
 
-const PAIRING_HKDF_SALT: &[u8] = b"Warden Pairing";
-const PAIRING_HKDF_INFO: &[u8] = b"pairing-auth-v1";
-const PROOF_CONTEXT: &[u8] = b"warden-pairing-hello";
+pub(crate) const PROTOCOL_VERSION: u8 = 2;
+
+/// The largest frame either side reads: nobody is authenticated when the first ones arrive.
+const MAX_FRAME_BYTES: usize = 16 * 1024;
+
+/// Which side of SPAKE2 each device is. Fixed labels: device names and addresses are not authenticated.
+const ID_JOINER: &[u8] = b"warden-pairing-v2/joiner";
+const ID_HOST: &[u8] = b"warden-pairing-v2/host";
+
+const TRANSCRIPT_LABEL: &[u8] = b"warden-pairing-v2";
+const SESSION_HKDF_SALT: &[u8] = b"Warden Pairing v2";
+
+const V1_HKDF_SALT: &[u8] = b"Warden Pairing";
+const V1_HKDF_INFO: &[u8] = b"pairing-auth-v1";
+const V1_PROOF_CONTEXT: &[u8] = b"warden-pairing-hello";
 
 pub fn generate_pairing_code() -> String {
     let mut bytes = [0u8; CODE_LEN];
@@ -30,26 +50,24 @@ pub fn generate_pairing_code() -> String {
     bytes.iter().map(|b| CODE_ALPHABET[(*b as usize) % CODE_ALPHABET.len()] as char).collect()
 }
 
-/// Trims and uppercases a typed code.
+/// Trims and uppercases a typed code, and refuses anything that is not a whole code: a short one could be guessed by a fake host.
 pub fn normalize_code(code: &str) -> anyhow::Result<String> {
-    Ok(code.trim().to_uppercase())
-}
-
-pub(crate) fn derive_code_key(code: &str) -> anyhow::Result<[u8; 32]> {
     let normalized = code.trim().to_uppercase();
-    let hk = Hkdf::<Sha256>::new(Some(PAIRING_HKDF_SALT), normalized.as_bytes());
-    let mut key = [0u8; 32];
-    hk.expand(PAIRING_HKDF_INFO, &mut key).map_err(|_| anyhow::anyhow!("HKDF expand failed"))?;
-    Ok(key)
+    if normalized.len() != CODE_LEN || !normalized.bytes().all(|b| CODE_ALPHABET.contains(&b)) {
+        anyhow::bail!("enter the full 8-character pairing code");
+    }
+    Ok(normalized)
 }
 
-pub(crate) fn code_proof(code_key: &[u8; 32]) -> String {
-    let mut mac = HmacSha256::new_from_slice(code_key).expect("HMAC accepts a key of any size");
-    mac.update(PROOF_CONTEXT);
-    hex::encode(mac.finalize().into_bytes())
+pub(crate) fn start_joiner(code: &str) -> (Spake2<Ed25519Group>, Vec<u8>) {
+    Spake2::<Ed25519Group>::start_a(&Password::new(code.as_bytes()), &Identity::new(ID_JOINER), &Identity::new(ID_HOST))
 }
 
-/// The keys of one v2 session, one per use.
+pub(crate) fn start_host(code: &str) -> (Spake2<Ed25519Group>, Vec<u8>) {
+    Spake2::<Ed25519Group>::start_b(&Password::new(code.as_bytes()), &Identity::new(ID_JOINER), &Identity::new(ID_HOST))
+}
+
+/// The keys of one v2 session, one per use: what one side sends can never be sent back as the other side's proof.
 pub struct SessionKeys {
     pub host_confirm: [u8; 32],
     pub joiner_confirm: [u8; 32],
@@ -57,45 +75,81 @@ pub struct SessionKeys {
     pub ack: [u8; 32],
 }
 
-pub fn session_keys(_spake_key: &[u8]) -> SessionKeys {
-    SessionKeys { host_confirm: [0; 32], joiner_confirm: [0; 32], key_material: [0; 32], ack: [0; 32] }
+/// SPAKE2 by itself does not say whether the other side knew the code (the two keys are just different), so these keys only
+/// count after their MAC is checked. The crate leaves that confirmation to the caller.
+pub fn session_keys(spake_key: &[u8]) -> SessionKeys {
+    let hk = Hkdf::<Sha256>::new(Some(SESSION_HKDF_SALT), spake_key);
+    let derive = |info: &str| {
+        let mut key = [0u8; 32];
+        hk.expand(info.as_bytes(), &mut key).expect("32 bytes is a valid HKDF-SHA256 length");
+        key
+    };
+    SessionKeys {
+        host_confirm: derive("host-confirm"),
+        joiner_confirm: derive("joiner-confirm"),
+        key_material: derive("key-material"),
+        ack: derive("ack"),
+    }
 }
 
-pub fn transcript(_pake_a: &[u8], _pake_b: &[u8], _joiner_ecies_pub: &str) -> Vec<u8> {
-    Vec::new()
+/// Each field with its length in front, so no two different sets of fields give the same bytes.
+fn length_prefixed(fields: &[&[u8]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for field in fields {
+        out.extend_from_slice(&(field.len() as u32).to_be_bytes());
+        out.extend_from_slice(field);
+    }
+    out
 }
 
-pub fn key_material_input(_transcript: &[u8], _payload: &[u8]) -> Vec<u8> {
-    Vec::new()
+/// What every MAC of a session covers: the version, both SPAKE2 messages and the key the answer is encrypted to.
+pub fn transcript(pake_a: &[u8], pake_b: &[u8], joiner_ecies_pub: &str) -> Vec<u8> {
+    length_prefixed(&[TRANSCRIPT_LABEL, &[PROTOCOL_VERSION], pake_a, pake_b, joiner_ecies_pub.as_bytes()])
 }
 
-pub fn mac(_key: &[u8; 32], _data: &[u8]) -> Vec<u8> {
-    Vec::new()
+pub fn key_material_input(transcript: &[u8], payload: &[u8]) -> Vec<u8> {
+    length_prefixed(&[transcript, payload])
 }
 
-pub fn verify_mac(_key: &[u8; 32], _data: &[u8], _tag: &[u8]) -> bool {
-    false
+fn hmac_of(key: &[u8; 32], data: &[u8]) -> HmacSha256 {
+    let mut hmac = HmacSha256::new_from_slice(key).expect("HMAC accepts a key of any size");
+    hmac.update(data);
+    hmac
+}
+
+pub fn mac(key: &[u8; 32], data: &[u8]) -> Vec<u8> {
+    hmac_of(key, data).finalize().into_bytes().to_vec()
+}
+
+/// Compares in constant time.
+pub fn verify_mac(key: &[u8; 32], data: &[u8], tag: &[u8]) -> bool {
+    hmac_of(key, data).verify_slice(tag).is_ok()
+}
+
+/// Whether `proof` is what a v1 Warden sends for `code`. Only the host uses this, and only to notice that the code went over the
+/// LAN in a form that can be brute-forced: a v1 proof is never accepted.
+pub(crate) fn v1_proof_matches(code: &str, proof: &str) -> bool {
+    let mut key = [0u8; 32];
+    Hkdf::<Sha256>::new(Some(V1_HKDF_SALT), code.as_bytes())
+        .expand(V1_HKDF_INFO, &mut key)
+        .expect("32 bytes is a valid HKDF-SHA256 length");
+    hex::decode(proof).is_ok_and(|tag| verify_mac(&key, V1_PROOF_CONTEXT, &tag))
 }
 
 /// The v2 frames. Every byte string is base64.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PairingMessage {
+    /// From the joiner (the device the code was typed into), first.
     Hello { v: u8, pake_a: String, joiner_ecies_pub: String },
+    /// From the host: its SPAKE2 message and the proof that it knows the code.
     Challenge { v: u8, pake_b: String, host_confirm: String },
+    /// From the joiner: the proof that it knows the code.
     Confirm { joiner_confirm: String },
+    /// From the host — `payload_b64` is `ECIES(joiner_ecies_pub, JSON of KeyMaterialPayload)`, `mac` covers its bytes.
     KeyMaterial { v: u8, payload_b64: String, mac: String },
+    /// From the joiner, once everything checked out. The host only reports success on a valid `ack_mac`.
     Ack { ok: bool, ack_mac: String },
-}
-
-/// The v1 frames.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub(crate) enum V1Message {
-    Hello { v: u8, code_proof: String, joiner_ecies_pub: String, joiner_device_name: String },
-    KeyMaterial { v: u8, payload_b64: String },
-    Error { reason: String },
-    Ack { ok: bool },
 }
 
 /// Deliberately carries no `last_tx_id`: the joining device hasn't actually fetched or applied
@@ -108,6 +162,27 @@ pub(crate) enum V1Message {
 pub struct KeyMaterialPayload {
     pub vault_key_b64: String,
     pub owner_address: Option<String>,
+}
+
+pub(crate) fn websocket_config() -> WebSocketConfig {
+    WebSocketConfig::default().max_message_size(Some(MAX_FRAME_BYTES)).max_frame_size(Some(MAX_FRAME_BYTES))
+}
+
+pub(crate) async fn send<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    message: &PairingMessage,
+) -> anyhow::Result<()> {
+    let json = serde_json::to_string(message)?;
+    ws.send(Message::Text(json.into())).await?;
+    Ok(())
+}
+
+/// The next text frame, or `None` when the peer closes or sends anything else.
+pub(crate) async fn next_text<S: AsyncRead + AsyncWrite + Unpin>(ws: &mut WebSocketStream<S>) -> Option<String> {
+    match ws.next().await {
+        Some(Ok(Message::Text(text))) => Some(text.to_string()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -126,7 +201,9 @@ mod tests {
     /// The v1 proof the host only recognises, against `project/vetores/pairing_v2.py`.
     #[test]
     fn the_v1_proof_matches_the_independent_vector() {
-        let key = derive_code_key(" abcd2345 ").unwrap();
-        assert_eq!(code_proof(&key), "a02ff217ba18c8ac1a853d96f68abc4e80ee11b7094a5b7f4a690ac341abba26");
+        let proof = "a02ff217ba18c8ac1a853d96f68abc4e80ee11b7094a5b7f4a690ac341abba26";
+        assert!(v1_proof_matches("ABCD2345", proof));
+        assert!(!v1_proof_matches("ABCD2346", proof));
+        assert!(!v1_proof_matches("ABCD2345", &proof[..62]));
     }
 }
