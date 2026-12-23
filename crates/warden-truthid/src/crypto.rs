@@ -26,7 +26,7 @@ pub fn derive_pin_content_key(session_id_hex: &str) -> anyhow::Result<[u8; 32]> 
     Ok(key)
 }
 
-const LAN_TOKEN_HKDF_SALT: &[u8] = b"TruthID LAN";
+const LAN_TOKEN_HKDF_SALT: &[u8] = b"TruthID Lan";
 const LAN_TOKEN_HKDF_INFO: &[u8] = b"path-v1";
 
 /// What the LAN URL carries in place of the session id, which the phase-1 content key is derived from and so must never
