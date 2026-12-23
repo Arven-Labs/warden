@@ -28,8 +28,15 @@ pub fn candidate_hosts() -> anyhow::Result<Vec<Ipv4Addr>> {
     Ok(hosts)
 }
 
+/// Direct LAN probes only: a redirect from whoever answered must not make the client replay the
+/// body or the session code to another address, and the machine's proxy must not see either
+/// (same rule as the pairing hub client in `warden-sync`).
 fn client() -> anyhow::Result<reqwest::Client> {
-    Ok(reqwest::Client::builder().timeout(PROBE_TIMEOUT).build()?)
+    Ok(reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .timeout(PROBE_TIMEOUT)
+        .build()?)
 }
 
 /// Phase 1: `PUT http://{host}:{port}/session/{lan_session_token(session_id)}/content`, raw bytes as the body — no
@@ -196,5 +203,68 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result, None);
+    }
+
+    async fn spawn_redirect_pair() -> (
+        u16,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
+        let followed: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let followed_clone = followed.clone();
+        let target = Router::new().fallback(
+            move |method: axum::http::Method, uri: axum::http::Uri| {
+                let followed = followed_clone.clone();
+                async move {
+                    followed.lock().unwrap().push(format!("{method} {uri}"));
+                    (axum::http::StatusCode::OK, r#"{"blob":"aGVsbG8="}"#)
+                }
+            },
+        );
+        let target_port = spawn_test_server(target).await;
+
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let seen_clone = seen.clone();
+        let redirecting = Router::new().fallback(move |uri: axum::http::Uri| {
+            seen_clone.lock().unwrap().push(uri.path().to_string());
+            let location = format!("http://127.0.0.1:{target_port}{}", uri.path());
+            async move {
+                axum::response::Response::builder()
+                    .status(axum::http::StatusCode::TEMPORARY_REDIRECT)
+                    .header(axum::http::header::LOCATION, location)
+                    .body(axum::body::Body::empty())
+                    .unwrap()
+            }
+        });
+        let port = spawn_test_server(redirecting).await;
+        (port, seen, followed)
+    }
+
+    /// A responder that answers with a redirect must not make the client replay the request — or
+    /// the session code in its path — to the redirect target.
+    #[tokio::test]
+    async fn a_redirect_is_not_followed_for_push() {
+        let (port, seen, followed) = spawn_redirect_pair().await;
+
+        let delivered = push_content(Ipv4Addr::LOCALHOST, port, "abc123", b"hello").await.unwrap();
+
+        assert!(!delivered, "push reported success through a redirect");
+        assert_eq!(*seen.lock().unwrap(), ["/session/4753825aed41a7010119ab3055ded774/content"]);
+        let followed = followed.lock().unwrap();
+        assert!(followed.is_empty(), "the redirect target received: {followed:?}");
+    }
+
+    /// The fetch half: a redirect must not make the client ask the target for the result, nor put
+    /// the session code in that request's path.
+    #[tokio::test]
+    async fn a_redirect_is_not_followed_for_fetch() {
+        let (port, seen, followed) = spawn_redirect_pair().await;
+
+        let result = fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await.unwrap();
+
+        assert_eq!(result, None, "fetch returned a body through a redirect");
+        assert_eq!(*seen.lock().unwrap(), ["/session/4753825aed41a7010119ab3055ded774"]);
+        let followed = followed.lock().unwrap();
+        assert!(followed.is_empty(), "the redirect target received: {followed:?}");
     }
 }
