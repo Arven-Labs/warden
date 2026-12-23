@@ -110,7 +110,8 @@ impl PairingHost {
                 },
                 accepted = listener.accept(), if connections.len() < limits.max_connections => match accepted {
                     Ok((stream, _peer)) => {
-                        let limit = limits.connection_timeout.min(deadline.saturating_duration_since(Instant::now()));
+                        // Past the session's deadline the set is dropped, which ends the connection too.
+                        let limit = limits.connection_timeout;
                         let session = Arc::clone(&session);
                         connections.spawn(async move {
                             match tokio::time::timeout(limit, serve(stream, &session)).await {
@@ -210,4 +211,52 @@ async fn serve(stream: TcpStream, session: &Session) -> anyhow::Result<Served> {
         return Ok(Served::Dropped);
     }
     Ok(Served::Paired)
+}
+
+#[cfg(test)]
+mod tests {
+    use warden_truthid::crypto::generate_ecies_keypair;
+
+    use super::super::protocol::start_joiner;
+    use super::*;
+
+    /// The window between an outdated Warden exposing the code and `wait_for_join` ending the session: an exchange already
+    /// past the confirm must not get the key. `false` is the control.
+    #[tokio::test]
+    async fn no_key_leaves_once_the_code_is_burned() {
+        let mut replies = Vec::new();
+        for burned in [false, true] {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let session = Session {
+                code: "ABCD2345".to_string(),
+                key_material: KeyMaterialPayload { vault_key_b64: BASE64.encode([7u8; 32]), owner_address: None },
+                burned: Mutex::new(burned),
+            };
+            let joiner = async move {
+                let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{address}")).await.unwrap();
+                let ecies = generate_ecies_keypair();
+                let (state, pake_a) = start_joiner("ABCD2345");
+                let hello = PairingMessage::Hello {
+                    v: PROTOCOL_VERSION,
+                    pake_a: BASE64.encode(&pake_a),
+                    joiner_ecies_pub: ecies.public_hex.clone(),
+                };
+                send(&mut ws, &hello).await.unwrap();
+                let challenge = next_text(&mut ws).await.expect("no challenge");
+                let Ok(PairingMessage::Challenge { pake_b, .. }) = serde_json::from_str(&challenge) else {
+                    panic!("premise: not a challenge: {challenge}");
+                };
+                let pake_b = BASE64.decode(pake_b).unwrap();
+                let keys = session_keys(&state.finish(&pake_b).unwrap());
+                let confirm = mac(&keys.joiner_confirm, &transcript(&pake_a, &pake_b, &ecies.public_hex));
+                send(&mut ws, &PairingMessage::Confirm { joiner_confirm: BASE64.encode(confirm) }).await.unwrap();
+                next_text(&mut ws).await.map(|reply| reply.contains("keyMaterial"))
+            };
+            let host = async { serve(listener.accept().await.unwrap().0, &session).await };
+            let (_, reply) = tokio::join!(host, joiner);
+            replies.push(reply);
+        }
+        assert_eq!(replies, [Some(true), None], "what the joiner got with the code intact and burned");
+    }
 }

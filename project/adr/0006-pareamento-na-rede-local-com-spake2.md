@@ -28,11 +28,14 @@ O código é a senha de um PAKE (SPAKE2, crate `spake2` 0.4.0): nada que passa p
 
 ## Consequências e limites
 - Um Warden com o protocolo novo não pareia com um antigo, em nenhum dos dois sentidos. O antigo continua vulnerável ao host falso até ser atualizado.
-- O alarme do aparelho antigo só dispara se o `Hello` dele chegar ao host (mesma rede, vaga livre). Se não chegar, quem escutou ainda pode quebrar o código enquanto o host o mostra.
+- O alarme do aparelho antigo só dispara se o `Hello` dele chegar ao host, e **um atacante ativo pode impedir que chegue**: a varredura antiga para na primeira resposta `keyMaterial` (e aborta numa resposta malformada), então quem responde antes do host recebe a prova e encerra a varredura. Ele pode então quebrar o código enquanto o host o mostra e entrar pelo protocolo novo. Vale só enquanto houver aparelho desatualizado em uso (achado do `security-auditor` no warden#802; o encadeamento não foi executado). **Em aberto, decisão do dono:** código mais longo ou aceitar.
 - Quem está na rede ainda pode ocupar as 16 vagas: nega o serviço, não leva a chave.
 - `spake2` 0.4.0 não tem auditoria independente e **não é** a RFC 9382: o transcript interno é o do python-spake2, M e N são outros e não há checagem de subgrupo nem multiplicação pelo cofator (pela análise do `security-auditor`, isso não dá mais de uma tentativa por troca). Os segredos não são apagados da memória.
 - `curve25519-dalek` 4.x, que o crate exige, tem o aviso RUSTSEC-2026-0620 sem correção nessa linha (correção só na 5). Segundo o `security-auditor`, o código afetado (AVX-512) só compila com rustc nightly, que o repo não usa. Um `cargo audit` vai acusá-lo. **Aceito pelo dono.** Rever quando houver `spake2` sobre o dalek 5.
 - Um `Ack` perdido deixa o aparelho novo pareado e o host mostrando o tempo esgotado (como antes).
+- O `Ack` sai antes de o aparelho novo gravar a chave: se a gravação for recusada ou falhar, o host já disse que pareou (como antes).
+- O prazo de 300 s de quem entra só é conferido entre uma varredura e outra: máquinas que atendem e ficam mudas alongam a varredura, e o erro pode sair depois do prazo (demora, sem vazamento).
+- No desktop e no celular, depois da falha o botão de mostrar o código não volta sem sair da tela, e o código queimado continua exibido. **Em aberto, decisão do dono.**
 
 ## O que foi verificado
 Vetor independente do transcript, das chaves e dos MACs em `project/vetores/pairing_v2.py` (o CI não o roda; o SPAKE2 em si não é refeito lá). Não testado com dois aparelhos.

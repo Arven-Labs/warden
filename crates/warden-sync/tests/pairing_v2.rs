@@ -152,6 +152,10 @@ enum Script {
     NoCode,
     ConfirmAsMac,
     ShortKey,
+    /// Upgrades the connection, reads the hello and says nothing.
+    Mute,
+    /// Proves the code and then never sends the key.
+    MuteAfterConfirm,
 }
 
 /// How far the joiner went with a fake host.
@@ -190,6 +194,9 @@ async fn serve_fake(stream: TcpStream, script: Script, code: String, seen: Arc<S
         return None;
     }
     seen.hellos.fetch_add(1, Ordering::SeqCst);
+    if script == Script::Mute {
+        std::future::pending::<()>().await;
+    }
 
     if script == Script::SkipChallenge {
         let payload = rogue_payload(&joiner_pub, &ROGUE_KEY);
@@ -221,6 +228,9 @@ async fn serve_fake(stream: TcpStream, script: Script, code: String, seen: Arc<S
             return None;
         }
         seen.confirms.fetch_add(1, Ordering::SeqCst);
+        if script == Script::MuteAfterConfirm {
+            std::future::pending::<()>().await;
+        }
         let key: &[u8] = if script == Script::ShortKey { &ROGUE_KEY[..16] } else { &ROGUE_KEY };
         let payload = rogue_payload(&joiner_pub, key);
         let tag = if script == Script::ConfirmAsMac {
@@ -427,7 +437,8 @@ async fn a_host_that_does_not_prove_the_code_is_refused() {
         let (address, seen) = fake_host(script, "ABCD2345").await;
         let joined = join_with_addresses("ABCD2345", vec![address], quick()).await;
         let (hellos, confirms) = (seen.hellos.load(Ordering::SeqCst), seen.confirms.load(Ordering::SeqCst));
-        if joined.is_ok() || hellos == 0 || confirms != 0 {
+        // Two hellos and the sweep's own timeout: a bad host did not abort the sweep.
+        if outcome(&joined) != JOINER_TIMEOUT || hellos < 2 || confirms != 0 {
             wrong.push(format!("{script:?}: {}, hellos {hellos}, confirms {confirms}", outcome(&joined)));
         }
     }
@@ -441,7 +452,7 @@ async fn key_material_that_does_not_check_out_is_neither_adopted_nor_acknowledge
         let (address, seen) = fake_host(script, "ABCD2345").await;
         let joined = join_with_addresses("ABCD2345", vec![address], quick()).await;
         let (sent, acks) = (seen.key_materials.load(Ordering::SeqCst), seen.acks.load(Ordering::SeqCst));
-        if joined.is_ok() || sent == 0 || acks != 0 {
+        if outcome(&joined) != JOINER_TIMEOUT || sent < 2 || acks != 0 {
             wrong.push(format!("{script:?}: {}, key material sent {sent}, acks {acks}", outcome(&joined)));
         }
     }
@@ -458,7 +469,7 @@ async fn a_frame_changed_on_the_way_breaks_the_exchange() {
         let tampered = relayed.tampered.load(Ordering::SeqCst);
         let sent = relayed.key_materials.load(Ordering::SeqCst);
         let early = tamper != Tamper::Payload && sent != 0;
-        if joined.is_ok() || tampered == 0 || early || host.task.is_finished() {
+        if outcome(&joined) != JOINER_TIMEOUT || tampered < 2 || early || host.task.is_finished() {
             wrong.push(format!(
                 "{tamper:?}: {}, tampered {tampered}, key material sent {sent}, host finished {}",
                 outcome(&joined),
@@ -568,6 +579,74 @@ async fn a_dripping_connection_is_cut_at_the_total_time() {
     assert!(matches!(closed, Ok(Ok(0)) | Ok(Err(_))), "still open after {:?}: {closed:?}", started.elapsed());
     drip.abort();
     host.task.abort();
+}
+
+/// The connections above never finish the upgrade; this one does, and then says nothing.
+#[tokio::test]
+async fn a_silent_peer_after_the_upgrade_loses_its_slot() {
+    let limits = HostLimits { connection_timeout: Duration::from_millis(500), max_connections: 1, ..HostLimits::default() };
+    let host = start_host(limits).await;
+    let _silent = connect(host.address).await;
+    pairs_within(host, Duration::from_secs(20)).await;
+}
+
+/// Handshake, hello and confirm each come well inside the limit; their sum does not.
+#[tokio::test]
+async fn the_connection_limit_is_for_the_whole_exchange_not_for_each_step() {
+    let step = Duration::from_millis(1200);
+    let limits = HostLimits { connection_timeout: Duration::from_secs(3), ..HostLimits::default() };
+    let host = start_host(limits).await;
+    let tcp = TcpStream::connect(host.address).await.unwrap();
+    tokio::time::sleep(step).await;
+    let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://{}", host.address), tcp).await.unwrap();
+
+    tokio::time::sleep(step).await;
+    let (state, pake_a) = start_a(&host.code);
+    let joiner = generate_ecies_keypair().public_hex;
+    send_json(&mut ws, &json!({"type": "hello", "v": 2, "pakeA": BASE64.encode(&pake_a), "joinerEciesPub": joiner})).await;
+    let challenge = recv_json(&mut ws).await;
+    assert_eq!(kind(&challenge), "challenge", "premise: each step is inside the limit");
+
+    tokio::time::sleep(step).await;
+    let pake_b = bytes(&challenge.unwrap()["pakeB"]);
+    let keys = session_keys(&state.finish(&pake_b).unwrap());
+    let confirm = mac(&keys.joiner_confirm, &transcript(&pake_a, &pake_b, &joiner));
+    send_json(&mut ws, &json!({"type": "confirm", "joinerConfirm": BASE64.encode(confirm)})).await;
+    assert_eq!(kind(&recv_json(&mut ws).await), "nothing");
+    host.task.abort();
+}
+
+#[tokio::test]
+async fn a_connection_above_the_cap_is_not_served() {
+    let mut served = Vec::new();
+    for max_connections in [1, 2] {
+        let limits = HostLimits { connection_timeout: Duration::from_secs(60), max_connections, ..HostLimits::default() };
+        let host = start_host(limits).await;
+        let _mute = mute(host.address, 1).await;
+        let second = tokio_tungstenite::connect_async(format!("ws://{}", host.address));
+        served.push(tokio::time::timeout(Duration::from_secs(2), second).await.is_ok_and(|upgraded| upgraded.is_ok()));
+        host.task.abort();
+    }
+    assert_eq!(served, [false, true], "the second connection, with room for 1 and for 2");
+}
+
+#[tokio::test]
+async fn a_host_that_goes_silent_does_not_hold_the_joiner() {
+    let mut wrong = Vec::new();
+    for script in [Script::Mute, Script::MuteAfterConfirm] {
+        let (address, seen) = fake_host(script, "ABCD2345").await;
+        let attempt = join_with_addresses("ABCD2345", vec![address], quick());
+        let got = match tokio::time::timeout(Duration::from_secs(10), attempt).await {
+            Ok(joined) => outcome(&joined),
+            Err(_) => "still waiting after 10 s".to_string(),
+        };
+        let (hellos, confirms) = (seen.hellos.load(Ordering::SeqCst), seen.confirms.load(Ordering::SeqCst));
+        let reached = if script == Script::Mute { hellos } else { confirms };
+        if got != JOINER_TIMEOUT || reached == 0 {
+            wrong.push(format!("{script:?}: {got}, hellos {hellos}, confirms {confirms}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[tokio::test]
