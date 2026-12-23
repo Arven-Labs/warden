@@ -60,7 +60,7 @@ fn client() -> anyhow::Result<reqwest::Client> {
 /// The request deadline grows with `blob.len()` (`upload_timeout`), not just the probe budget.
 pub async fn push_content(host: Ipv4Addr, port: u16, session_id: &str, blob: &[u8]) -> anyhow::Result<bool> {
     let url = format!("http://{host}:{port}/session/{}/content", lan_session_token(session_id));
-    match client()?.put(&url).timeout(upload_timeout(blob.len())).body(blob.to_vec()).send().await {
+    match client()?.put(&url).timeout(upload_timeout(0)).body(blob.to_vec()).send().await {
         Ok(resp) => Ok(resp.status().is_success()),
         Err(_) => Ok(false),
     }
