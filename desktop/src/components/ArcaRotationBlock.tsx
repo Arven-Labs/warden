@@ -12,9 +12,11 @@ type Outcome = { ok: true; text: string } | { ok: false; text: string } | null;
  * state and nowhere else (no storage, no log): it is dropped when the person confirms, cancels, or leaves the screen. A rotation sends
  * nothing by itself, so after it worked this runs the normal sync with the chosen hub. `onChanged` is called when a confirmation ends
  * (with success or not) and after a cancel: those are the moments the backend's "left half done" state can change, and the section
- * that owns the status asks for it again (see `rotationHalfDoneShown`). `halfDone` is that same test, and only the first step uses it: it
+ * that owns the status asks for it again (see `rotationHalfDoneShown`). `onRotated` is called right after a confirmation succeeds: the
+ * new local epoch can make the pending epoch list stale even with no hub to sync. `onSynced` is called after the sync that sends the
+ * new epoch, whichever way it ends: the section asks the loop and the pending epochs again. `halfDone` is that same test, and only the first step uses it: it
  * adds the Cancel button there, since the other two steps already have one. */
-function ArcaRotationBlock({ hubId, halfDone, onChanged }: { hubId: string; halfDone: boolean; onChanged: () => void }) {
+function ArcaRotationBlock({ hubId, halfDone, onChanged, onRotated, onSynced }: { hubId: string; halfDone: boolean; onChanged: () => void; onRotated: () => void; onSynced: () => void }) {
   const [step, setStep] = useState<Step>({ kind: "idle" });
   const [typed, setTyped] = useState<string[]>([]);
   const [phrase, setPhrase] = useState("");
@@ -119,6 +121,8 @@ function ArcaRotationBlock({ hubId, halfDone, onChanged }: { hubId: string; half
     reset();
     // A success ended the half-done state; this is before the sync below, which can take a while.
     onChanged();
+    // The confirmation already wrote the new local epoch: the pending list can be stale before (or without) the sync.
+    onRotated();
     if (hubId === "") {
       setOutcome({ ok: true, text: t("arca.rotationDoneNoHub") });
     } else {
@@ -129,6 +133,8 @@ function ArcaRotationBlock({ hubId, halfDone, onChanged }: { hubId: string; half
       } catch (e) {
         setOutcome({ ok: false, text: t("arca.rotationDoneNotSent", { message: String(e) }) });
       }
+      // The sync changed what the section reads (the loop's last cycle, the pending epochs, the lists that come with the loop's report): ask again.
+      onSynced();
     }
     busyRef.current = false;
     setBusy(false);

@@ -6,7 +6,7 @@
 
 ---
 
-### 2026-12-23 (2) — P226: o pareamento na rede local exige o código dos dois lados (warden#802, este PR)
+### 2026-12-23 (3) — P226: o pareamento na rede local exige o código dos dois lados (warden#802, este PR)
 
 - **Pedido**: retomada da sessão que morreu planejando o P226. Plano aprovado pelo dono em 2026-12-23 (confirmação §4: criptografia e dependência nova), com as decisões: spake2 0.4.0 com confirmação de chave própria, aceito o RUSTSEC-2026-0620; prazo por conexão neste PR; Warden antigo com o código certo encerra a sessão; o núcleo exige o código inteiro; os dois timeouts citam a versão.
 - **Feito**: protocolo v2 (ADR 0006). Vetor em `project/vetores/pairing_v2.py` (o CI não o roda). `Cargo.lock`: só `spake2`, `curve25519-dalek` 4.1.3, `curve25519-dalek-derive` e `fiat-crypto`.
@@ -23,6 +23,18 @@
 - **Sem teste**: a ligação da tela do celular com a ponte (`sync_screen.dart`) e o texto do campo do celular.
 - **Não verificado**: dois aparelhos reais, armv7, custo do SPAKE2 no celular; `Ack{ok:false}` e versão errada no `Challenge` e no `KeyMaterial` sem teste.
 - **Produto da vez**: não conta para o marco (anchor).
+
+### 2026-12-23 (2) — P224 (16): a sincronização da rotação avisa as duas seções (warden#845, este PR)
+
+- **Pedido**: "bora continuar" (escolhi entre os próximos o P224 (16), sem decisão de texto; o P226 está na outra sessão).
+- **Feito**: `ArcaRotationBlock.tsx` ganhou `onRotated` (no sucesso do confirm, antes da sync, inclusive sem hub) e `onSynced` (depois do `arca_sync_run`, no sucesso, `cycleSkipped` ou erro). `ArcaModeSection.tsx` passa `refreshEpochs` como `onRotated` e `noteManualSync` como `onSynced`; `noteManualSync` (extraído do `Sync now`) avança `manualAt` monotônico (`Math.max(Date.now(), at + 1)`) e chama `refreshLoop()`. O efeito de `manualAt` relê `arca_epochs_pending` e emite `arca-epochs-loaded` para o pareamento; `refreshLoop` relê o laço e as listas. Só desktop, sem texto novo; não §4.
+- **Rodada vermelha**: `Desktop E2E` `51382699993` (`2c3517d`): os 2 testes iniciais caíram por timeout nas asserções previstas (`a rotation's sync asks the loop again and replaces the old warning` e `...asks the pending epochs again...`, esperando o aviso do loop e `Newer key found` saírem). Depois da 1ª revisão os testes mudaram (5 testes novos de rotação — aviso antigo, laço parado, épocas depois da sync, confirm com hub antes da sync e confirm sem hub — e o teste de sync que falha foi ampliado): **a versão final não teve rodada vermelha medida**; a prova são as mutações.
+- **Revisão**: `adversarial-reviewer` (diff e delta; na 1ª rodada achou 3 importantes em testes/contrato: mock do loop infiel ao backend, ordem pós-sync não presa, confirm sem hub não avisava; `PRONTO` no delta) e `security-auditor` (diff e delta, fora do §4, sem achado); relatórios literais em `/tmp/opencode/warden-p224-16/`. Aplicadas as sugestões de `manualAt` monotônico e `noteManualSync` único; a corrida antiga de `refreshEpochs` (respostas fora de ordem) segue como limite não verificado.
+- **CI**: `69c5ad2` verde em `Desktop E2E` (`51405761201`) e `CI` (`51405761225`); o commit do registro é o head final, com o CI lido no PR.
+- **Mutações** (6 válidas, base `69c5ad2`, PRs `#849`–`#852` e `#853`–`#855`, fechados): M1 `onRotated` vira no-op → `#21` e `#22` (`51412523204`); M2 `onSynced` vira no-op → `#15`, `#18`, `#19` e `#20` (`51412543902`); M3 sem `refreshLoop()` → `#19` (`51408621802`); M4 `setManualAt` vira `at => at` → `#15`, `#18`, `#20` e 3 testes existentes de `Sync now` (`#9`, `#10`, `#11`; `51412563925`); M5 `onSynced` só no sucesso → `#15` (`51408665613`); M6 `onRotated` só sem hub → `#21` (`51408686272`). As 3 primeiras formas (`#847`, `#848`, `#850`) caíram no `tsc` (`TS6133`) e foram refeitas.
+- **Não verificado**: app Tauri real, trava real e dois aparelhos (P224 (17) segue); `manualAt` monotônico sem teste de dois syncs no mesmo ms; corrida de respostas atrasadas em `refreshEpochs` (anterior ao PR).
+- **Produto da vez**: não conta para o marco (anchor).
+- **Próximo**: P224 (2)–(15) e (17); P227 (1) e (3)–(6); P226 na outra sessão (#802).
 
 ### 2026-12-23 (1) — P227 (2): o cliente da LAN não segue redirect nem usa proxy (warden#803, este PR)
 
