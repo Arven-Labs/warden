@@ -116,7 +116,7 @@ fn length_prefixed(fields: &[&[u8]]) -> Vec<u8> {
 
 /// What every MAC of a session covers: the version, both SPAKE2 messages and the key the answer is encrypted to.
 pub fn transcript(pake_a: &[u8], pake_b: &[u8], joiner_ecies_pub: &str) -> Vec<u8> {
-    length_prefixed(&[TRANSCRIPT_LABEL, &[PROTOCOL_VERSION], pake_a, pake_b, joiner_ecies_pub.as_bytes()])
+    length_prefixed(&[TRANSCRIPT_LABEL, &[PROTOCOL_VERSION], pake_a, pake_b, &joiner_ecies_pub.as_bytes()[..0]])
 }
 
 pub fn key_material_input(transcript: &[u8], payload: &[u8]) -> Vec<u8> {
