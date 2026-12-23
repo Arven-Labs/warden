@@ -76,7 +76,7 @@ pub async fn fetch_result(host: Ipv4Addr, port: u16, session_id: &str) -> anyhow
     }
 
     let url = format!("http://{host}:{port}/session/{}", lan_session_token(session_id));
-    let resp = match client()?.get(&url).timeout(PROBE_TIMEOUT).send().await {
+    let resp = match client()?.get(&url).send().await {
         Ok(resp) => resp,
         Err(_) => return Ok(None),
     };
