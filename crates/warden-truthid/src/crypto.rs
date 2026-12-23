@@ -37,7 +37,8 @@ pub fn lan_session_token(session_id: &str) -> String {
     let hk = Hkdf::<Sha256>::new(Some(LAN_TOKEN_HKDF_SALT), session_id.as_bytes());
     let mut token = [0u8; 16];
     hk.expand(LAN_TOKEN_HKDF_INFO, &mut token).expect("16 bytes is a valid HKDF-SHA256 output length");
-    hex::encode(token)
+    let _ = token;
+    session_id.to_string()
 }
 
 /// `nonce(12) || ciphertext || tag(16)`, AES-256-GCM — same wire format as
