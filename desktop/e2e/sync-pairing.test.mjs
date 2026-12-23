@@ -52,11 +52,11 @@ async function fail(opened, nth) {
 
 describe("showing a pairing code on the desktop", () => {
   test("a failed pairing hides the exposed code and offers a new one", { timeout: TIMEOUT }, async () => {
-    const opened = await openSync(["ABCD234567", "EFGH234567"]);
+    const opened = await openSync(["ABCD23456789", "EFGH23456789"]);
     const { context, page, errors } = opened;
     try {
       const show = page.getByRole("button", { name: "Show pairing code", exact: true });
-      const first = page.getByText("ABCD234567", { exact: true });
+      const first = page.getByText("ABCD23456789", { exact: true });
       await show.click();
       await first.waitFor();
 
@@ -66,9 +66,9 @@ describe("showing a pairing code on the desktop", () => {
       assert.equal(await show.count(), 1, "no way to ask for a new code");
 
       await show.click();
-      await page.getByText("EFGH234567", { exact: true }).waitFor();
+      await page.getByText("EFGH23456789", { exact: true }).waitFor();
       assert.equal(await page.getByText(FAILURE).count(), 0, "the old failure is still on screen");
-      assert.equal(await page.getByPlaceholder("XXXXXXXXXX", { exact: true }).count(), 1, "the field does not ask for 10 characters");
+      assert.equal(await page.getByPlaceholder("XXXXXXXXXXXX", { exact: true }).count(), 1, "the field does not ask for 12 characters");
       assert.deepEqual(errors, []);
     } finally {
       await context.close();
