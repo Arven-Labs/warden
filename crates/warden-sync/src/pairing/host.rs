@@ -108,7 +108,7 @@ impl PairingHost {
                     Ok(Served::CodeExposed) => anyhow::bail!(CODE_EXPOSED),
                     Ok(Served::Dropped) | Err(_) => {}
                 },
-                accepted = listener.accept(), if connections.len() < limits.max_connections => match accepted {
+                accepted = listener.accept(), if connections.len() < limits.max_connections.min(1) => match accepted {
                     Ok((stream, _peer)) => {
                         // Past the session's deadline the set is dropped, which ends the connection too.
                         let limit = limits.connection_timeout;
