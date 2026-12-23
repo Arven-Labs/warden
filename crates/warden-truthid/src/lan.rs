@@ -28,8 +28,15 @@ pub fn candidate_hosts() -> anyhow::Result<Vec<Ipv4Addr>> {
     Ok(hosts)
 }
 
+/// Direct LAN probes only: a redirect from whoever answered must not make the client replay the
+/// body or the session code to another address, and the machine's proxy must not see either
+/// (same rule as the pairing hub client in `warden-sync`).
 fn client() -> anyhow::Result<reqwest::Client> {
-    Ok(reqwest::Client::builder().timeout(PROBE_TIMEOUT).build()?)
+    Ok(reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .timeout(PROBE_TIMEOUT)
+        .build()?)
 }
 
 /// Phase 1: `PUT http://{host}:{port}/session/{lan_session_token(session_id)}/content`, raw bytes as the body — no
