@@ -109,7 +109,7 @@ async fn try_join_one(address: SocketAddr, code: String, reply_timeout: Duration
         return None;
     };
     let encrypted = BASE64.decode(payload_b64).ok()?;
-    if !verify_mac(&keys.key_material, &key_material_input(&transcript, &encrypted), &BASE64.decode(tag).ok()?) {
+    if !verify_mac(&keys.ack, &key_material_input(&transcript, &encrypted), &BASE64.decode(tag).ok()?) {
         return None;
     }
     let payload: KeyMaterialPayload = serde_json::from_slice(&ecies_decrypt(&encrypted, &ecies.secret).ok()?).ok()?;
