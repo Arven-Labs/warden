@@ -1,6 +1,8 @@
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
+use crate::crypto::lan_session_token;
+
 const PROBE_TIMEOUT: Duration = Duration::from_millis(800);
 
 /// Every host on the /24 of every local, non-loopback IPv4 interface — mirrors the sweep space
@@ -30,28 +32,29 @@ fn client() -> anyhow::Result<reqwest::Client> {
     Ok(reqwest::Client::builder().timeout(PROBE_TIMEOUT).build()?)
 }
 
-/// Phase 1: `PUT http://{host}:{port}/session/{session_id}/content`, raw bytes as the body — no
+/// Phase 1: `PUT http://{host}:{port}/session/{lan_session_token(session_id)}/content`, raw bytes as the body — no
 /// JSON envelope, matching `lan_sweep_client.dart::putSessionContent`. `Ok(true)` means some
 /// phone answered 200 (content delivered); `Ok(false)` means this host:port didn't answer (not
-/// necessarily an error — the phone may just not be up yet, or not be this host at all).
+/// necessarily an error — the phone may just not be up yet, or not be this host at all). A 404 (a phone whose app predates
+/// the code) or any other failure is never retried with the session id: that would hand it to whoever answers.
 pub async fn push_content(host: Ipv4Addr, port: u16, session_id: &str, blob: &[u8]) -> anyhow::Result<bool> {
-    let url = format!("http://{host}:{port}/session/{session_id}/content");
+    let url = format!("http://{host}:{port}/session/{}/content", lan_session_token(session_id));
     match client()?.put(&url).body(blob.to_vec()).send().await {
         Ok(resp) => Ok(resp.status().is_success()),
         Err(_) => Ok(false),
     }
 }
 
-/// Phase 2: `GET http://{host}:{port}/session/{session_id}`, expects `200 {"blob": "<base64>"}`,
+/// Phase 2: `GET http://{host}:{port}/session/{lan_session_token(session_id)}`, expects `200 {"blob": "<base64>"}`,
 /// matching `lan_sweep_client.dart::fetchSessionBlob`. `Ok(None)` means this host:port has no
-/// result yet (or isn't the phone) — not necessarily an error.
+/// result yet (or isn't the phone) — not necessarily an error. As in [`push_content`], nothing is retried with the session id.
 pub async fn fetch_result(host: Ipv4Addr, port: u16, session_id: &str) -> anyhow::Result<Option<Vec<u8>>> {
     #[derive(serde::Deserialize)]
     struct Envelope {
         blob: String,
     }
 
-    let url = format!("http://{host}:{port}/session/{session_id}");
+    let url = format!("http://{host}:{port}/session/{}", lan_session_token(session_id));
     let resp = match client()?.get(&url).send().await {
         Ok(resp) => resp,
         Err(_) => return Ok(None),
@@ -91,14 +94,14 @@ mod tests {
     async fn push_content_delivers_the_raw_body() {
         use std::sync::{Arc, Mutex};
 
-        let received: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
+        let received: Arc<Mutex<Option<(String, Vec<u8>)>>> = Arc::new(Mutex::new(None));
         let received_clone = received.clone();
         let router = Router::new().route(
             "/session/{id}/content",
-            put(move |body: axum::body::Bytes| {
+            put(move |uri: axum::http::Uri, body: axum::body::Bytes| {
                 let received = received_clone.clone();
                 async move {
-                    *received.lock().unwrap() = Some(body.to_vec());
+                    *received.lock().unwrap() = Some((uri.path().to_string(), body.to_vec()));
                     axum::http::StatusCode::OK
                 }
             }),
@@ -109,14 +112,20 @@ mod tests {
             .await
             .unwrap();
         assert!(ok);
-        assert_eq!(received.lock().unwrap().as_deref(), Some(&b"hello"[..]));
+        let expected = ("/session/4753825aed41a7010119ab3055ded774/content".to_string(), b"hello".to_vec());
+        assert_eq!(*received.lock().unwrap(), Some(expected));
     }
 
     #[tokio::test]
     async fn fetch_result_decodes_the_base64_envelope() {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let asked_clone = asked.clone();
         let router = Router::new().route(
             "/session/{id}",
-            get(|| async { r#"{"blob":"aGVsbG8="}"# }),
+            get(move |uri: axum::http::Uri| {
+                asked_clone.lock().unwrap().push(uri.path().to_string());
+                async { r#"{"blob":"aGVsbG8="}"# }
+            }),
         );
         let port = spawn_test_server(router).await;
 
@@ -124,6 +133,61 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result, Some(b"hello".to_vec()));
+        assert_eq!(*asked.lock().unwrap(), ["/session/4753825aed41a7010119ab3055ded774"]);
+    }
+
+    /// A phone whose app is too old for the code answers 404 to everything: the paths it was asked.
+    async fn spawn_old_phone() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let asked_clone = asked.clone();
+        let router = Router::new().fallback(move |uri: axum::http::Uri| {
+            asked_clone.lock().unwrap().push(uri.path().to_string());
+            async { axum::http::StatusCode::NOT_FOUND }
+        });
+        (spawn_test_server(router).await, asked)
+    }
+
+    #[tokio::test]
+    async fn an_old_phone_is_never_offered_the_session_id_with_the_content() {
+        let (port, asked) = spawn_old_phone().await;
+
+        let delivered = push_content(Ipv4Addr::LOCALHOST, port, "abc123", b"hello").await.unwrap();
+
+        assert!(!delivered);
+        assert_eq!(*asked.lock().unwrap(), ["/session/4753825aed41a7010119ab3055ded774/content"]);
+    }
+
+    #[tokio::test]
+    async fn an_old_phone_is_never_asked_for_the_result_by_session_id() {
+        let (port, asked) = spawn_old_phone().await;
+
+        let result = fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await.unwrap();
+
+        assert_eq!(result, None);
+        assert_eq!(*asked.lock().unwrap(), ["/session/4753825aed41a7010119ab3055ded774"]);
+    }
+
+    /// The other way a request fails: no answer within `PROBE_TIMEOUT`.
+    #[tokio::test]
+    async fn a_host_that_never_answers_is_not_given_the_session_id() {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let asked_clone = asked.clone();
+        let router = Router::new().fallback(move |uri: axum::http::Uri| {
+            asked_clone.lock().unwrap().push(uri.path().to_string());
+            async {
+                tokio::time::sleep(PROBE_TIMEOUT * 3).await;
+                axum::http::StatusCode::OK
+            }
+        });
+        let port = spawn_test_server(router).await;
+
+        assert!(!push_content(Ipv4Addr::LOCALHOST, port, "abc123", b"hello").await.unwrap());
+        assert_eq!(fetch_result(Ipv4Addr::LOCALHOST, port, "abc123").await.unwrap(), None);
+
+        assert_eq!(
+            *asked.lock().unwrap(),
+            ["/session/4753825aed41a7010119ab3055ded774/content", "/session/4753825aed41a7010119ab3055ded774"]
+        );
     }
 
     #[tokio::test]

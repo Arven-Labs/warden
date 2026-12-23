@@ -101,7 +101,11 @@ impl PendingPin {
             &host_source,
         )
         .await?
-        .ok_or_else(|| anyhow::anyhow!("timed out waiting for a phone to accept the pin content"))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "timed out waiting for a phone to accept the pin content (scan the code, keep the TruthID app open on the same network, and use version 2.2.11 or newer)"
+            )
+        })?;
 
         let result_blob = self
             .sweep_until(
@@ -152,5 +156,23 @@ impl PendingPin {
             }
             tokio::time::sleep(SWEEP_RETRY_INTERVAL).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn no_phone_taking_the_content_says_what_to_check() {
+        // No hosts and no time: one empty sweep, then the deadline.
+        let pending = PendingPin::begin("Warden", Duration::ZERO).unwrap();
+
+        let err = pending.run_with_hosts(b"x", Vec::new()).await.unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "timed out waiting for a phone to accept the pin content (scan the code, keep the TruthID app open on the same network, and use version 2.2.11 or newer)"
+        );
     }
 }

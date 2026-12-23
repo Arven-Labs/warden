@@ -26,6 +26,20 @@ pub fn derive_pin_content_key(session_id_hex: &str) -> anyhow::Result<[u8; 32]> 
     Ok(key)
 }
 
+const LAN_TOKEN_HKDF_SALT: &[u8] = b"TruthID LAN";
+const LAN_TOKEN_HKDF_INFO: &[u8] = b"path-v1";
+
+/// What the LAN URL carries in place of the session id, which the phase-1 content key is derived from and so must never
+/// cross the network in clear HTTP. Mirrors `lanSessionToken` of the TruthID app:
+/// HKDF-SHA256(ikm = the session id TEXT in UTF-8, not the bytes of its hex, salt = "TruthID LAN", info = "path-v1"),
+/// 16 bytes, lowercase hex.
+pub fn lan_session_token(session_id: &str) -> String {
+    let hk = Hkdf::<Sha256>::new(Some(LAN_TOKEN_HKDF_SALT), session_id.as_bytes());
+    let mut token = [0u8; 16];
+    hk.expand(LAN_TOKEN_HKDF_INFO, &mut token).expect("16 bytes is a valid HKDF-SHA256 output length");
+    hex::encode(token)
+}
+
 /// `nonce(12) || ciphertext || tag(16)`, AES-256-GCM — same wire format as
 /// `pin_content_cipher.dart::encryptPinContent`.
 pub fn encrypt_pin_content(plaintext: &[u8], key: &[u8; 32]) -> anyhow::Result<Vec<u8>> {
@@ -196,6 +210,20 @@ mod tests {
         // `pin_content_round_trips` below.
         let key = derive_pin_content_key("00112233445566778899aabbccddeeff").unwrap();
         assert_eq!(hex::encode(key), "0fb347626731fa0f1b34ceff29470170c69bc06c6c3940dedcc433f55938080d");
+    }
+
+    /// Made by `project/vetores/lan_session_token.py` (not run by CI); the TruthID app pins the same two.
+    #[test]
+    fn lan_session_token_matches_the_vectors_the_phone_pins() {
+        let wrong: Vec<String> = [
+            ("000102030405060708090a0b0c0d0e0f", "2ad01f1172ac73eb4b207ce7583569ab"),
+            ("abc123", "4753825aed41a7010119ab3055ded774"),
+        ]
+        .iter()
+        .filter(|(session_id, token)| lan_session_token(session_id) != *token)
+        .map(|(session_id, _)| format!("{session_id} -> {}", lan_session_token(session_id)))
+        .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

@@ -100,9 +100,10 @@ async fn bind_fake_phone() -> tokio::net::TcpListener {
 /// Fake TruthID phone: decrypts the phase-1 LAN transport layer to recover our vault-encrypted
 /// bundle bytes (stashing them in `published` for the fake gateway to serve later), then answers
 /// with a canned "pinned" `PinResult` pointing at `TX_ID`.
-async fn spawn_fake_phone(requester_pub_hex: String, published: Arc<Mutex<Option<Vec<u8>>>>) {
-    let push_route = put(move |AxumPath(session_id): AxumPath<String>, body: axum::body::Bytes| {
+async fn spawn_fake_phone(session_id: String, requester_pub_hex: String, published: Arc<Mutex<Option<Vec<u8>>>>) {
+    let push_route = put(move |AxumPath(_in_url): AxumPath<String>, body: axum::body::Bytes| {
         let published = published.clone();
+        let session_id = session_id.clone();
         async move {
             let content_key = warden_truthid::crypto::derive_pin_content_key(&session_id).unwrap();
             let plaintext = warden_truthid::crypto::decrypt_pin_content(&body, &content_key).unwrap();
@@ -151,7 +152,8 @@ async fn a_pushes_b_pairs_and_pulls_and_ends_up_with_a_matching_vault() {
     let qr: serde_json::Value = serde_json::from_str(&begin.pending.qr_payload_json().unwrap()).unwrap();
     let requester_pub_hex = qr["ephemeralPubKey"].as_str().unwrap().to_string();
 
-    spawn_fake_phone(requester_pub_hex, published.clone()).await;
+    let session_id = qr["sessionId"].as_str().unwrap().to_string();
+    spawn_fake_phone(session_id, requester_pub_hex, published.clone()).await;
 
     let push_outcome = device_a.engine.finish_push_with_hosts(begin, vec![Ipv4Addr::LOCALHOST]).await.unwrap();
     assert_eq!(push_outcome.tx_id, TX_ID);

@@ -6,6 +6,15 @@
 
 ---
 
+### 2026-12-22 (7) — P222: a URL da rede local leva um código, não o sessionId (warden#790, este PR)
+
+- **Pedido**: ler o P222 e, depois do "bora", planejar em plan mode; aprovado pelo ExitPlanMode (confirmação §4). Decisão do dono: o erro da entrega passa a citar a rede e a versão 2.2.11.
+- **Feito**: `lan_session_token` (HKDF-SHA256, salt `TruthID LAN`, info `path-v1`, entrada o texto do `sessionId`, 16 bytes em hex) montado dentro de `push_content` e `fetch_result`; sem tentativa com o `sessionId`. Vetor em `project/vetores/lan_session_token.py` (o CI não o roda). Os celulares falsos tiram o `sessionId` do QR.
+- **CI**: rodada vermelha com 7 testes por asserção (run 51204152983). Depois das revisões entraram o teste do host que não responde (não teve rodada vermelha; a mutação m11 o derruba) e a asserção do celular falso passou a aceitar pedido repetido. No `5605c28`, verde; o job do APK caiu por rede (429 do Maven num head, `ECONNRESET` no envio do arquivo no outro) e passou na 2ª tentativa.
+- **Mutações**: 11 (#791 a #801, sobre `5605c28`), todas derrubaram exatamente os testes previstos; PRs fechados. São: devolver o `sessionId`; salt, info, entrada em bytes e tamanho; `PUT` ou `GET` com o `sessionId`; tentativa depois do 404 (nas duas) ou de um erro; texto antigo.
+- **Revisões** (`security-auditor` e `adversarial-reviewer`, no `04631a6`): nada crítico nem importante no diff. O auditor achou um problema alto e anterior no pareamento Warden-Warden (P226). Os demais limites estão no P227.
+- **Não verificado**: celular e tráfego reais.
+
 ### 2026-12-22 (6) — P224 (1): o botão de trocar a chave segue as épocas com a tela Sync aberta (warden#773, este PR)
 
 - **Pedido**: "segue a recomendação" (gates do #753 e plano do P224 (1)). Plano em plan mode, aprovado pelo ExitPlanMode (confirmação §4: a confirmação refaz a cópia do arca). Decisão do dono: confirmação aberta e lista que esvazia fecha e mostra o aviso que já existia.
