@@ -17,7 +17,7 @@ use super::protocol::{
 };
 
 const TIMED_OUT: &str =
-    "pairing timed out waiting for a device to join (both devices need the same, up-to-date Warden version)";
+    "pairing timed out waiting for a device to join";
 const CODE_EXPOSED: &str =
     "An outdated Warden tried to pair and exposed this code. Update that device and start pairing again with a new code.";
 
