@@ -135,11 +135,11 @@ function ArcaModeSection() {
       .catch(() => {});
   }
 
-  /** The rotation block runs its own sync after the confirmation; once that ends, the loop and the pending epochs (the pairing
-   * section follows the epochs through `arca-epochs-loaded`) are read again. `manualAt` is the manual sync's time and also what
-   * triggers the epoch effect below; `refreshLoop` re-reads the loop's report and the lists that come with it. */
-  function refreshAfterRotationSync() {
-    setManualAt(Date.now());
+  /** A manual sync just ended (the Sync now button's or the rotation block's): its time is the newest word over the loop's
+   * older report, and the loop and its lists are read again; the new `manualAt` also triggers the epoch effect below. `+ 1`
+   * keeps two syncs in the same millisecond from leaving the state equal and skipping the effect. */
+  function noteManualSync() {
+    setManualAt((at) => Math.max(Date.now(), at + 1));
     refreshLoop();
   }
 
@@ -329,8 +329,7 @@ function ArcaModeSection() {
     } finally {
       // From here on this result is the newest word; a sync that worked also lifts a stop of the loop, so ask again what it says.
       // (A cycle that never reached the hub did not lift the stop either; the stop is shown by the loop's own state, below.)
-      setManualAt(Date.now());
-      refreshLoop();
+      noteManualSync();
       busyRef.current = false;
       setBusy(false);
     }
@@ -732,7 +731,7 @@ function ArcaModeSection() {
         )}
         {integrityError && <p className="settings-error-banner">{t("arca.verifyFailed", { message: integrityError })}</p>}
         {rotationHalfDoneShown(status) && <p className="settings-error-banner">{t("arca.rotationHalfDone")}</p>}
-        {view === "on" && <ArcaRotationBlock hubId={selected} halfDone={rotationHalfDoneShown(status)} onChanged={refreshStatus} onSynced={refreshAfterRotationSync} />}
+        {view === "on" && <ArcaRotationBlock hubId={selected} halfDone={rotationHalfDoneShown(status)} onChanged={refreshStatus} onRotated={refreshEpochs} onSynced={noteManualSync} />}
         {view === "on" && (epochs.length > 0 || epochsResult !== null) && epochsBlock()}
         {view === "on" && (losers.length > 0 || losersResult !== null) && losersBlock()}
         {view === "on" && (kept.length > 0 || keptResult !== null) && keptBlock()}
