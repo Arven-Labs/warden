@@ -21,7 +21,9 @@ use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use warden_sync::manifest::{generate_secrets, SyncManifest};
-use warden_sync::pairing::protocol::{key_material_input, mac, normalize_code, session_keys, transcript, SessionKeys};
+use warden_sync::pairing::protocol::{
+    generate_pairing_code, key_material_input, mac, normalize_code, session_keys, transcript, SessionKeys,
+};
 use warden_sync::pairing::{join_with_addresses, HostLimits, JoinLimits, JoinedKeyMaterial, PairingHost};
 use warden_truthid::crypto::{ecies_encrypt, generate_ecies_keypair};
 
@@ -31,7 +33,7 @@ const OLD_WARDEN: &str =
     "An outdated Warden tried to pair and exposed this code. Update that device and start pairing again with a new code.";
 const JOINER_TIMEOUT: &str = "pairing timed out — no device answered with this code on the local network (both devices need the same, up-to-date Warden version)";
 const HOST_TIMEOUT: &str = "pairing timed out waiting for a device to join (both devices need the same, up-to-date Warden version)";
-const SHORT_CODE: &str = "enter the full 8-character pairing code";
+const SHORT_CODE: &str = "enter the full 10-character pairing code";
 const ROGUE_KEY: [u8; 32] = [7; 32];
 
 fn quick() -> JoinLimits {
@@ -203,7 +205,7 @@ async fn serve_fake(stream: TcpStream, script: Script, code: String, seen: Arc<S
         seen.key_materials.fetch_add(1, Ordering::SeqCst);
         send_json(&mut ws, &json!({"type": "keyMaterial", "v": 2, "payloadB64": BASE64.encode(payload), "mac": ""})).await;
     } else {
-        let password = if script == Script::NoCode { "ZZZZZZZZ" } else { code.as_str() };
+        let password = if script == Script::NoCode { "ZZZZZZZZZZ" } else { code.as_str() };
         let (state, own_pake_b) = start_b(password);
         let spake_key = state.finish(&pake_a).ok()?;
         let keys = session_keys(&spake_key);
@@ -294,7 +296,7 @@ async fn relay(stream: TcpStream, host: SocketAddr, tamper: Tamper, relayed: Arc
                         relayed.tampered.fetch_add(1, Ordering::SeqCst);
                     }
                     if tamper == Tamper::PakeA && value.get("pakeA").is_some() {
-                        value["pakeA"] = json!(BASE64.encode(start_a("ZZZZZZZZ").1));
+                        value["pakeA"] = json!(BASE64.encode(start_a("ZZZZZZZZZZ").1));
                         relayed.tampered.fetch_add(1, Ordering::SeqCst);
                     }
                 }
@@ -304,7 +306,7 @@ async fn relay(stream: TcpStream, host: SocketAddr, tamper: Tamper, relayed: Arc
                 let Some(Ok(Message::Text(text))) = frame else { return Some(()) };
                 let mut value: Value = serde_json::from_str(&text).ok()?;
                 if value["type"] == "challenge" && tamper == Tamper::PakeB {
-                    value["pakeB"] = json!(BASE64.encode(start_b("ZZZZZZZZ").1));
+                    value["pakeB"] = json!(BASE64.encode(start_b("ZZZZZZZZZZ").1));
                     relayed.tampered.fetch_add(1, Ordering::SeqCst);
                 }
                 if value["type"] == "keyMaterial" {
@@ -402,7 +404,7 @@ async fn a_joiner_without_the_code_cannot_confirm() {
     let mut wrong = Vec::new();
     for case in ["echo of the host's confirm", "32 zero bytes"] {
         let mut ws = connect(host.address).await;
-        let (_state, pake_a) = start_a("ZZZZZZZZ");
+        let (_state, pake_a) = start_a("ZZZZZZZZZZ");
         let attacker = generate_ecies_keypair().public_hex;
         send_json(&mut ws, &json!({"type": "hello", "v": 2, "pakeA": BASE64.encode(&pake_a), "joinerEciesPub": attacker})).await;
         let challenge = recv_json(&mut ws).await;
@@ -423,8 +425,8 @@ async fn a_joiner_without_the_code_cannot_confirm() {
 /// The harness itself: a fake host that knows the code is believed.
 #[tokio::test]
 async fn a_host_that_knows_the_code_is_adopted() {
-    let (address, seen) = fake_host(Script::Honest, "ABCD2345").await;
-    let joined = join_with_addresses("ABCD2345", vec![address], patient()).await;
+    let (address, seen) = fake_host(Script::Honest, "ABCD234567").await;
+    let joined = join_with_addresses("ABCD234567", vec![address], patient()).await;
     assert_eq!(joined.as_ref().ok().map(|m| m.vault_key), Some(ROGUE_KEY), "{}", outcome(&joined));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(seen.acks.load(Ordering::SeqCst), 1);
@@ -434,8 +436,8 @@ async fn a_host_that_knows_the_code_is_adopted() {
 async fn a_host_that_does_not_prove_the_code_is_refused() {
     let mut wrong = Vec::new();
     for script in [Script::NoCode, Script::SkipChallenge, Script::ReflectRaw, Script::ReflectSwapped] {
-        let (address, seen) = fake_host(script, "ABCD2345").await;
-        let joined = join_with_addresses("ABCD2345", vec![address], quick()).await;
+        let (address, seen) = fake_host(script, "ABCD234567").await;
+        let joined = join_with_addresses("ABCD234567", vec![address], quick()).await;
         let (hellos, confirms) = (seen.hellos.load(Ordering::SeqCst), seen.confirms.load(Ordering::SeqCst));
         // Two hellos and the sweep's own timeout: a bad host did not abort the sweep.
         if outcome(&joined) != JOINER_TIMEOUT || hellos < 2 || confirms != 0 {
@@ -449,8 +451,8 @@ async fn a_host_that_does_not_prove_the_code_is_refused() {
 async fn key_material_that_does_not_check_out_is_neither_adopted_nor_acknowledged() {
     let mut wrong = Vec::new();
     for script in [Script::ConfirmAsMac, Script::ShortKey] {
-        let (address, seen) = fake_host(script, "ABCD2345").await;
-        let joined = join_with_addresses("ABCD2345", vec![address], quick()).await;
+        let (address, seen) = fake_host(script, "ABCD234567").await;
+        let joined = join_with_addresses("ABCD234567", vec![address], quick()).await;
         let (sent, acks) = (seen.key_materials.load(Ordering::SeqCst), seen.acks.load(Ordering::SeqCst));
         if outcome(&joined) != JOINER_TIMEOUT || sent < 2 || acks != 0 {
             wrong.push(format!("{script:?}: {}, key material sent {sent}, acks {acks}", outcome(&joined)));
@@ -500,7 +502,7 @@ async fn the_new_joiner_never_sends_the_v1_proof() {
             }
         }
     });
-    let _ = join_with_addresses("ABCD2345", vec![address], quick()).await;
+    let _ = join_with_addresses("ABCD234567", vec![address], quick()).await;
 
     let frames = frames.lock().unwrap().clone();
     assert!(!frames.is_empty(), "the joiner never connected");
@@ -634,8 +636,8 @@ async fn a_connection_above_the_cap_is_not_served() {
 async fn a_host_that_goes_silent_does_not_hold_the_joiner() {
     let mut wrong = Vec::new();
     for script in [Script::Mute, Script::MuteAfterConfirm] {
-        let (address, seen) = fake_host(script, "ABCD2345").await;
-        let attempt = join_with_addresses("ABCD2345", vec![address], quick());
+        let (address, seen) = fake_host(script, "ABCD234567").await;
+        let attempt = join_with_addresses("ABCD234567", vec![address], quick());
         let got = match tokio::time::timeout(Duration::from_secs(10), attempt).await {
             Ok(joined) => outcome(&joined),
             Err(_) => "still waiting after 10 s".to_string(),
@@ -665,8 +667,8 @@ async fn a_frame_above_16_kib_is_refused_on_both_sides() {
     host.task.abort();
 
     // Joiner side.
-    let (address, seen) = fake_host(Script::Padded, "ABCD2345").await;
-    let joined = join_with_addresses("ABCD2345", vec![address], quick()).await;
+    let (address, seen) = fake_host(Script::Padded, "ABCD234567").await;
+    let joined = join_with_addresses("ABCD234567", vec![address], quick()).await;
     assert!(joined.is_err(), "{}", outcome(&joined));
     assert!(seen.hellos.load(Ordering::SeqCst) > 0);
     assert_eq!(seen.confirms.load(Ordering::SeqCst), 0);
@@ -703,7 +705,7 @@ async fn an_old_warden_with_a_wrong_proof_is_only_dropped() {
     let host = start_host(HostLimits::default()).await;
     let joiner = generate_ecies_keypair().public_hex;
     let mut ws = connect(host.address).await;
-    send_json(&mut ws, &v1_hello("ZZZZZZZZ", &joiner)).await;
+    send_json(&mut ws, &v1_hello("ZZZZZZZZZZ", &joiner)).await;
     assert_ne!(kind(&recv_json(&mut ws).await), "keyMaterial");
     assert!(!host.task.is_finished(), "a wrong proof ended the pairing");
     assert_still_pairs(host).await;
@@ -721,7 +723,11 @@ async fn a_code_that_is_not_8_characters_of_the_alphabet_is_refused_before_conne
         }
     });
     let mut wrong = Vec::new();
-    for code in ["AB", "ABCD234", "ABCD23456", "ABCD234O", "ABCD2340", "ABCD2341", "ABCD234I", "ABCD234L", "ABCD 345", ""] {
+    // 8 characters, the length of a code before ADR 0006 settled on 10, is refused like any other wrong length.
+    for code in [
+        "AB", "ABCD2345", "ABCD23456", "ABCD2345678", "ABCD23456O", "ABCD234560", "ABCD234561", "ABCD23456I", "ABCD23456L",
+        "ABCD 34567", "",
+    ] {
         let joined = join_with_addresses(code, vec![address], quick()).await;
         if outcome(&joined) != SHORT_CODE {
             wrong.push(format!("{code:?}: {}", outcome(&joined)));
@@ -730,13 +736,22 @@ async fn a_code_that_is_not_8_characters_of_the_alphabet_is_refused_before_conne
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(wrong.is_empty(), "{wrong:#?}");
     assert_eq!(accepted.load(Ordering::SeqCst), 0);
-    assert_eq!(normalize_code(" abcd2345 ").ok().as_deref(), Some("ABCD2345"));
+    assert_eq!(normalize_code(" abcd234567 ").ok().as_deref(), Some("ABCD234567"));
+}
+
+/// The LAN code is longer than the bot pairing code, which `warden-bootstrap` takes from `generate_pairing_code`.
+#[tokio::test]
+async fn the_lan_code_has_10_characters_and_the_bot_code_still_has_8() {
+    let host = start_host(HostLimits::default()).await;
+    assert_eq!((host.code.len(), generate_pairing_code().len()), (10, 8), "LAN code {}", host.code);
+    assert_eq!(normalize_code(&host.code).ok().as_deref(), Some(host.code.as_str()));
+    host.task.abort();
 }
 
 #[tokio::test]
 async fn both_timeouts_name_the_version() {
     let closed = TcpListener::bind(("127.0.0.1", 0)).await.unwrap().local_addr().unwrap();
-    let joined = join_with_addresses("ABCD2345", vec![closed], quick()).await;
+    let joined = join_with_addresses("ABCD234567", vec![closed], quick()).await;
     let host = start_host(HostLimits { session_timeout: Duration::from_millis(500), ..HostLimits::default() }).await;
     let hosted = tokio::time::timeout(Duration::from_secs(5), host.task).await.expect("the host never timed out").unwrap();
     let got = [outcome(&joined), hosted.map_err(|err| err.to_string()).err().unwrap_or_default()];

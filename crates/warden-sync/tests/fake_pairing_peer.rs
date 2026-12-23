@@ -33,7 +33,7 @@ async fn wrong_code_is_rejected_and_the_host_keeps_listening_for_a_retry() {
     let address = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), host.local_addr().unwrap().port());
     let host_task = tokio::spawn(host.wait_for_join());
 
-    let wrong = if code == "ZZZZZZZZ" { "YYYYYYYY" } else { "ZZZZZZZZ" };
+    let wrong = if code == "ZZZZZZZZZZ" { "YYYYYYYYYY" } else { "ZZZZZZZZZZ" };
     let limits = JoinLimits { session_timeout: Duration::from_secs(1), ..JoinLimits::default() };
     assert!(join_with_addresses(wrong, vec![address], limits).await.is_err(), "a wrong code got a key");
     assert!(!host_task.is_finished(), "the host stopped listening after a wrong code");
