@@ -205,6 +205,25 @@ mod tests {
         assert_eq!(result, None);
     }
 
+    /// The probe budget is not the whole request budget when the PUT carries a large body: a
+    /// phone that takes longer than `PROBE_TIMEOUT` to take 512 KiB still gets the push.
+    #[tokio::test]
+    async fn a_slow_phone_taking_a_large_body_gets_the_push() {
+        let router = Router::new().route(
+            "/session/{id}/content",
+            put(|_body: axum::body::Bytes| async {
+                tokio::time::sleep(std::time::Duration::from_millis(1400)).await;
+                axum::http::StatusCode::OK
+            }),
+        );
+        let port = spawn_test_server(router).await;
+
+        let blob = vec![0u8; 512 * 1024];
+        let delivered = push_content(Ipv4Addr::LOCALHOST, port, "abc123", &blob).await.unwrap();
+
+        assert!(delivered, "a 512 KiB body with a 1.4 s answer was counted as not the phone");
+    }
+
     async fn spawn_redirect_pair() -> (
         u16,
         std::sync::Arc<std::sync::Mutex<Vec<String>>>,
