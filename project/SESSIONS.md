@@ -6,11 +6,21 @@
 
 ---
 
+### 2026-12-23 — P226: o pareamento na rede local exige o código dos dois lados (warden#802, este PR)
+
+- **Pedido**: retomada da sessão que morreu planejando o P226. Plano aprovado pelo dono em 2026-12-23 (confirmação §4: criptografia e dependência nova), com as decisões: spake2 0.4.0 com confirmação de chave própria, aceito o RUSTSEC-2026-0620; prazo por conexão neste PR; Warden antigo com o código certo encerra a sessão; o núcleo exige o código inteiro; os dois timeouts citam a versão.
+- **Feito**: protocolo v2 (ADR 0006). Vetor em `project/vetores/pairing_v2.py` (o CI não o roda). `Cargo.lock`: só `spake2`, `curve25519-dalek` 4.1.3, `curve25519-dalek-derive` e `fiat-crypto`.
+- **A sessão anterior afirmou ao dono, errado**: que o crate reaproveitava `curve25519-dalek` (não estava no lock) e que era a RFC 9382 (não é). Corrigido antes da aprovação.
+- **Rodada vermelha**: `66ab8b8` (run 51240900521), sobre o código v1 com portas injetáveis: 20 testes por asserção, entre eles os dois ataques no formato v1 (a prova repetida recebeu o `keyMaterial`; o host sem o código foi adotado). Verde de primeira, caracterização: o vetor da prova v1, o descarte de uma prova v1 errada e os dois de `fake_pairing_peer.rs`.
+- **CI**: no `891c339` (run 51242741600) clippy e testes, navegador e Flutter verdes; o APK caiu baixando do Maven (429 Too Many Requests) antes de compilar qualquer coisa do projeto.
+- **Não verificado**: dois aparelhos reais, armv7, custo do SPAKE2 no celular.
+- **Produto da vez**: não conta para o marco (anchor).
+
 ### 2026-12-22 (7) — P222: a URL da rede local leva um código, não o sessionId (warden#790, este PR)
 
 - **Pedido**: ler o P222 e, depois do "bora", planejar em plan mode; aprovado pelo ExitPlanMode (confirmação §4). Decisão do dono: o erro da entrega passa a citar a rede e a versão 2.2.11.
 - **Feito**: `lan_session_token` (HKDF-SHA256, salt `TruthID LAN`, info `path-v1`, entrada o texto do `sessionId`, 16 bytes em hex) montado dentro de `push_content` e `fetch_result`; sem tentativa com o `sessionId`. Vetor em `project/vetores/lan_session_token.py` (o CI não o roda). Os celulares falsos tiram o `sessionId` do QR.
-- **CI**: rodada vermelha com 7 testes por asserção (run 51204152983). Depois das revisões entraram o teste do host que não responde (não teve rodada vermelha; a mutação m11 o derruba) e a asserção do celular falso passou a aceitar pedido repetido. No `5605c28`, verde; o job do APK caiu por rede (429 do Maven num head, `ECONNRESET` no envio do arquivo no outro) e passou na 2ª tentativa.
+- **CI**: rodada vermelha com 7 testes por asserção (run 51204152983). Depois das revisões entraram o teste do host que não responde (não teve rodada vermelha; a mutação m11 o derruba) e a asserção do celular falso passou a aceitar pedido repetido. No `5605c28`, verde; o job do APK caiu por rede em dois heads anteriores (429 do Maven num, `ECONNRESET` no envio do arquivo no outro): num deles a 2ª tentativa foi cancelada pelo push seguinte, no `5605c28` ela passou.
 - **Mutações**: 11 (#791 a #801, sobre `5605c28`), todas derrubaram exatamente os testes previstos; PRs fechados. São: devolver o `sessionId`; salt, info, entrada em bytes e tamanho; `PUT` ou `GET` com o `sessionId`; tentativa depois do 404 (nas duas) ou de um erro; texto antigo.
 - **Revisões** (`security-auditor` e `adversarial-reviewer`, no `04631a6`): nada crítico nem importante no diff. O auditor achou um problema alto e anterior no pareamento Warden-Warden (P226). Os demais limites estão no P227.
 - **Não verificado**: celular e tráfego reais.
