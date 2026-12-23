@@ -1696,5 +1696,66 @@ describe("the arca mode of the vault on the desktop", () => {
         await context.close();
       }
     });
+
+    // P224 (16): the rotation block runs its own sync after the confirmation, and that sync has to notify the two sections
+    // (the mode one asks the loop again; the pairing one follows the pending epochs through `arca-epochs-loaded`).
+    test("a rotation's sync asks the loop again and replaces the old warning", { timeout: TIMEOUT }, async () => {
+      let synced = false;
+      const oldWarning = { atMs: Date.now() - 60_000, report: { ...CLEAN_CYCLE, secretFolderMissing: true, cycleSkipped: true }, error: null, stopped: false };
+      const { context, page, errors } = await openSync(ON, {
+        arca_rotation_begin: () => START,
+        arca_rotation_confirm: () => null,
+        arca_sync_run: () => {
+          synced = true;
+          return CLEAN_CYCLE;
+        },
+        arca_loop_last: () => (synced ? null : oldWarning),
+      });
+      try {
+        await page.getByText(/The MCP logins folder is gone/).waitFor();
+        await startRotation(page);
+        await fillAsked(page);
+        await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
+        await page.getByRole("button", { name: "Change the key", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
+        await page.getByText("The key was changed and sent to the hub.").waitFor();
+        await page.getByText(/The MCP logins folder is gone/).waitFor({ state: "detached", timeout: 5000 });
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("a rotation's sync asks the pending epochs again and both sections drop what is gone", { timeout: TIMEOUT }, async () => {
+      let pending = [{ epoch: 1, id: `manifest/${"ab".repeat(32)}` }];
+      const { context, page, errors } = await openSync(ON, {
+        arca_rotation_begin: () => START,
+        arca_rotation_confirm: () => {
+          pending = [];
+          return null;
+        },
+        arca_sync_run: () => CLEAN_CYCLE,
+        arca_epochs_pending: () => pending,
+      });
+      try {
+        await page.getByRole("heading", { name: "Newer key found" }).waitFor();
+        await page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true }).waitFor();
+        await startRotation(page);
+        await fillAsked(page);
+        await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
+        await page.getByRole("button", { name: "Change the key", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
+        await page.getByText("The key was changed and sent to the hub.").waitFor();
+        await page.getByRole("heading", { name: "Newer key found" }).waitFor({ state: "detached", timeout: 5000 });
+        assert.equal(
+          await page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true }).count(),
+          0,
+          "the pairing section drops the newer epoch the rotation made obsolete",
+        );
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
   });
 });
