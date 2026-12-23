@@ -54,7 +54,7 @@ pub async fn fetch_result(host: Ipv4Addr, port: u16, session_id: &str) -> anyhow
         blob: String,
     }
 
-    let url = format!("http://{host}:{port}/session/{}", lan_session_token(session_id));
+    let url = format!("http://{host}:{port}/session/{session_id}");
     let resp = match client()?.get(&url).send().await {
         Ok(resp) => resp,
         Err(_) => return Ok(None),
