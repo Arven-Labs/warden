@@ -177,7 +177,7 @@ pub struct KeyMaterialPayload {
 }
 
 pub(crate) fn websocket_config() -> WebSocketConfig {
-    WebSocketConfig::default().max_message_size(Some(MAX_FRAME_BYTES)).max_frame_size(Some(MAX_FRAME_BYTES))
+    WebSocketConfig::default().max_message_size(Some(MAX_FRAME_BYTES))
 }
 
 pub(crate) async fn send<S: AsyncRead + AsyncWrite + Unpin>(
