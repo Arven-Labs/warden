@@ -1792,7 +1792,7 @@ describe("the arca mode of the vault on the desktop", () => {
         await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
         for (let wait = 0; wait < 50 && asked(calls, "arca_sync_run").length === 0; wait++) await page.waitForTimeout(100);
         assert.equal(asked(calls, "arca_sync_run").length, 1, "the rotation's sync started and is still running");
-        // Until the sync ends, the old list stays on both sections: the re-read comes after the sync, not with the confirmation.
+        // The mock only changes the list when the sync resolves; the old list has to stay until then, and the post-sync re-read takes it away.
         assert.equal(await page.getByRole("heading", { name: "Newer key found" }).count(), 1);
         assert.equal(await page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true }).count(), 1);
 
@@ -1804,6 +1804,40 @@ describe("the arca mode of the vault on the desktop", () => {
           0,
           "the pairing section drops the newer epoch the rotation made obsolete",
         );
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        sync.resolve(CLEAN_CYCLE);
+        await context.close();
+      }
+    });
+
+    test("a rotation with a hub asks the pending epochs at the confirmation, before the sync ends", { timeout: TIMEOUT }, async () => {
+      let pending = [{ epoch: 1, id: `manifest/${"ab".repeat(32)}` }];
+      const sync = deferred();
+      const { context, page, calls, errors } = await openSync(ON, {
+        arca_rotation_begin: () => START,
+        arca_rotation_confirm: () => {
+          pending = [];
+          return null;
+        },
+        arca_sync_run: () => sync.promise,
+        arca_epochs_pending: () => pending,
+      });
+      try {
+        await page.getByRole("heading", { name: "Newer key found" }).waitFor();
+        await page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true }).waitFor();
+        await startRotation(page);
+        await fillAsked(page);
+        await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
+        await page.getByRole("button", { name: "Change the key", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
+        for (let wait = 0; wait < 50 && asked(calls, "arca_sync_run").length === 0; wait++) await page.waitForTimeout(100);
+        assert.equal(asked(calls, "arca_sync_run").length, 1, "the rotation's sync started and is still running");
+        // The confirmation already wrote the new local epoch; the old list goes away without waiting for the sync to end.
+        await page.getByRole("heading", { name: "Newer key found" }).waitFor({ state: "detached", timeout: 5000 });
+        assert.equal(await page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true }).count(), 0);
+        sync.resolve(CLEAN_CYCLE);
+        await page.getByText("The key was changed and sent to the hub.").waitFor();
         assert.deepEqual(errors, [], "the page raised no error");
       } finally {
         sync.resolve(CLEAN_CYCLE);
