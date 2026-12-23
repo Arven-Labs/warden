@@ -1644,21 +1644,38 @@ describe("the arca mode of the vault on the desktop", () => {
       }
     });
 
-    test("a rotation that worked but could not be sent says so and does not call it done", { timeout: TIMEOUT }, async () => {
-      const { context, page, errors } = await openSync(ON, {
+    test("a rotation that worked but could not be sent says so, does not call it done and still asks the sections again", { timeout: TIMEOUT }, async () => {
+      let pending = [{ epoch: 1, id: `manifest/${"ab".repeat(32)}` }];
+      const sync = deferred();
+      const { context, page, calls, errors } = await openSync(ON, {
         arca_rotation_begin: () => START,
         arca_rotation_confirm: () => null,
-        arca_sync_run: () => Promise.reject("the hub is down"),
+        arca_sync_run: () => sync.promise,
+        arca_epochs_pending: () => pending,
       });
       try {
+        await page.getByRole("heading", { name: "Newer key found" }).waitFor();
+        await page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true }).waitFor();
         await startRotation(page);
         await fillAsked(page);
         await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
         await page.getByRole("button", { name: "Change the key", exact: true }).click();
         await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
+        for (let wait = 0; wait < 50 && asked(calls, "arca_sync_run").length === 0; wait++) await page.waitForTimeout(100);
+        assert.equal(asked(calls, "arca_sync_run").length, 1, "the rotation's sync started and is still running");
+        assert.equal(await page.getByRole("heading", { name: "Newer key found" }).count(), 1, "the old list stays while the sync runs");
+        pending = [];
+        sync.reject("the hub is down");
         await page.getByText(/changed on this computer, but it was not sent to the hub: the hub is down/).waitFor();
+        await page.getByRole("heading", { name: "Newer key found" }).waitFor({ state: "detached", timeout: 5000 });
+        assert.equal(
+          await page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true }).count(),
+          0,
+          "a failed sync still tells the sections what the new local epoch changed",
+        );
         assert.deepEqual(errors, [], "the page raised no error");
       } finally {
+        sync.resolve(CLEAN_CYCLE);
         await context.close();
       }
     });
@@ -1699,17 +1716,15 @@ describe("the arca mode of the vault on the desktop", () => {
 
     // P224 (16): the rotation block runs its own sync after the confirmation, and that sync has to notify the two sections
     // (the mode one asks the loop again; the pairing one follows the pending epochs through `arca-epochs-loaded`).
-    test("a rotation's sync asks the loop again and replaces the old warning", { timeout: TIMEOUT }, async () => {
-      let synced = false;
+    test("a rotation's sync makes the old automatic warning give way to the manual result", { timeout: TIMEOUT }, async () => {
+      // The backend's `arca_loop_last` keeps returning the same old automatic round after a manual sync; what hides its warning is
+      // the manual sync's time (`manualAt`) that the rotation sync reports.
       const oldWarning = { atMs: Date.now() - 60_000, report: { ...CLEAN_CYCLE, secretFolderMissing: true, cycleSkipped: true }, error: null, stopped: false };
       const { context, page, errors } = await openSync(ON, {
         arca_rotation_begin: () => START,
         arca_rotation_confirm: () => null,
-        arca_sync_run: () => {
-          synced = true;
-          return CLEAN_CYCLE;
-        },
-        arca_loop_last: () => (synced ? null : oldWarning),
+        arca_sync_run: () => CLEAN_CYCLE,
+        arca_loop_last: () => oldWarning,
       });
       try {
         await page.getByText(/The MCP logins folder is gone/).waitFor();
@@ -1726,15 +1741,45 @@ describe("the arca mode of the vault on the desktop", () => {
       }
     });
 
-    test("a rotation's sync asks the pending epochs again and both sections drop what is gone", { timeout: TIMEOUT }, async () => {
-      let pending = [{ epoch: 1, id: `manifest/${"ab".repeat(32)}` }];
+    test("a rotation's sync asks the loop again and lets a stopped-loop banner go", { timeout: TIMEOUT }, async () => {
+      // A sync that reached the hub lifts the loop's stop in the backend (`resume_arca`): the screen only knows it by asking again.
+      let synced = false;
+      const stoppedLoop = { atMs: Date.now() - 60_000, report: null, error: { kind: "authRejected", message: "401 from the hub" }, stopped: true };
+      const runningLoop = { atMs: Date.now() - 60_000, report: null, error: null, stopped: false };
       const { context, page, errors } = await openSync(ON, {
         arca_rotation_begin: () => START,
-        arca_rotation_confirm: () => {
-          pending = [];
-          return null;
+        arca_rotation_confirm: () => null,
+        arca_sync_run: () => {
+          synced = true;
+          return CLEAN_CYCLE;
         },
-        arca_sync_run: () => CLEAN_CYCLE,
+        arca_loop_last: () => (synced ? runningLoop : stoppedLoop),
+      });
+      try {
+        await page.getByText(/Automatic sync stopped: the hub does not accept this device/).waitFor();
+        await startRotation(page);
+        await fillAsked(page);
+        await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
+        await page.getByRole("button", { name: "Change the key", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
+        await page.getByText("The key was changed and sent to the hub.").waitFor();
+        await page.getByText(/Automatic sync stopped: the hub does not accept this device/).waitFor({ state: "detached", timeout: 5000 });
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("a rotation's sync asks the pending epochs again and both sections drop what is gone", { timeout: TIMEOUT }, async () => {
+      let pending = [{ epoch: 1, id: `manifest/${"ab".repeat(32)}` }];
+      const sync = deferred();
+      const { context, page, calls, errors } = await openSync(ON, {
+        arca_rotation_begin: () => START,
+        arca_rotation_confirm: () => null,
+        arca_sync_run: () => sync.promise.then((report) => {
+          pending = [];
+          return report;
+        }),
         arca_epochs_pending: () => pending,
       });
       try {
@@ -1745,12 +1790,53 @@ describe("the arca mode of the vault on the desktop", () => {
         await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
         await page.getByRole("button", { name: "Change the key", exact: true }).click();
         await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
+        for (let wait = 0; wait < 50 && asked(calls, "arca_sync_run").length === 0; wait++) await page.waitForTimeout(100);
+        assert.equal(asked(calls, "arca_sync_run").length, 1, "the rotation's sync started and is still running");
+        // Until the sync ends, the old list stays on both sections: the re-read comes after the sync, not with the confirmation.
+        assert.equal(await page.getByRole("heading", { name: "Newer key found" }).count(), 1);
+        assert.equal(await page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true }).count(), 1);
+
+        sync.resolve(CLEAN_CYCLE);
         await page.getByText("The key was changed and sent to the hub.").waitFor();
         await page.getByRole("heading", { name: "Newer key found" }).waitFor({ state: "detached", timeout: 5000 });
         assert.equal(
           await page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true }).count(),
           0,
           "the pairing section drops the newer epoch the rotation made obsolete",
+        );
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        sync.resolve(CLEAN_CYCLE);
+        await context.close();
+      }
+    });
+
+    test("a rotation confirmed with no hub chosen asks the pending epochs again in both sections", { timeout: TIMEOUT }, async () => {
+      // The confirmation already wrote the new local epoch; with no hub picked there is no sync to notify the sections, and the old
+      // list still goes away.
+      let pending = [{ epoch: 1, id: `manifest/${"ab".repeat(32)}` }];
+      const { context, page, errors } = await openSync(() => ({ hasKey: true, on: true, pendingSend: false, loginsAccepted: true }), {
+        arca_rotation_begin: () => START,
+        arca_rotation_confirm: () => {
+          pending = [];
+          return null;
+        },
+        arca_epochs_pending: () => pending,
+      }, { hubs: [HUB] });
+      try {
+        await page.getByRole("heading", { name: "Newer key found" }).waitFor();
+        await page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true }).waitFor();
+        await startRotation(page);
+        await fillAsked(page);
+        await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
+        await page.getByRole("button", { name: "Change the key", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
+        await page.getByText("The key was changed on this computer. Choose a hub and sync to send it.").waitFor();
+        await page.getByRole("heading", { name: "Newer key found" }).waitFor({ state: "detached", timeout: 5000 });
+        assert.equal(
+          await page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true }).count(),
+          0,
+          "the pairing section drops what the new local epoch made obsolete",
         );
         assert.deepEqual(errors, [], "the page raised no error");
       } finally {
