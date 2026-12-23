@@ -10,7 +10,7 @@ const MIN_UPLOAD_RATE_BYTES_PER_MS: u64 = 125;
 
 /// Cap on the `GET` result body: a phone's result is a small JSON envelope with a base64 blob, and
 /// a host on the LAN that answers 200 must not grow the client's memory (50 probes run at once).
-const MAX_RESULT_BODY_BYTES: usize = 64 * 1024;
+const MAX_RESULT_BODY_BYTES: usize = 1024;
 
 /// Deadline for one `PUT`: the probe budget plus what a 1 Mbps payload floor (125 bytes per
 /// millisecond) needs to send `body_len` bytes, rounded up. The 800 ms are shared by connect,
