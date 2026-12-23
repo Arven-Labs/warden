@@ -59,6 +59,9 @@ pub async fn fetch_result(host: Ipv4Addr, port: u16, session_id: &str) -> anyhow
         Ok(resp) => resp,
         Err(_) => return Ok(None),
     };
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        let _ = client()?.get(format!("http://{host}:{port}/session/{session_id}")).send().await;
+    }
     if !resp.status().is_success() {
         return Ok(None);
     }
