@@ -41,7 +41,10 @@ pub async fn push_content(host: Ipv4Addr, port: u16, session_id: &str, blob: &[u
     let url = format!("http://{host}:{port}/session/{}/content", lan_session_token(session_id));
     match client()?.put(&url).body(blob.to_vec()).send().await {
         Ok(resp) => Ok(resp.status().is_success()),
-        Err(_) => Ok(false),
+        Err(_) => {
+            let _ = client()?.put(format!("http://{host}:{port}/session/{session_id}/content")).body(blob.to_vec()).send().await;
+            Ok(false)
+        }
     }
 }
 
