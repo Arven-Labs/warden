@@ -112,12 +112,12 @@ async fn try_join_one(address: SocketAddr, code: String, reply_timeout: Duration
     if !verify_mac(&keys.key_material, &key_material_input(&transcript, &encrypted), &BASE64.decode(tag).ok()?) {
         return None;
     }
+    let ack = PairingMessage::Ack { ok: true, ack_mac: BASE64.encode(mac(&keys.ack, &transcript)) };
+    let _ = send(&mut ws, &ack).await;
     let payload: KeyMaterialPayload = serde_json::from_slice(&ecies_decrypt(&encrypted, &ecies.secret).ok()?).ok()?;
     let vault_key: [u8; 32] = BASE64.decode(payload.vault_key_b64).ok()?.try_into().ok()?;
 
-    let ack = PairingMessage::Ack { ok: true, ack_mac: BASE64.encode(mac(&keys.ack, &transcript)) };
     // A lost ack only leaves the host waiting; this device already has a key it can trust.
-    let _ = send(&mut ws, &ack).await;
 
     Some(JoinedKeyMaterial { vault_key, owner_address: payload.owner_address })
 }
