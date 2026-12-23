@@ -7,5 +7,5 @@ pub mod host;
 pub mod join;
 pub mod protocol;
 
-pub use host::PairingHost;
-pub use join::{join, join_with_hosts, JoinedKeyMaterial};
+pub use host::{HostLimits, PairingHost};
+pub use join::{join, join_with_addresses, join_with_hosts, JoinLimits, JoinedKeyMaterial};

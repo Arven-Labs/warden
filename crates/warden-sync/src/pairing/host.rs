@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -11,9 +11,23 @@ use warden_truthid::crypto::ecies_encrypt;
 
 use crate::manifest::{SyncManifest, SyncSecrets};
 
-use super::protocol::{code_proof, derive_code_key, generate_pairing_code, KeyMaterialPayload, PairingMessage, PAIRING_PORTS, PAIRING_TIMEOUT};
+use super::protocol::{code_proof, derive_code_key, generate_pairing_code, KeyMaterialPayload, V1Message, PAIRING_PORTS, PAIRING_TIMEOUT};
 
 type WsSink = SplitSink<WebSocketStream<TcpStream>, Message>;
+
+/// How long the host waits, for one connection and in all, and how many connections it serves at once.
+#[derive(Debug, Clone, Copy)]
+pub struct HostLimits {
+    pub session_timeout: Duration,
+    pub connection_timeout: Duration,
+    pub max_connections: usize,
+}
+
+impl Default for HostLimits {
+    fn default() -> Self {
+        Self { session_timeout: PAIRING_TIMEOUT, connection_timeout: Duration::from_secs(5), max_connections: 16 }
+    }
+}
 
 /// The device *showing* the code — it already has the vault key, so it's the one anchored and
 /// listening; the device the code gets typed into (`join`/`join_with_hosts`) is the one that
@@ -41,22 +55,23 @@ impl PairingHost {
     /// once a joiner proves it has the code. Does no accepting yet — call `wait_for_join` for
     /// that.
     pub async fn start(secrets: &SyncSecrets, manifest: &SyncManifest) -> anyhow::Result<Self> {
-        let code = generate_pairing_code();
-        let code_key = derive_code_key(&code)?;
-
-        let mut bound = None;
         for port in PAIRING_PORTS {
-            if let Ok(listener) = TcpListener::bind(("0.0.0.0", port)).await {
-                bound = Some(listener);
-                break;
+            if let Ok(host) = Self::start_on(secrets, manifest, port, HostLimits::default()).await {
+                return Ok(host);
             }
         }
-        let listener = bound.ok_or_else(|| anyhow::anyhow!("no free port in the pairing range {PAIRING_PORTS:?}"))?;
+        anyhow::bail!("no free port in the pairing range {PAIRING_PORTS:?}")
+    }
 
+    /// Same as `start`, on a chosen port (`0` picks a free one) and with chosen limits — used by tests.
+    pub async fn start_on(secrets: &SyncSecrets, manifest: &SyncManifest, port: u16, limits: HostLimits) -> anyhow::Result<Self> {
+        let code = generate_pairing_code();
+        let code_key = derive_code_key(&code)?;
+        let listener = TcpListener::bind(("0.0.0.0", port)).await?;
         let key_material =
             KeyMaterialPayload { vault_key_b64: BASE64.encode(secrets.vault_key), owner_address: manifest.owner_address.clone() };
 
-        Ok(Self { code, listener, code_key, key_material, deadline: Instant::now() + PAIRING_TIMEOUT })
+        Ok(Self { code, listener, code_key, key_material, deadline: Instant::now() + limits.session_timeout })
     }
 
     /// Accepts connections until one completes a full Hello->KeyMaterial->Ack exchange with the
@@ -96,19 +111,19 @@ async fn handle_one_connection(
     let Message::Text(text) = first? else {
         return Ok(false);
     };
-    let (proof, joiner_pub) = match serde_json::from_str::<PairingMessage>(&text)? {
-        PairingMessage::Hello { code_proof, joiner_ecies_pub, .. } => (code_proof, joiner_ecies_pub),
+    let (proof, joiner_pub) = match serde_json::from_str::<V1Message>(&text)? {
+        V1Message::Hello { code_proof, joiner_ecies_pub, .. } => (code_proof, joiner_ecies_pub),
         _ => return Ok(false),
     };
 
     if proof != code_proof(code_key) {
-        let _ = send(&mut sink, &PairingMessage::Error { reason: "wrong code".to_string() }).await;
+        let _ = send(&mut sink, &V1Message::Error { reason: "wrong code".to_string() }).await;
         return Ok(false);
     }
 
     let payload_json = serde_json::to_vec(key_material)?;
     let encrypted = ecies_encrypt(&payload_json, &joiner_pub)?;
-    send(&mut sink, &PairingMessage::KeyMaterial { v: 1, payload_b64: BASE64.encode(encrypted) }).await?;
+    send(&mut sink, &V1Message::KeyMaterial { v: 1, payload_b64: BASE64.encode(encrypted) }).await?;
 
     let Some(ack) = stream.next().await else {
         return Ok(false);
@@ -116,10 +131,10 @@ async fn handle_one_connection(
     let Message::Text(text) = ack? else {
         return Ok(false);
     };
-    Ok(matches!(serde_json::from_str::<PairingMessage>(&text)?, PairingMessage::Ack { ok: true }))
+    Ok(matches!(serde_json::from_str::<V1Message>(&text)?, V1Message::Ack { ok: true }))
 }
 
-async fn send(sink: &mut WsSink, msg: &PairingMessage) -> anyhow::Result<()> {
+async fn send(sink: &mut WsSink, msg: &V1Message) -> anyhow::Result<()> {
     let json = serde_json::to_string(msg)?;
     sink.send(Message::Text(json.into())).await?;
     Ok(())

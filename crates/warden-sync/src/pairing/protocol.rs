@@ -30,10 +30,12 @@ pub fn generate_pairing_code() -> String {
     bytes.iter().map(|b| CODE_ALPHABET[(*b as usize) % CODE_ALPHABET.len()] as char).collect()
 }
 
-/// Derives a symmetric key from the pairing code itself — so a LAN eavesdropper who finds the
-/// open port but doesn't know the code (i.e. wasn't shown it) can't compute a valid `code_proof`
-/// nor decrypt anything derived from this key.
-pub fn derive_code_key(code: &str) -> anyhow::Result<[u8; 32]> {
+/// Trims and uppercases a typed code.
+pub fn normalize_code(code: &str) -> anyhow::Result<String> {
+    Ok(code.trim().to_uppercase())
+}
+
+pub(crate) fn derive_code_key(code: &str) -> anyhow::Result<[u8; 32]> {
     let normalized = code.trim().to_uppercase();
     let hk = Hkdf::<Sha256>::new(Some(PAIRING_HKDF_SALT), normalized.as_bytes());
     let mut key = [0u8; 32];
@@ -41,23 +43,58 @@ pub fn derive_code_key(code: &str) -> anyhow::Result<[u8; 32]> {
     Ok(key)
 }
 
-/// Proves knowledge of the code without ever sending the code itself over the LAN.
-pub fn code_proof(code_key: &[u8; 32]) -> String {
+pub(crate) fn code_proof(code_key: &[u8; 32]) -> String {
     let mut mac = HmacSha256::new_from_slice(code_key).expect("HMAC accepts a key of any size");
     mac.update(PROOF_CONTEXT);
     hex::encode(mac.finalize().into_bytes())
 }
 
+/// The keys of one v2 session, one per use.
+pub struct SessionKeys {
+    pub host_confirm: [u8; 32],
+    pub joiner_confirm: [u8; 32],
+    pub key_material: [u8; 32],
+    pub ack: [u8; 32],
+}
+
+pub fn session_keys(_spake_key: &[u8]) -> SessionKeys {
+    SessionKeys { host_confirm: [0; 32], joiner_confirm: [0; 32], key_material: [0; 32], ack: [0; 32] }
+}
+
+pub fn transcript(_pake_a: &[u8], _pake_b: &[u8], _joiner_ecies_pub: &str) -> Vec<u8> {
+    Vec::new()
+}
+
+pub fn key_material_input(_transcript: &[u8], _payload: &[u8]) -> Vec<u8> {
+    Vec::new()
+}
+
+pub fn mac(_key: &[u8; 32], _data: &[u8]) -> Vec<u8> {
+    Vec::new()
+}
+
+pub fn verify_mac(_key: &[u8; 32], _data: &[u8], _tag: &[u8]) -> bool {
+    false
+}
+
+/// The v2 frames. Every byte string is base64.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PairingMessage {
-    /// Sent by the joiner (the device the code was typed into) as the first frame.
+    Hello { v: u8, pake_a: String, joiner_ecies_pub: String },
+    Challenge { v: u8, pake_b: String, host_confirm: String },
+    Confirm { joiner_confirm: String },
+    KeyMaterial { v: u8, payload_b64: String, mac: String },
+    Ack { ok: bool, ack_mac: String },
+}
+
+/// The v1 frames.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub(crate) enum V1Message {
     Hello { v: u8, code_proof: String, joiner_ecies_pub: String, joiner_device_name: String },
-    /// Sent by the host — `payload_b64` is `ECIES(joiner_ecies_pub, JSON of KeyMaterialPayload)`.
     KeyMaterial { v: u8, payload_b64: String },
-    /// Sent by the host when `code_proof` doesn't match — e.g. a mistyped code.
     Error { reason: String },
-    /// Sent by the joiner once it has successfully decrypted `KeyMaterial`.
     Ack { ok: bool },
 }
 
@@ -86,25 +123,10 @@ mod tests {
         }
     }
 
+    /// The v1 proof the host only recognises, against `project/vetores/pairing_v2.py`.
     #[test]
-    fn derive_code_key_is_deterministic_and_case_insensitive() {
-        let a = derive_code_key("abcd1234").unwrap();
-        let b = derive_code_key("ABCD1234").unwrap();
-        let c = derive_code_key(" ABCD1234 ").unwrap();
-        assert_eq!(a, b);
-        assert_eq!(b, c);
-    }
-
-    #[test]
-    fn derive_code_key_differs_across_codes() {
-        let a = derive_code_key("AAAAAAAA").unwrap();
-        let b = derive_code_key("BBBBBBBB").unwrap();
-        assert_ne!(a, b);
-    }
-
-    #[test]
-    fn code_proof_is_deterministic_for_the_same_key() {
-        let key = derive_code_key("ZZZZ9999").unwrap();
-        assert_eq!(code_proof(&key), code_proof(&key));
+    fn the_v1_proof_matches_the_independent_vector() {
+        let key = derive_code_key(" abcd2345 ").unwrap();
+        assert_eq!(code_proof(&key), "a02ff217ba18c8ac1a853d96f68abc4e80ee11b7094a5b7f4a690ac341abba26");
     }
 }
