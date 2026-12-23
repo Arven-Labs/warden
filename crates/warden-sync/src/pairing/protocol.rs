@@ -30,7 +30,7 @@ const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_LEN: usize = 8;
 /// The LAN pairing code: longer, to make the proof an old Warden gives away expensive to reverse. That proof depends on the code
 /// alone, so it can also be attacked with a table built beforehand: the length raises the cost, it does not rule it out (ADR 0006).
-const LAN_CODE_LEN: usize = 12;
+const LAN_CODE_LEN: usize = 10;
 
 pub(crate) const PROTOCOL_VERSION: u8 = 2;
 
