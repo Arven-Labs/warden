@@ -213,7 +213,7 @@ pub async fn run_sync_allowing_empty_and_adopt(engine: &SyncEngine, runner: &Syn
     if payload.cycle_skipped {
         return Ok(payload);
     }
-    engine.arca_set_hub(hub_id).await.map_err(|e| format!("the sync worked, but the hub could not be recorded for the automatic sync: {e:#}"))?;
+    let _ = hub_id;
     runner.resume_arca();
     Ok(payload)
 }
