@@ -3984,7 +3984,7 @@ fn arca_report_card_style(report: &ArcaSyncReport) -> Style {
 fn arca_rotated_card_style(sent: Option<&Result<ArcaSyncReport, String>>) -> Style {
     match sent {
         Some(Err(_)) => error_style(),
-        Some(Ok(report)) => arca_report_card_style(report),
+        Some(Ok(_)) => accent_style(),
         None => accent_style(),
     }
 }
