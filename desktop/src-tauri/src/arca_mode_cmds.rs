@@ -2163,6 +2163,181 @@ mod tests {
         assert_eq!(runner.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), Some("hub-stopped"), "the skipped cycle did not lift the stop");
     }
 
+    // ---------- the manual sync that reaches a working hub ----------
+
+    /// A model nobody calls: the hub needs an `Orchestrator` to bind, and the arca cycle never asks the model.
+    struct NoModel;
+
+    #[async_trait::async_trait]
+    impl warden_core::model::ModelProvider for NoModel {
+        async fn chat_stream(&self, _messages: Vec<warden_core::model::Message>, _tools: Vec<warden_core::tool::ToolSpec>) -> anyhow::Result<warden_core::model::ChatStream> {
+            anyhow::bail!("not asked by the arca sync")
+        }
+    }
+
+    /// A real hub on loopback, only the arca routes: it stores what a device pushes and hands it back on the next round.
+    struct Hub {
+        addr: std::net::SocketAddr,
+        devices: warden_server::PairingStore,
+    }
+
+    /// Starts a hub for one test. The server runs detached until the test ends (the `#[tokio::test]` runtime drops the task); the
+    /// hub directory stays on disk, like the other tests' base directories.
+    async fn hub(name: &str) -> Hub {
+        use warden_core::memory::Vault;
+        use warden_core::orchestrator::Orchestrator;
+        use warden_server::arca_api::ArcaLimits;
+        use warden_server::Server;
+        let dir = std::env::temp_dir().join(format!(
+            "warden-desktop-arca-hub-{name}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let orchestrator = Orchestrator::new(std::sync::Arc::new(NoModel), std::sync::Arc::new(Vault::new(dir.join("vault"))));
+        let devices_path = dir.join("devices.json");
+        let server = Server::bind("127.0.0.1:0".parse().unwrap(), "test-key", "Test Hub", std::sync::Arc::new(orchestrator), dir.join("conversations"), devices_path.clone())
+            .await
+            .unwrap()
+            .with_arca_limits(dir.join("arca"), ArcaLimits::default());
+        let addr = server.local_addr().unwrap();
+        let _serving = tokio::spawn(server.serve());
+        Hub { addr, devices: warden_server::PairingStore::new(devices_path) }
+    }
+
+    impl Hub {
+        /// A store for an approved device of the one owner. Every hub here serves one test and one device, so the pairing key is
+        /// always enough (no invite needed).
+        fn store(&self, id: &str) -> HubStore {
+            use warden_server::PairingProof;
+            let token = self.devices.authenticate_as(id, id, None, PairingProof::PairingKey).unwrap().unwrap().issued_token.unwrap();
+            self.devices.approve(id).unwrap();
+            HubStore::new(&format!("http://{}", self.addr), &token).unwrap()
+        }
+    }
+
+    /// P212 (7): a manual sync that reaches the hub takes the success path: the chosen hub is adopted for the automatic loop and the stop
+    /// a refused token had put on the loop is lifted. The other tests of `run_sync_and_adopt` end before the hub.
+    #[tokio::test]
+    async fn a_manual_sync_that_reaches_the_hub_adopts_it_and_lifts_the_stop() {
+        use warden_sync::arca_mode::{load_mode, mode_path_for};
+        let hub = hub("adopt-ok").await;
+        let keyed = device_with_key("adopt-ok");
+        std::fs::write(keyed.base.join("vault").join("note.md"), "hello").unwrap();
+        enable(&keyed.engine, false, false, 1).await.unwrap();
+        let runner = halted_runner(&keyed, "hub-stopped").await;
+        let store = hub.store("dev-adopt-ok");
+        let payload = run_sync_and_adopt(&keyed.engine, &runner, &store, "hub-1", 2).await.expect("the sync against a working hub succeeds");
+        assert!(!payload.cycle_skipped, "premise: the cycle was not skipped");
+        assert_eq!(
+            load_mode(&mode_path_for(&keyed.base.join("sync_manifest.json"))).unwrap().unwrap().hub_id.as_deref(),
+            Some("hub-1"),
+            "the hub was adopted"
+        );
+        assert_eq!(runner.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), None, "the stop was lifted");
+    }
+
+    /// P212 (7): the success path of `run_sync_allowing_empty_and_adopt` too (confirmation of the vault, with nothing emptied): it adopts
+    /// the chosen hub and lifts the stop.
+    #[tokio::test]
+    async fn a_confirmed_manual_sync_that_reaches_the_hub_adopts_it_and_lifts_the_stop() {
+        use warden_sync::arca_mode::{load_mode, mode_path_for};
+        let hub = hub("adopt-empty-ok").await;
+        let keyed = device_with_key("adopt-empty-ok");
+        std::fs::write(keyed.base.join("vault").join("note.md"), "hello").unwrap();
+        enable(&keyed.engine, false, true, 1).await.unwrap();
+        let runner = halted_runner(&keyed, "hub-stopped").await;
+        let store = hub.store("dev-adopt-empty-ok");
+        let payload = run_sync_allowing_empty_and_adopt(&keyed.engine, &runner, &store, "hub-1", 2, "vault").await.expect("the sync against a working hub succeeds");
+        assert!(!payload.cycle_skipped, "premise: the cycle was not skipped");
+        assert_eq!(
+            load_mode(&mode_path_for(&keyed.base.join("sync_manifest.json"))).unwrap().unwrap().hub_id.as_deref(),
+            Some("hub-1"),
+            "the hub was adopted"
+        );
+        assert_eq!(runner.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), None, "the stop was lifted");
+    }
+
+    /// P212 (7): the guard of the skipped cycle in `run_sync_and_adopt` (no confirmation in play) follows `cycle_skipped` for a missing
+    /// logins folder too: the hub is not adopted nor the stop lifted.
+    #[tokio::test]
+    async fn a_plain_sync_with_a_missing_logins_folder_does_not_adopt_the_hub_nor_lift_the_stop() {
+        use warden_sync::arca_mode::{load_mode, mode_path_for};
+        let keyed = device_with_key("adopt-plain-logins-folder-gone");
+        std::fs::write(keyed.base.join("vault").join("note.md"), "hello").unwrap();
+        enable(&keyed.engine, false, true, 1).await.unwrap();
+        std::fs::remove_dir_all(keyed.base.join("mcp_oauth")).unwrap();
+        let runner = halted_runner(&keyed, "hub-stopped").await;
+        // A hub nobody listens on: a cycle that talked to it would fail, so an `Ok` here is a cycle that did not.
+        let down = HubStore::new("http://127.0.0.1:1", "tok").unwrap();
+        let payload = run_sync_and_adopt(&keyed.engine, &runner, &down, "hub-1", 2).await.expect("the missing logins folder ends the cycle before the hub");
+        assert!(payload.secret_folder_missing, "premise: the accepted logins folder is gone");
+        assert!(!payload.vault_emptied, "premise: the vault was not emptied");
+        assert!(payload.cycle_skipped, "premise: the cycle never reached the hub");
+        assert_eq!(
+            load_mode(&mode_path_for(&keyed.base.join("sync_manifest.json"))).unwrap().unwrap().hub_id.as_deref(),
+            Some("hub-stopped"),
+            "the hub was not adopted"
+        );
+        assert_eq!(runner.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), Some("hub-stopped"), "the skipped cycle did not lift the stop");
+    }
+
+    /// A device in arca mode with the logins accepted and one login in its first manifest, now deleted from the folder together with
+    /// the synced mark: the next cycle finds the logins emptied with no confirmation behind it.
+    async fn device_with_the_logins_emptied(name: &str) -> Device {
+        let keyed = device_with_key(name);
+        std::fs::write(keyed.base.join("vault").join("note.md"), "hello").unwrap();
+        let oauth = keyed.base.join("mcp_oauth");
+        std::fs::create_dir_all(&oauth).unwrap();
+        std::fs::write(oauth.join("github.json"), "token").unwrap();
+        enable(&keyed.engine, false, true, 1).await.unwrap();
+        for entry in std::fs::read_dir(&oauth).unwrap() {
+            std::fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        keyed
+    }
+
+    /// P212 (7): the logins emptied (every login gone, the folder kept) end the cycle before the hub without a confirmation, so the plain
+    /// `run_sync_and_adopt` does not adopt the hub nor lift the stop either.
+    #[tokio::test]
+    async fn a_plain_sync_with_the_logins_emptied_does_not_adopt_the_hub_nor_lift_the_stop() {
+        use warden_sync::arca_mode::{load_mode, mode_path_for};
+        let keyed = device_with_the_logins_emptied("adopt-secret-emptied").await;
+        let runner = halted_runner(&keyed, "hub-stopped").await;
+        // A hub nobody listens on: a cycle that talked to it would fail, so an `Ok` here is a cycle that did not.
+        let down = HubStore::new("http://127.0.0.1:1", "tok").unwrap();
+        let payload = run_sync_and_adopt(&keyed.engine, &runner, &down, "hub-1", 2).await.expect("the emptied logins end the cycle before the hub");
+        assert!(payload.secret_emptied, "premise: the logins were taken for emptied: {payload:?}");
+        assert!(!payload.vault_emptied, "premise: the vault was not emptied");
+        assert!(payload.cycle_skipped, "premise: the cycle never reached the hub");
+        assert_eq!(
+            load_mode(&mode_path_for(&keyed.base.join("sync_manifest.json"))).unwrap().unwrap().hub_id.as_deref(),
+            Some("hub-stopped"),
+            "the hub was not adopted"
+        );
+        assert_eq!(runner.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), Some("hub-stopped"), "the skipped cycle did not lift the stop");
+    }
+
+    /// P212 (7): confirming one class (the vault) does not excuse the logins emptied, so `run_sync_allowing_empty_and_adopt` still ends
+    /// the cycle before the hub and neither adopts the hub nor lifts the stop.
+    #[tokio::test]
+    async fn a_vault_confirmation_does_not_excuse_the_logins_emptied_and_the_hub_is_not_adopted() {
+        use warden_sync::arca_mode::{load_mode, mode_path_for};
+        let keyed = device_with_the_logins_emptied("adopt-secret-emptied-confirmed-vault").await;
+        let runner = halted_runner(&keyed, "hub-stopped").await;
+        // A hub nobody listens on: a cycle that talked to it would fail, so an `Ok` here is a cycle that did not.
+        let down = HubStore::new("http://127.0.0.1:1", "tok").unwrap();
+        let payload = run_sync_allowing_empty_and_adopt(&keyed.engine, &runner, &down, "hub-1", 2, "vault").await.expect("the emptied logins end the cycle before the hub");
+        assert!(payload.secret_emptied, "premise: the logins were taken for emptied: {payload:?}");
+        assert!(!payload.vault_emptied, "premise: the vault was not emptied");
+        assert!(payload.cycle_skipped, "premise: the cycle never reached the hub");
+        assert_eq!(
+            load_mode(&mode_path_for(&keyed.base.join("sync_manifest.json"))).unwrap().unwrap().hub_id.as_deref(),
+            Some("hub-stopped"),
+            "the hub was not adopted"
+        );
+        assert_eq!(runner.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), Some("hub-stopped"), "the skipped cycle did not lift the stop");
+    }
+
     // ---------- status ----------
 
     #[test]
