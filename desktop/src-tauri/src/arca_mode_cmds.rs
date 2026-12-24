@@ -780,9 +780,18 @@ impl LoopStatus {
     /// cycle or the integrity check. While stopped, that rejection is the error told in place of whatever `last.error` has (it can be
     /// an older rejection from before a manual sync lifted the stop, or an error of a cycle already in flight when the check stopped
     /// the loop). Not stopped, a rejection in `last` is filtered out (the stop was lifted) and any other error stays until the next
-    /// cycle replaces it.
+    /// cycle replaces it. With no cycle yet (`last` is `None`), a stop is still told (`at_ms` 0, no report), so a check that refused
+    /// the token before the loop recorded anything is not hidden; without a stop there is nothing to say (`None`).
     pub fn of(last: Option<LoopReport>, halted: Option<&str>) -> Option<LoopStatus> {
-        let last = last?;
+        let Some(last) = last else {
+            let detail = halted?;
+            return Some(LoopStatus {
+                at_ms: 0,
+                report: None,
+                error: Some(LoopError { kind: LoopErrorKind::AuthRejected, message: detail.to_string() }),
+                stopped: true,
+            });
+        };
         let error = match halted {
             Some(detail) => Some(LoopError { kind: LoopErrorKind::AuthRejected, message: detail.to_string() }),
             None => last.error.filter(|error| error.kind != LoopErrorKind::AuthRejected),
