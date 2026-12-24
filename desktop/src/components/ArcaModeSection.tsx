@@ -83,10 +83,16 @@ function ArcaModeSection() {
       .catch((e) => setResult({ ok: false, text: String(e) }));
   }
 
+  // Bumped on every question about the loop: an answer from an older question must not overwrite what a newer question (or the
+  // optimistic update of a sync that reached the hub, whose `finally` asks again) already put on the screen.
+  const loopAsk = useRef(0);
   // What the last automatic cycle did. Best effort: if the question fails the screen keeps what it had (it is a warning, not a result).
   function refreshLoop() {
+    const asked = ++loopAsk.current;
     invoke<LoopStatus | null>("arca_loop_last")
-      .then(setLoop)
+      .then((status) => {
+        if (asked === loopAsk.current) setLoop(status);
+      })
       .catch(() => {});
     // A cycle (the loop's or a manual one) is what saves a copy, so the list is asked again at the same moments. The same goes for the
     // files set aside: they come from the recovery a cycle starts with.
@@ -332,7 +338,9 @@ function ArcaModeSection() {
       // A cycle that never reached the hub (an emptied class or a missing logins folder) is not a success, and it proved nothing about the hub.
       setResult({ ok: !report.cycleSkipped, text: summary.conflicts > 0 ? `${sentence} ${t("arca.syncConflicts", { count: summary.conflicts })}` : sentence, notices: noticesOf(report) });
       // A sync that reached the hub lifted the stop in the backend (`resume_arca`); show it at once, without waiting for the question
-      // below (which can fail and is best effort). Mirrors the filter of `LoopStatus::of`: the refusal error goes with the stop.
+      // below (which can fail and is best effort). Mirrors the filter of `LoopStatus::of`: the refusal error goes with the stop. The
+      // `refreshLoop` of `noteManualSync` (in the `finally` right after, with no await between it and this update) bumps `loopAsk`,
+      // so an answer already in flight cannot undo this.
       if (!report.cycleSkipped) setLoop((l) => (l ? { ...l, stopped: false, error: l.error?.kind === "authRejected" ? null : l.error } : l));
     } catch (e) {
       setResult({ ok: false, text: t("arca.syncFailed", { message: String(e) }) });
