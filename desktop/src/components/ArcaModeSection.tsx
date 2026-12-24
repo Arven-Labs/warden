@@ -125,16 +125,19 @@ function ArcaModeSection() {
     }
   }
 
-  // Set by a confirmed rotation until the next read of pending epochs succeeds: a read that fails or answers out of order must not lose
-  // the mark that the list may have emptied because of this computer's own rotation (see `LoadedEpochs`).
-  const rotatedPending = useRef(false);
+  // Bumped when this computer's own rotation is confirmed; each read remembers the generation it started in, and the first one to
+  // succeed past the last delivered generation carries the rotation. A read that fails, answers out of order or started before the
+  // rotation neither loses the mark nor consumes it (see `LoadedEpochs`).
+  const rotationGen = useRef(0);
+  const rotatedSeen = useRef(0);
   // Best effort: if the question fails the screen keeps what it had. Only asked with the mode on (see the effect below).
   function refreshEpochs(afterRotation = false) {
-    if (afterRotation) rotatedPending.current = true;
+    if (afterRotation) rotationGen.current += 1;
+    const startedAt = rotationGen.current;
     invoke<PendingEpoch[] | null>("arca_epochs_pending")
       .then((items) => {
-        const rotated = rotatedPending.current;
-        rotatedPending.current = false;
+        const rotated = startedAt > rotatedSeen.current;
+        if (rotated) rotatedSeen.current = startedAt;
         setEpochs(items ?? []);
         // The pairing section has its own copy of this for the swap buttons. Not "arca-epochs-changed": this section listens to it.
         window.dispatchEvent(new CustomEvent<LoadedEpochs>("arca-epochs-loaded", { detail: { epochs: items ?? [], rotated } }));
