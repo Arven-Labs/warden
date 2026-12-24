@@ -2096,6 +2096,7 @@ mod tests {
     /// of the automatic loop either (the hub choice is pinned by `a_manual_sync_that_never_reached_the_hub_does_not_choose_it`).
     #[tokio::test]
     async fn a_manual_sync_that_never_reached_the_hub_does_not_lift_the_stop() {
+        use warden_sync::arca_mode::{load_mode, mode_path_for};
         let keyed = device_with_key("adopt-skipped-halt");
         std::fs::write(keyed.base.join("vault").join("note.md"), "hello").unwrap();
         enable(&keyed.engine, false, false, 1).await.unwrap();
@@ -2106,6 +2107,11 @@ mod tests {
         let payload = run_sync_and_adopt(&keyed.engine, &runner, &down, "hub-1", 2).await.expect("the emptied vault ends the cycle before the hub");
         assert!(payload.vault_emptied, "premise: the vault was taken for emptied");
         assert!(payload.cycle_skipped, "premise: the cycle never reached the hub");
+        assert_eq!(
+            load_mode(&mode_path_for(&keyed.base.join("sync_manifest.json"))).unwrap().unwrap().hub_id.as_deref(),
+            Some("hub-stopped"),
+            "the hub was not adopted"
+        );
         assert_eq!(runner.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), Some("hub-stopped"), "the skipped cycle did not lift the stop");
     }
 
@@ -2124,6 +2130,30 @@ mod tests {
         let down = HubStore::new("http://127.0.0.1:1", "tok").unwrap();
         let payload = run_sync_allowing_empty_and_adopt(&keyed.engine, &runner, &down, "hub-1", 2, "secret").await.expect("the emptied vault ends the cycle before the hub");
         assert!(payload.vault_emptied, "premise: the vault was taken for emptied");
+        assert!(payload.cycle_skipped, "premise: the cycle never reached the hub");
+        assert_eq!(
+            load_mode(&mode_path_for(&keyed.base.join("sync_manifest.json"))).unwrap().unwrap().hub_id.as_deref(),
+            Some("hub-stopped"),
+            "the hub was not adopted"
+        );
+        assert_eq!(runner.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), Some("hub-stopped"), "the skipped cycle did not lift the stop");
+    }
+
+    /// P212 (7): the guard follows `cycle_skipped`, not only the vault being emptied: a cycle skipped because the accepted logins
+    /// folder went missing does not adopt the hub nor lift the stop either.
+    #[tokio::test]
+    async fn a_cycle_skipped_for_a_missing_logins_folder_does_not_adopt_the_hub_nor_lift_the_stop() {
+        use warden_sync::arca_mode::{load_mode, mode_path_for};
+        let keyed = device_with_key("adopt-logins-folder-gone");
+        std::fs::write(keyed.base.join("vault").join("note.md"), "hello").unwrap();
+        enable(&keyed.engine, false, true, 1).await.unwrap();
+        std::fs::remove_dir_all(keyed.base.join("mcp_oauth")).unwrap();
+        let runner = halted_runner(&keyed, "hub-stopped").await;
+        // A hub nobody listens on: a cycle that talked to it would fail, so an `Ok` here is a cycle that did not.
+        let down = HubStore::new("http://127.0.0.1:1", "tok").unwrap();
+        let payload = run_sync_allowing_empty_and_adopt(&keyed.engine, &runner, &down, "hub-1", 2, "vault").await.expect("the missing logins folder ends the cycle before the hub");
+        assert!(payload.secret_folder_missing, "premise: the accepted logins folder is gone");
+        assert!(!payload.vault_emptied, "premise: the vault was not emptied");
         assert!(payload.cycle_skipped, "premise: the cycle never reached the hub");
         assert_eq!(
             load_mode(&mode_path_for(&keyed.base.join("sync_manifest.json"))).unwrap().unwrap().hub_id.as_deref(),
