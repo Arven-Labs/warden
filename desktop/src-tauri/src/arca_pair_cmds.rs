@@ -423,7 +423,9 @@ mod tests {
     #[test]
     fn a_swap_that_finds_nothing_newer_is_an_outcome_with_the_core_sentence() {
         let message = key_swap_message(&KeySwapError::NothingNewer);
-        assert_eq!(swap_outcome(Err(KeySwapError::NothingNewer)), Ok(Outcome::NothingNewer(message)));
+        assert_eq!(swap_outcome(Err(KeySwapError::NothingNewer)), Ok(Outcome::NothingNewer(message.clone())));
+        // The screen reads this shape (`{ nothingNewer: "<sentence>" }`): an object, not "done", carrying the core's sentence.
+        assert_eq!(serde_json::to_value(Outcome::NothingNewer(message.clone())).unwrap(), json!({"nothingNewer": message}));
     }
 
     #[test]
