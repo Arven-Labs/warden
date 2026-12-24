@@ -784,7 +784,7 @@ impl LoopStatus {
     pub fn of(last: Option<LoopReport>, halted: Option<&str>) -> Option<LoopStatus> {
         let last = last?;
         let error = match halted {
-            Some(detail) => Some(LoopError { kind: LoopErrorKind::AuthRejected, message: detail.to_string() }),
+            Some(detail) => last.error.map(|_| LoopError { kind: LoopErrorKind::AuthRejected, message: detail.to_string() }),
             None => last.error.filter(|error| error.kind != LoopErrorKind::AuthRejected),
         };
         Some(LoopStatus { at_ms: last.at_ms, report: last.report, error, stopped: halted.is_some() })
