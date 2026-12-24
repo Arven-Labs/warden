@@ -922,7 +922,7 @@ pub async fn verify_cycle_recording(engine: &SyncEngine, hubs_path: &Path, confi
 /// A manual sync that worked is what chooses the hub for the automatic loop, and it lifts a stop the loop had put on it.
 pub async fn run_sync_and_adopt(engine: &SyncEngine, runner: &SyncRunner, hub: &HubStore, hub_id: &str, now_ms: u64) -> Result<SyncPayload, String> {
     let payload = run_sync(engine, hub, now_ms).await?;
-    if payload.cycle_skipped {
+    if payload.vault_emptied {
         return Ok(payload);
     }
     engine.arca_set_hub(hub_id).await.map_err(|e| format!("the sync worked, but the hub could not be recorded for the automatic sync: {e:#}"))?;
