@@ -631,7 +631,8 @@ describe("pairing a device with arca on the desktop", () => {
         // The epoch went away between the confirmation and the core's precheck, so the swap ends without changing anything.
         pending = [];
         run.resolve({ nothingNewer: "no newer key epoch is pending on this device, so there is nothing to swap to. Nothing was changed." });
-        await page.getByText(/Pairing failed: no newer key epoch is pending on this device/).waitFor(WAIT);
+        await page.locator("p.settings-error-banner").getByText(/Pairing failed: no newer key epoch is pending on this device/).waitFor(WAIT);
+        assert.equal(await page.locator("p.settings-success-banner").count(), 0, "finding nothing newer is not a success");
         assert.equal(await page.getByText(/Key replaced on this device/).count(), 0, "nothing was replaced");
         pending = [NEWER];
         await loop.run(opened);
