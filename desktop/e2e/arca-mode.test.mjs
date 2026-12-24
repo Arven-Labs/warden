@@ -954,7 +954,7 @@ describe("the arca mode of the vault on the desktop", () => {
     // P212 (9): two questions about the loop can be in flight; a slower answer from before a manual sync must not bring the stop back.
     test("a stale loop answer does not bring the stop back after a manual sync lifted it", { timeout: TIMEOUT }, async () => {
       const stoppedLoop = loopOf({ report: null, error: { kind: "authRejected", message: "401 from the hub" }, stopped: true }, Date.now() - 60_000);
-      const runningLoop = loopOf({ report: null, error: null, stopped: false }, Date.now() - 60_000);
+      const runningLoop = loopOf({ report: { ...CLEAN_CYCLE, secretFolderMissing: true, cycleSkipped: true }, error: null, stopped: false });
       let asks = 0;
       let held = null;
       const { context, page, calls, errors } = await openSync(ON, {
@@ -977,15 +977,18 @@ describe("the arca mode of the vault on the desktop", () => {
         for (let wait = 0; wait < 50 && held === null; wait++) await page.waitForTimeout(100);
         assert.ok(held, "the premise: an older question about the loop is still in flight");
 
-        // ...when a manual sync that reaches the hub lifts the stop, and the question asked after it answers.
+        // ...when a manual sync that reaches the hub lifts the stop, and the question asked after it answers with its warning.
         await page.getByRole("button", { name: "Sync now", exact: true }).click();
         await page.getByText("Nothing new.").waitFor();
+        const warning = page.getByText(/The MCP logins folder is gone/);
+        await warning.waitFor();
         await page.getByText(/Automatic sync stopped/).waitFor({ state: "detached", timeout: 5000 });
-        assert.equal(asks >= 3, true, "the premise: the newer answer about the loop already arrived");
+        assert.equal(asks >= 3, true, "the premise: the newer question about the loop was asked");
 
         held.resolve(stoppedLoop);
         await page.waitForTimeout(500);
         assert.equal(await page.getByText(/Automatic sync stopped/).count(), 0, "the older answer does not bring the stop back");
+        assert.equal(await warning.count(), 1, "the newer answer stays on the screen");
         assert.deepEqual(errors, [], "the page raised no error");
       } finally {
         held?.resolve(stoppedLoop);
