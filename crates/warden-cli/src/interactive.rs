@@ -3957,7 +3957,7 @@ async fn cmd_arca_sync(terminal: &mut CliTerminal, session: &CliSession) -> anyh
         Err(message) => return arca_error_card(terminal, message),
     };
     match engine.arca_sync(&hub, now_millis()).await {
-        Ok(report) => render_message_card(terminal, "arca", accent_style(), arca_report_lines(&report).into_iter().map(|line| (line, Style::default())).collect()),
+        Ok(report) => render_message_card(terminal, "arca", arca_report_card_style(&report), arca_report_lines(&report).into_iter().map(|line| (line, Style::default())).collect()),
         Err(err) if is_auth_rejected(&err) => arca_error_card(terminal, tr!("arca.hub_refused")),
         Err(err) => arca_error_card(terminal, format!("{err:#}")),
     }
@@ -3973,6 +3973,20 @@ fn hub_store_for(url: &str, token: &str) -> Result<warden_sync::arca_sync::HubSt
     let hub = SavedHub { id: String::new(), name: url.to_string(), url: url.to_string() };
     let identity = RemoteIdentity { device_id: String::new(), device_token: Some(token.to_string()) };
     arca_hub::hub_store(&hub, &identity)
+}
+
+/// The card style for a sync cycle: a cycle that ended before the hub (P206/P209) is a red failure card like the desktop.
+fn arca_report_card_style(report: &ArcaSyncReport) -> Style {
+    if report.cycle_skipped { error_style() } else { accent_style() }
+}
+
+/// The card style for the rotation that sent the new epoch: red when the send failed too; no hub given is not a failure.
+fn arca_rotated_card_style(sent: Option<&Result<ArcaSyncReport, String>>) -> Style {
+    match sent {
+        Some(Err(_)) => error_style(),
+        Some(Ok(report)) => arca_report_card_style(report),
+        None => accent_style(),
+    }
 }
 
 /// What one cycle did, one line each. What it left out or set aside is said on purpose: "done" alone would hide that a class was
@@ -4422,7 +4436,7 @@ async fn finish_arca_rotate(terminal: &mut CliTerminal, engine: &warden_sync::Sy
                 Ok(sent) => sent,
                 Err(error) => Some(Err(format!("{error:#}"))),
             };
-            let style = if matches!(sent, Some(Err(_))) { error_style() } else { accent_style() };
+            let style = arca_rotated_card_style(sent.as_ref());
             render_message_card(terminal, "arca", style, arca_rotated_lines(sent.as_ref()).into_iter().map(|line| (line, Style::default())).collect())
         }
     }
@@ -6241,6 +6255,45 @@ mod tests {
             assert!(lines.iter().any(|l| l.starts_with(warning)), "the emptied warning is still listed: {lines:#?}");
             assert!(!lines.join("\n").contains(sent), "a skipped sync must not read as a sent key: {lines:#?}");
         }
+    }
+
+    /// P212 (6): a sync cycle that ended before the hub (P206/P209) is a failure card (red), like the desktop; a cycle that reached
+    /// the hub keeps the accent card even when a class was emptied on purpose (it sent the removal).
+    #[test]
+    fn a_skipped_sync_cycle_card_is_red_like_the_desktop() {
+        let reached = ArcaSyncReport { vault_emptied: true, secret_emptied: true, ..Default::default() };
+        assert_eq!(arca_report_card_style(&reached), accent_style(), "a cycle that reached the hub is a success card");
+        let wrong: Vec<String> = [
+            ArcaSyncReport { vault_emptied: true, cycle_skipped: true, ..Default::default() },
+            ArcaSyncReport { secret_folder_missing: true, cycle_skipped: true, ..Default::default() },
+            ArcaSyncReport { vault_emptied: true, secret_emptied: true, cycle_skipped: true, ..Default::default() },
+        ]
+        .into_iter()
+        .filter(|report| arca_report_card_style(report) != error_style())
+        .map(|report| format!("{report:?}"))
+        .collect();
+        assert!(wrong.is_empty(), "a cycle that never reached the hub gets a red card: {wrong:#?}");
+    }
+
+    /// P212 (6): the rotation card matches the desktop too: red when the send failed or the cycle that would send it never
+    /// reached the hub (P206/P209), accent when it was sent or when no hub was given (only this computer changed).
+    #[test]
+    fn a_skipped_rotation_card_is_red_and_a_rotation_with_no_hub_is_not() {
+        assert_eq!(arca_rotated_card_style(None), accent_style(), "no hub given: the key changed here, nothing failed to send");
+        let sent = Ok::<ArcaSyncReport, String>(ArcaSyncReport { vault_emptied: true, ..Default::default() });
+        assert_eq!(arca_rotated_card_style(Some(&sent)), accent_style(), "the confirmed emptying reached the hub");
+        let failed = Err::<ArcaSyncReport, String>("hub down".to_string());
+        assert_eq!(arca_rotated_card_style(Some(&failed)), error_style(), "a send that failed is red");
+        let wrong: Vec<String> = [
+            ArcaSyncReport { vault_emptied: true, cycle_skipped: true, ..Default::default() },
+            ArcaSyncReport { secret_folder_missing: true, cycle_skipped: true, ..Default::default() },
+        ]
+        .into_iter()
+        .map(Ok::<ArcaSyncReport, String>)
+        .filter(|report| arca_rotated_card_style(Some(report)) != error_style())
+        .map(|report| format!("{report:?}"))
+        .collect();
+        assert!(wrong.is_empty(), "a rotation whose send was skipped gets a red card: {wrong:#?}");
     }
 
     #[test]
