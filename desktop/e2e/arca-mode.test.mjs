@@ -1877,5 +1877,42 @@ describe("the arca mode of the vault on the desktop", () => {
         await context.close();
       }
     });
+
+    // P224 (14): a rotation that finishes on this computer while the replace confirmation is open empties the pending list. The
+    // confirmation closes, and the rotation block's own result already says what happened: no "nothing was changed" sentence.
+    test("a rotation that finishes under an open replace confirmation closes it without saying nothing was changed", { timeout: TIMEOUT }, async () => {
+      let pending = [{ epoch: 1, id: `manifest/${"ab".repeat(32)}` }];
+      const { context, page, errors } = await openSync(ON, {
+        arca_rotation_begin: () => START,
+        arca_rotation_confirm: () => {
+          pending = [];
+          return null;
+        },
+        arca_sync_run: () => CLEAN_CYCLE,
+        arca_epochs_pending: () => pending,
+      });
+      try {
+        const replace = page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true });
+        await replace.waitFor();
+        await replace.click();
+        const yes = page.getByRole("button", { name: "Yes, replace the key", exact: true });
+        await yes.waitFor();
+
+        // The rotation runs while that confirmation is open.
+        await startRotation(page);
+        await fillAsked(page);
+        await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
+        await page.getByRole("button", { name: "Change the key", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
+        await page.getByText("The key was changed and sent to the hub.").waitFor();
+        await yes.waitFor({ state: "detached", timeout: 5000 });
+        assert.equal(await replace.count(), 0, "the rotation replaced the pending epoch");
+        assert.equal(await page.getByText(/Nothing was changed/).count(), 0, "the rotation did change the key");
+        assert.equal(await page.getByText(/No newer key epoch is pending/).count(), 0, "no click found nothing: the rotation took it away");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
   });
 });
