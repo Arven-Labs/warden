@@ -155,7 +155,6 @@ function ArcaModeSection() {
    * loop with its lists is asked again too (the same questions a manual sync asks). */
   function refreshAfterRotation() {
     refreshStatus();
-    refreshLoop();
   }
 
   /** A manual sync just ended (the Sync now button's or the rotation block's): its time is the newest word over the loop's
