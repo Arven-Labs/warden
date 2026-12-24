@@ -210,9 +210,6 @@ pub async fn run_sync_allowing_empty(engine: &SyncEngine, hub: &HubStore, now_ms
 /// `run_sync_and_adopt` for a confirmed emptying: a manual sync that worked also chooses the hub for the automatic loop.
 pub async fn run_sync_allowing_empty_and_adopt(engine: &SyncEngine, runner: &SyncRunner, hub: &HubStore, hub_id: &str, now_ms: u64, class: &str) -> Result<SyncPayload, String> {
     let payload = run_sync_allowing_empty(engine, hub, now_ms, class).await?;
-    if payload.cycle_skipped {
-        return Ok(payload);
-    }
     engine.arca_set_hub(hub_id).await.map_err(|e| format!("the sync worked, but the hub could not be recorded for the automatic sync: {e:#}"))?;
     runner.resume_arca();
     Ok(payload)
