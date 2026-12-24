@@ -107,19 +107,26 @@ impl PendingPin {
             )
         })?;
 
-        let result_blob = self
-            .sweep_until(
-                |host, port| {
-                    let session_id = session_id.clone();
-                    async move { lan::fetch_result(host, port, &session_id).await }
-                },
-                &host_source,
-            )
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("timed out waiting for the phone's pin result"))?;
-
-        let plaintext = crypto::ecies_decrypt(&result_blob, &self.ecies.secret)?;
-        Ok(serde_json::from_slice(&plaintext)?)
+        let secret = std::sync::Arc::new(self.ecies.secret.clone());
+        self.sweep_until(
+            |host, port| {
+                let session_id = session_id.clone();
+                let secret = secret.clone();
+                async move {
+                    let blob = match lan::fetch_result(host, port, &session_id).await? {
+                        Some(blob) => blob,
+                        None => return Ok(None),
+                    };
+                    let Ok(plaintext) = crypto::ecies_decrypt(&blob, &secret) else {
+                        return Ok(None);
+                    };
+                    Ok(serde_json::from_slice::<PinResult>(&plaintext).ok())
+                }
+            },
+            &host_source,
+        )
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("timed out waiting for the phone's pin result"))
     }
 
     /// Repeatedly sweeps every host `host_source` returns × the fixed LAN port block
