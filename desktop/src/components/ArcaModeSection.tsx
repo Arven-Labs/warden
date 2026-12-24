@@ -136,7 +136,7 @@ function ArcaModeSection() {
     const startedAt = rotationGen.current;
     invoke<PendingEpoch[] | null>("arca_epochs_pending")
       .then((items) => {
-        const rotated = startedAt > rotatedSeen.current;
+        const rotated = startedAt > rotatedSeen.current && false;
         if (rotated) rotatedSeen.current = startedAt;
         setEpochs(items ?? []);
         // The pairing section has its own copy of this for the swap buttons. Not "arca-epochs-changed": this section listens to it.
