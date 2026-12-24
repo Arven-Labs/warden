@@ -72,9 +72,10 @@ export interface LoopError {
   message: string;
 }
 
-/** What `arca_loop_last` answers: the last automatic cycle, or null while none has run (nothing is kept across a restart). */
+/** What `arca_loop_last` answers: the last automatic cycle, or null while none has run and the loop is not stopped (nothing is kept
+ * across a restart). A stop the integrity check put before any cycle is told with `atMs` 0 and `report` null. */
 export interface LoopStatus {
-  /** When the cycle ran, in ms since the epoch. */
+  /** When the cycle ran, in ms since the epoch; 0 when no cycle ran in this launch and the stop came from the integrity check. */
   atMs: number;
   report: SyncReport | null;
   error: LoopError | null;
