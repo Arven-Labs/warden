@@ -182,7 +182,8 @@ pub enum VerifyRound {
 }
 
 /// The hub whose token was rejected and the detail of that rejection: the cycle's or the integrity check's, whichever got it last
-/// (the first one stops the loop; after `resume_arca`, the next one is the one that stops it again).
+/// (the first one stops the loop; after `resume_arca`, the next one is the one that stops it again). While a halt is held no cycle
+/// runs (`arca_round` returns before calling the cycle), so the last `LoopReport` is at most as new as this halt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArcaHalt {
     pub hub_id: String,
@@ -371,12 +372,6 @@ impl SyncRunner {
     /// Lifts the stop a rejected token caused (the person signed in again, or a manual sync worked).
     pub fn resume_arca(&self) {
         *self.arca_halted.lock().unwrap() = None;
-    }
-
-    /// The hub the loop stopped on because it refused this device's token, until `resume_arca` or another hub is chosen. The screen
-    /// asks this (a stopped loop no longer runs the cycle, so the last cycle's report cannot say it is stopped).
-    pub fn arca_halted(&self) -> Option<String> {
-        self.arca_halt().map(|halt| halt.hub_id)
     }
 
     /// What stopped the loop now: the hub and the detail of the rejection that did it (the loop's cycle's or the integrity check's).
@@ -934,14 +929,14 @@ mod tests {
     async fn the_runner_says_which_hub_it_stopped_on_until_it_resumes() {
         let (cycle, _) = fake_cycle(vec![Err(ArcaCycleError::AuthRejected("401 from the cycle".into()))]);
         let a = arca_device("arca-loop-halted-getter", Some("hub-1"), cycle).await;
-        assert_eq!(a.arca_halted(), None, "nothing ran yet");
+        assert_eq!(a.arca_halt(), None, "nothing ran yet");
         a.run_once().await;
-        assert_eq!(a.arca_halted().as_deref(), Some("hub-1"));
+        assert_eq!(a.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), Some("hub-1"));
         assert_eq!(a.arca_halt(), Some(ArcaHalt { hub_id: "hub-1".to_string(), detail: "401 from the cycle".to_string() }));
         a.run_once().await;
-        assert_eq!(a.arca_halted().as_deref(), Some("hub-1"), "a stopped round keeps it stopped");
+        assert_eq!(a.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), Some("hub-1"), "a stopped round keeps it stopped");
         a.resume_arca();
-        assert_eq!(a.arca_halted(), None);
+        assert_eq!(a.arca_halt(), None);
         assert_eq!(a.arca_halt(), None, "the detail of the refusal goes with the stop");
     }
 
@@ -950,9 +945,9 @@ mod tests {
         let (cycle, _) = fake_cycle(vec![Err(ArcaCycleError::Other("connection refused".into())), changed(0)]);
         let a = arca_device("arca-loop-not-halted", Some("hub-1"), cycle).await;
         a.run_once().await;
-        assert_eq!(a.arca_halted(), None, "a hub that is down does not stop the loop");
+        assert_eq!(a.arca_halt(), None, "a hub that is down does not stop the loop");
         a.run_once().await;
-        assert_eq!(a.arca_halted(), None);
+        assert_eq!(a.arca_halt(), None);
     }
 
     #[tokio::test]
@@ -962,7 +957,7 @@ mod tests {
         a.run_once().await;
         point_at(&a, "hub-2");
         a.run_once().await;
-        assert_eq!(a.arca_halted(), None);
+        assert_eq!(a.arca_halt(), None);
     }
 
     #[tokio::test]
@@ -1363,7 +1358,7 @@ mod tests {
         let (verify, calls) = fake_verify(vec![Err(ArcaCycleError::AuthRejected("401 from the check".into())), clean()]);
         let a = verify_device("verify-rejected", Some("hub-1"), verify, 0).await;
         assert!(matches!(a.verify_if_due(NOW).await, VerifyRound::Ran(Err(ArcaCycleError::AuthRejected(_)))));
-        assert_eq!(a.arca_halted().as_deref(), Some("hub-1"));
+        assert_eq!(a.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), Some("hub-1"));
         assert_eq!(a.arca_halt(), Some(ArcaHalt { hub_id: "hub-1".to_string(), detail: "401 from the check".to_string() }));
         assert_eq!(a.verify_if_due(NOW).await, VerifyRound::NotRun, "a refused token must not be sent again");
         assert_eq!(calls.lock().unwrap().len(), 1);
@@ -1387,7 +1382,7 @@ mod tests {
         let (verify, calls) = fake_verify(vec![Err(ArcaCycleError::Other("connection refused".into())), clean()]);
         let a = verify_device("verify-down", Some("hub-1"), verify, 0).await;
         assert!(matches!(a.verify_if_due(NOW).await, VerifyRound::Ran(Err(ArcaCycleError::Other(_)))));
-        assert_eq!(a.arca_halted(), None);
+        assert_eq!(a.arca_halt(), None);
         // The failed round saved nothing, so it is still due at the next look.
         assert_eq!(a.verify_if_due(NOW).await, VerifyRound::Ran(clean()));
         assert_eq!(calls.lock().unwrap().len(), 2);

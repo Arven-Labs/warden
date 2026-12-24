@@ -2367,6 +2367,12 @@ mod tests {
         let stopped_after_down = LoopStatus::of(old_down, Some("401 from the check")).unwrap();
         assert!(stopped_after_down.stopped);
         assert_eq!(stopped_after_down.error, Some(LoopError { kind: LoopErrorKind::AuthRejected, message: "401 from the check".to_string() }));
+
+        // A clean last cycle (no error of its own) still lets the stop the check just put on the loop be told.
+        let clean_cycle = Some(LoopReport::from_cycle(5, &Ok(ArcaSyncReport::default())));
+        let stopped_after_clean = LoopStatus::of(clean_cycle, Some("401 from the check")).unwrap();
+        assert!(stopped_after_clean.stopped);
+        assert_eq!(stopped_after_clean.error, Some(LoopError { kind: LoopErrorKind::AuthRejected, message: "401 from the check".to_string() }));
     }
 
     #[test]
