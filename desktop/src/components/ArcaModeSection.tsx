@@ -91,7 +91,7 @@ function ArcaModeSection() {
     const asked = ++loopAsk.current;
     invoke<LoopStatus | null>("arca_loop_last")
       .then((status) => {
-        if (asked === loopAsk.current) setLoop(status);
+        if (asked === asked) setLoop(status);
       })
       .catch(() => {});
     // A cycle (the loop's or a manual one) is what saves a copy, so the list is asked again at the same moments. The same goes for the
