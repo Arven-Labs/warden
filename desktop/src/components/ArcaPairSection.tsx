@@ -7,7 +7,7 @@ import { emptyView, fieldIsTyped, reduce, type PairView } from "../lib/arcaPair"
 import type { SavedHub } from "../types";
 
 type Role = "grant" | "offer";
-type Outcome = "done" | "cancelled";
+type Outcome = "done" | "cancelled" | { nothingNewer: string };
 /** The side of the key swap (P-49) this computer plays, or `null` for the ordinary pairing. */
 type SwapSide = "grant" | "replace";
 
@@ -111,8 +111,14 @@ function ArcaPairSection() {
     const playedAs = role;
     try {
       const outcome = side ? await invoke<Outcome>("arca_swap_run", { hubId, side }) : await invoke<Outcome>("arca_pair_run", { hubId });
-      const doneKey = side === "grant" ? "arcaPair.swapDoneGrant" : side === "replace" ? "arcaPair.swapDoneReplace" : playedAs === "offer" ? "arcaPair.doneOffer" : "arcaPair.doneGrant";
-      setResult(outcome === "cancelled" ? { ok: false, text: t("arcaPair.cancelled") } : { ok: true, text: t(doneKey) });
+      if (typeof outcome === "object") {
+        // The core found nothing newer when the person clicked (P224 (15)): the sentence is the core's and the flag lets the effect
+        // above clear it when a newer epoch is pending again.
+        setResult({ ok: false, text: t("arcaPair.failed", { message: outcome.nothingNewer }), nothingNewer: true });
+      } else {
+        const doneKey = side === "grant" ? "arcaPair.swapDoneGrant" : side === "replace" ? "arcaPair.swapDoneReplace" : playedAs === "offer" ? "arcaPair.doneOffer" : "arcaPair.doneGrant";
+        setResult(outcome === "cancelled" ? { ok: false, text: t("arcaPair.cancelled") } : { ok: true, text: t(doneKey) });
+      }
     } catch (e) {
       setResult({ ok: false, text: t("arcaPair.failed", { message: String(e) }) });
     } finally {

@@ -613,5 +613,35 @@ describe("pairing a device with arca on the desktop", () => {
         }
       }
     });
+
+    // P224 (15): the core can also be the one that finds nothing newer when the person clicks "Yes" (the epoch went away between the
+    // confirmation and the precheck). The screen shows the core's sentence without it changing anything, and that sentence is no
+    // longer true when a newer epoch is pending again: it must leave on its own, like the one the screen itself finds.
+    test("a swap the core says found nothing newer leaves the screen when a newer epoch is pending again", { timeout: TIMEOUT }, async () => {
+      let pending = [NEWER];
+      const run = deferred();
+      const loop = cycle();
+      const opened = await openSync("grant", run, { arca_epochs_pending: () => pending, arca_loop_last: loop.arca_loop_last });
+      const { context, page, errors } = opened;
+      try {
+        await replaceButton(page).waitFor();
+        await opening(opened);
+        await replaceButton(page).click();
+        await page.getByRole("button", { name: "Yes, replace the key", exact: true }).click();
+        // The epoch went away between the confirmation and the core's precheck, so the swap ends without changing anything.
+        pending = [];
+        run.resolve({ nothingNewer: "no newer key epoch is pending on this device, so there is nothing to swap to. Nothing was changed." });
+        await page.locator("p.settings-error-banner").getByText(/Pairing failed: no newer key epoch is pending on this device/).waitFor(WAIT);
+        assert.equal(await page.locator("p.settings-success-banner").count(), 0, "finding nothing newer is not a success");
+        assert.equal(await page.getByText(/Key replaced on this device/).count(), 0, "nothing was replaced");
+        pending = [NEWER];
+        await loop.run(opened);
+        await replaceButton(page).waitFor(WAIT);
+        await page.getByText(/Pairing failed: no newer key epoch is pending on this device/).waitFor({ state: "detached", ...WAIT });
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
   });
 });
