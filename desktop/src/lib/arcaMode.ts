@@ -107,7 +107,8 @@ export interface VerifyCounts {
 }
 
 /** What `arca_verify_last` answers: the last finished round (from this launch, or remembered on disk, then without counts), or null
- * while none ever ran. A failure is shown beside the last finished round, not in place of it. */
+ * while none ever ran. A failure is kept beside the last finished round, not in place of it; with no finished round there is no
+ * line (`verifyView`). */
 export interface VerifyStatus {
   /** When the last finished round ran, in ms since the epoch; 0 when none ever finished. */
   atMs: number;
@@ -123,10 +124,13 @@ export type VerifyView =
   | { key: "arca.verifyProblemNoCounts"; params: { date: string } }
   | { key: "arca.verifyNever"; params: Record<string, never> };
 
-/** What the section says about the integrity of the copy: the last finished round, in words. `formatDate` is the screen's own. */
+/** What the section says about the integrity of the copy: the last finished round, in words. `formatDate` is the screen's own.
+ * With no finished round (`atMs` 0) and a failed one (`error`), there is no line here: the error is the `verifyFailed` banner (or the
+ * stop banner, for a refused token), and `verifyNever` would say the copy has not been checked yet, which is false, and that it is
+ * checked about every 6 hours, which does not hold while the loop is stopped (P212 (10)). */
 export function verifyView(status: VerifyStatus | null, formatDate: (ms: number) => string): VerifyView | null {
   if (status === null) return null;
-  if (status.atMs === 0) return { key: "arca.verifyNever", params: {} };
+  if (status.atMs === 0) return status.error === null ? { key: "arca.verifyNever", params: {} } : null;
   const date = formatDate(status.atMs);
   if (status.clean) return { key: "arca.verifyClean", params: { date } };
   if (status.counts === null) return { key: "arca.verifyProblemNoCounts", params: { date } };
