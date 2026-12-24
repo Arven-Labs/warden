@@ -3977,7 +3977,7 @@ fn hub_store_for(url: &str, token: &str) -> Result<warden_sync::arca_sync::HubSt
 
 /// The card style for a sync cycle: a cycle that ended before the hub (P206/P209) is a red failure card like the desktop.
 fn arca_report_card_style(report: &ArcaSyncReport) -> Style {
-    if report.cycle_skipped { error_style() } else { accent_style() }
+    if report.cycle_skipped && report.vault_emptied { error_style() } else { accent_style() }
 }
 
 /// The card style for the rotation that sent the new epoch: red when the send failed too; no hub given is not a failure.
