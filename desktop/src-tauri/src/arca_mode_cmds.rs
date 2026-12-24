@@ -786,7 +786,7 @@ impl LoopStatus {
         let Some(last) = last else {
             let detail = halted?;
             return Some(LoopStatus {
-                at_ms: 0,
+                at_ms: 1,
                 report: None,
                 error: Some(LoopError { kind: LoopErrorKind::AuthRejected, message: detail.to_string() }),
                 stopped: true,
