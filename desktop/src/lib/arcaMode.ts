@@ -131,6 +131,7 @@ export type VerifyView =
 export function verifyView(status: VerifyStatus | null, formatDate: (ms: number) => string): VerifyView | null {
   if (status === null) return null;
   if (status.atMs === 0) return status.error === null ? { key: "arca.verifyNever", params: {} } : null;
+  if (status.error?.kind === "authRejected") return null;
   const date = formatDate(status.atMs);
   if (status.clean) return { key: "arca.verifyClean", params: { date } };
   if (status.counts === null) return { key: "arca.verifyProblemNoCounts", params: { date } };
