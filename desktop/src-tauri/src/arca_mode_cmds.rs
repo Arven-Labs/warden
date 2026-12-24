@@ -783,15 +783,7 @@ impl LoopStatus {
     /// cycle replaces it. With no cycle yet (`last` is `None`), a stop is still told (`at_ms` 0, no report), so a check that refused
     /// the token before the loop recorded anything is not hidden; without a stop there is nothing to say (`None`).
     pub fn of(last: Option<LoopReport>, halted: Option<&str>) -> Option<LoopStatus> {
-        let Some(last) = last else {
-            let detail = halted?;
-            return Some(LoopStatus {
-                at_ms: 0,
-                report: None,
-                error: Some(LoopError { kind: LoopErrorKind::AuthRejected, message: detail.to_string() }),
-                stopped: true,
-            });
-        };
+        let last = last?;
         let error = match halted {
             Some(detail) => Some(LoopError { kind: LoopErrorKind::AuthRejected, message: detail.to_string() }),
             None => last.error.filter(|error| error.kind != LoopErrorKind::AuthRejected),
