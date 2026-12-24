@@ -122,12 +122,15 @@ impl PairSlot {
 }
 
 /// How a pairing ended, when it did not fail.
-#[derive(Serialize, Debug, PartialEq, Clone, Copy)]
+#[derive(Serialize, Debug, PartialEq, Clone)]
 #[serde(rename_all = "camelCase")]
 pub enum Outcome {
     Done,
     /// The person gave up (or closed the screen).
     Cancelled,
+    /// The key swap found nothing newer to swap to (the pending epoch went away before the core's check): carries the core's
+    /// sentence, which the screen shows and clears on its own when a newer epoch is pending again (P224 (15)).
+    NothingNewer(String),
 }
 
 /// How long B waits for a grant: the same 10 minutes an offer lives on the hub (as the CLI does).
@@ -151,12 +154,14 @@ pub enum SwapSide {
     Replace,
 }
 
-/// How a swap ends for the screen. A person who gave up is not an error; every other `KeySwapError` is told in words, because the type
-/// only has `Debug`.
+/// How a swap ends for the screen. A person who gave up is not an error, and neither is finding nothing newer to swap to (the
+/// sentence goes with it so the screen can clear it when a newer epoch is pending again, P224 (15)); every other `KeySwapError` is
+/// told in words, because the type only has `Debug`.
 pub fn swap_outcome(result: Result<(), KeySwapError>) -> Result<Outcome, String> {
     match result {
         Ok(()) => Ok(Outcome::Done),
         Err(KeySwapError::Cancelled) => Ok(Outcome::Cancelled),
+        Err(error @ KeySwapError::NothingNewer) => Ok(Outcome::NothingNewer(key_swap_message(&error))),
         Err(error) => Err(key_swap_message(&error)),
     }
 }
@@ -407,9 +412,18 @@ mod tests {
     #[test]
     fn every_other_failure_reaches_the_screen_as_its_message() {
         for (error, _) in every_failure() {
+            if matches!(error, KeySwapError::NothingNewer) {
+                continue;
+            }
             let expected = key_swap_message(&error);
             assert_eq!(swap_outcome(Err(error)), Err(expected));
         }
+    }
+
+    #[test]
+    fn a_swap_that_finds_nothing_newer_is_an_outcome_with_the_core_sentence() {
+        let message = key_swap_message(&KeySwapError::NothingNewer);
+        assert_eq!(swap_outcome(Err(KeySwapError::NothingNewer)), Ok(Outcome::NothingNewer(message)));
     }
 
     #[test]
