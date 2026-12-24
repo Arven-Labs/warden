@@ -411,8 +411,15 @@ describe("what the section says about the integrity of the copy on the hub", () 
   });
 
   test("a failed check after a finished round still shows the finished round beside it", () => {
-    const status = verify({ clean: true, error: { kind: "other", message: "connection refused" } });
-    assert.deepEqual(verifyView(status, date), { key: "arca.verifyClean", params: { date: "D5000" } });
+    const failures = [
+      { kind: "other", message: "connection refused", stopped: false },
+      { kind: "authRejected", message: "401", stopped: true },
+    ];
+    const views = failures.map(({ kind, message, stopped }) => verifyView(verify({ clean: true, error: { kind, message }, stopped }), date));
+    assert.deepEqual(views, [
+      { key: "arca.verifyClean", params: { date: "D5000" } },
+      { key: "arca.verifyClean", params: { date: "D5000" } },
+    ]);
   });
 
   test("a clean round says all good, with its date", () => {

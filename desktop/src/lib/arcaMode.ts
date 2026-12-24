@@ -107,7 +107,8 @@ export interface VerifyCounts {
 }
 
 /** What `arca_verify_last` answers: the last finished round (from this launch, or remembered on disk, then without counts), or null
- * while none ever ran. A failure is shown beside the last finished round, not in place of it. */
+ * while none ever ran. A failure is kept beside the last finished round, not in place of it; with no finished round there is no
+ * line (`verifyView`). */
 export interface VerifyStatus {
   /** When the last finished round ran, in ms since the epoch; 0 when none ever finished. */
   atMs: number;
