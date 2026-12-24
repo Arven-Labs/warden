@@ -6,6 +6,18 @@
 
 ---
 
+### 2026-12-23 (6) — P223: os dois testes de `arca_mode` que usam `std::os::unix` exigem `#[cfg(unix)]` (warden#874, este PR)
+
+- **Pedido**: "segue a recomendação" da abertura (P223; premissa conferida em `arca_mode.rs:1498` e `:1582`). Sem texto novo; não é §4.
+- **Feito**: `crates/warden-server/tests/arca_mode.rs`: `#[cfg(unix)]` nos testes `a_tip_ahead_of_the_folder_with_an_unreadable_vault_folder_is_refused_before_the_floor` e `a_tip_ahead_of_the_folder_with_only_a_link_left_in_the_vault_holds_the_cycle_back_and_names_it`, como os demais do arquivo. Nenhum código de produção, nenhum teste novo; no Unix nada muda, no Windows os dois saem da compilação (não rodam lá).
+- **Rodada vermelha**: `windows-check.yml` na `main` (`a36d9401`, run `51477308063`): `cargo check --workspace --all-targets --locked --keep-going` falhou com 4 erros em `arca_mode`: `E0433 cannot find unix in os` em `:1499` e `:1589` e `E0599 from_mode` em `:1502` e `:1506` (`could not compile warden-server (test "arca_mode") due to 4 previous errors`); nenhum outro erro no log (só warnings pré-existentes: `dead_code` no desktop e `ServerInfo` deprecated em `warden-core`).
+- **Rodada verde**: `windows-check.yml` na branch (`1a0b0b89`, run `51477476249`): `success`.
+- **CI**: `1a0b0b89` verde (`51477462879` CI com `Rust (clippy and tests)` success e `Frontend`/`Mobile`/`Android` skipped; `51477462921` CI Private Files; `51477462968` Web E2E). O commit do registro é o head final, com o CI lido no PR.
+- **Revisão**: `adversarial-reviewer` sem crítico nem importante (sugeriu incluir o registro neste PR, feito); relatório literal em `/tmp/opencode/warden-p223/relatorio-adversarial-reviewer.md`. `security-auditor` não rodou: só atributos de `cfg` em teste, fora do §4.
+- **Mutações**: nenhuma aplicável no Linux (tirar `#[cfg(unix)]` não muda nada aqui, os dois testes compilam e rodam); a prova é a própria rodada vermelha do `windows-check.yml` na `main`, sem o atributo.
+- **Não verificado**: os dois testes não rodam no Windows (fora da compilação); `cargo check` prova que o workspace compila no Windows, não que o `.msi` sai (isso é o `build.yml`). Nada rodou na VM (ADR 0017).
+- **Produto da vez**: não conta para o marco (anchor).
+
 ### 2026-12-23 (5) — P227 (1): um 200 inválido na busca não aborta a troca (warden#863, este PR)
 
 - **Pedido**: "bora continuar" (escolhi a metade corrigível do P227 (1) e o timeout do corpo do GET anotado no #856; a metade do 2xx ao PUT na fase 1 é decisão de protocolo e fica como limite). Sem texto novo.
