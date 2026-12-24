@@ -1877,5 +1877,133 @@ describe("the arca mode of the vault on the desktop", () => {
         await context.close();
       }
     });
+
+    // P224 (14): a rotation that finishes on this computer while the replace confirmation is open empties the pending list. The
+    // confirmation closes, and the rotation block's own result already says what happened: no "nothing was changed" sentence.
+    test("a rotation that finishes under an open replace confirmation closes it without saying nothing was changed", { timeout: TIMEOUT }, async () => {
+      let pending = [{ epoch: 1, id: `manifest/${"ab".repeat(32)}` }];
+      const { context, page, errors } = await openSync(ON, {
+        arca_rotation_begin: () => START,
+        arca_rotation_confirm: () => {
+          pending = [];
+          return null;
+        },
+        arca_sync_run: () => CLEAN_CYCLE,
+        arca_epochs_pending: () => pending,
+      });
+      try {
+        const replace = page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true });
+        await replace.waitFor();
+        await replace.click();
+        const yes = page.getByRole("button", { name: "Yes, replace the key", exact: true });
+        await yes.waitFor();
+
+        // The rotation runs while that confirmation is open.
+        await startRotation(page);
+        await fillAsked(page);
+        await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
+        await page.getByRole("button", { name: "Change the key", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
+        await page.getByText("The key was changed and sent to the hub.").waitFor();
+        await yes.waitFor({ state: "detached", timeout: 5000 });
+        assert.equal(await replace.count(), 0, "the rotation replaced the pending epoch");
+        assert.equal(await page.getByText(/Nothing was changed/).count(), 0, "the rotation did change the key");
+        assert.equal(await page.getByText(/No newer key epoch is pending/).count(), 0, "no click found nothing: the rotation took it away");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    // The read right after the rotation is best effort: when it fails, the post-sync read still carries the rotation, so the
+    // confirmation closes without "Nothing was changed".
+    test("a failed read right after the rotation still keeps the confirmation from saying nothing was changed", { timeout: TIMEOUT }, async () => {
+      let pending = [{ epoch: 1, id: `manifest/${"ab".repeat(32)}` }];
+      let afterRotation = false;
+      let failed = false;
+      const { context, page, errors } = await openSync(ON, {
+        arca_rotation_begin: () => START,
+        arca_rotation_confirm: () => {
+          pending = [];
+          afterRotation = true;
+          return null;
+        },
+        arca_sync_run: () => CLEAN_CYCLE,
+        arca_epochs_pending: () => {
+          if (afterRotation && !failed) {
+            failed = true;
+            return Promise.reject("the state file could not be read");
+          }
+          return pending;
+        },
+      });
+      try {
+        const replace = page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true });
+        await replace.waitFor();
+        await replace.click();
+        const yes = page.getByRole("button", { name: "Yes, replace the key", exact: true });
+        await yes.waitFor();
+
+        await startRotation(page);
+        await fillAsked(page);
+        await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
+        await page.getByRole("button", { name: "Change the key", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
+        await page.getByText("The key was changed and sent to the hub.").waitFor();
+        await yes.waitFor({ state: "detached", timeout: 5000 });
+        assert.equal(failed, true, "the premise: the first read after the rotation failed");
+        assert.equal(await page.getByText(/Nothing was changed/).count(), 0, "the rotation did change the key");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    // The post-sync read can answer before the read the rotation itself started: the rotation is still what emptied the list.
+    test("a post-sync read that answers before the rotation's first read also closes without saying nothing was changed", { timeout: TIMEOUT }, async () => {
+      let pending = [{ epoch: 1, id: `manifest/${"ab".repeat(32)}` }];
+      let afterRotation = false;
+      let held = null;
+      const { context, page, errors } = await openSync(ON, {
+        arca_rotation_begin: () => START,
+        arca_rotation_confirm: () => {
+          pending = [];
+          afterRotation = true;
+          return null;
+        },
+        arca_sync_run: () => CLEAN_CYCLE,
+        arca_epochs_pending: () => {
+          if (afterRotation && held === null) {
+            held = deferred();
+            return held.promise;
+          }
+          return pending;
+        },
+      });
+      try {
+        const replace = page.getByRole("button", { name: "Replace this device's key with the newer one", exact: true });
+        await replace.waitFor();
+        await replace.click();
+        const yes = page.getByRole("button", { name: "Yes, replace the key", exact: true });
+        await yes.waitFor();
+
+        await startRotation(page);
+        await fillAsked(page);
+        await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
+        await page.getByRole("button", { name: "Change the key", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
+        await page.getByText("The key was changed and sent to the hub.").waitFor();
+        await yes.waitFor({ state: "detached", timeout: 5000 });
+        assert.ok(held, "the premise: the read the rotation started is still waiting");
+        assert.equal(await page.getByText(/Nothing was changed/).count(), 0, "the rotation did change the key");
+        held.resolve(pending);
+        await page.waitForTimeout(300);
+        assert.equal(await page.getByText(/Nothing was changed/).count(), 0, "the late read changes nothing");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        held?.resolve([]);
+        await context.close();
+      }
+    });
   });
 });

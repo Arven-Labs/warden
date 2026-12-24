@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { t } from "../i18n";
-import { epochShortId, type PendingEpoch } from "../lib/arcaMode";
+import { epochShortId, type LoadedEpochs, type PendingEpoch } from "../lib/arcaMode";
 import { emptyView, fieldIsTyped, reduce, type PairView } from "../lib/arcaPair";
 import type { SavedHub } from "../types";
 
@@ -33,6 +33,9 @@ function ArcaPairSection() {
   const runningRef = useRef(false);
   // Counts what the person asked for on this block, so that the late answer of an older click can be told apart and dropped.
   const askedRef = useRef(0);
+  // Set by an event reporting that this computer's own rotation was confirmed, consumed by the effect below. A later read that
+  // carries no rotation must not erase it before that effect runs.
+  const rotatedRef = useRef(false);
 
   // The swap only exists with the arca mode on (the backend refuses it otherwise), and the epochs are only asked then, as the mode
   // section does. Best effort: a failed question keeps what the screen had, so before the first answer there are no swap buttons (the
@@ -57,21 +60,26 @@ function ArcaPairSection() {
   // the list it read: asking again here would queue behind a sync cycle and could show something else meanwhile.
   useEffect(() => {
     const onLoaded = (event: Event) => {
+      const { epochs: items, rotated } = (event as CustomEvent<LoadedEpochs>).detail;
+      if (rotated) rotatedRef.current = true;
       setModeOn(true);
-      setEpochs((event as CustomEvent<PendingEpoch[]>).detail);
+      setEpochs(items);
     };
     window.addEventListener("arca-epochs-loaded", onLoaded);
     return () => window.removeEventListener("arca-epochs-loaded", onLoaded);
   }, []);
 
   // What was to be replaced can go away under an open confirmation: it closes, and says the same as a click that finds nothing. That
-  // sentence leaves the screen when an epoch is pending again.
+  // sentence leaves the screen when an epoch is pending again. A list emptied right after this computer's own rotation is not
+  // "nothing was changed" (the rotation block already says what happened), so the confirmation closes without that sentence.
   useEffect(() => {
+    const rotated = rotatedRef.current;
+    rotatedRef.current = false;
     if (epochs.length > 0) {
       setResult((current) => (current?.nothingNewer ? null : current));
     } else if (confirmingReplace) {
       setConfirmingReplace(false);
-      setResult({ ok: false, text: t("arcaPair.swapNothingNewer"), nothingNewer: true });
+      if (!rotated) setResult({ ok: false, text: t("arcaPair.swapNothingNewer"), nothingNewer: true });
     }
   }, [confirmingReplace, epochs]);
 

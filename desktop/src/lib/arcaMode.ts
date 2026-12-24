@@ -163,6 +163,14 @@ export interface PendingEpoch {
   id: string;
 }
 
+/** What the mode section hands the pairing section when it reads the pending epochs again (`arca-epochs-loaded`). `rotated` is
+ * true on the first read that succeeds after this computer's own key rotation was confirmed: the list can empty because the
+ * rotation took effect, not because the epoch was acknowledged or a click found nothing. */
+export interface LoadedEpochs {
+  epochs: PendingEpoch[];
+  rotated: boolean;
+}
+
 /** What `arca_rotation_begin` answers (P-49): the 24 words of the new key's phrase, shown once, and which of them (counting from 1) the
  * person types back before anything is written. The phrase is never stored: only the component that shows it holds it. */
 export interface RotationStart {

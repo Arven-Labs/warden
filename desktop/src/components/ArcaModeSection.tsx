@@ -22,6 +22,7 @@ import {
   type EmptyableClass,
   type KeptItem,
   type KeptSkipKey,
+  type LoadedEpochs,
   type LoserItem,
   type LoserSkipKey,
   type LoopStatus,
@@ -124,13 +125,22 @@ function ArcaModeSection() {
     }
   }
 
+  // Bumped when this computer's own rotation is confirmed; each read remembers the generation it started in, and the first one to
+  // succeed past the last delivered generation carries the rotation. A read that fails, answers out of order or started before the
+  // rotation neither loses the mark nor consumes it (see `LoadedEpochs`).
+  const rotationGen = useRef(0);
+  const rotatedSeen = useRef(0);
   // Best effort: if the question fails the screen keeps what it had. Only asked with the mode on (see the effect below).
-  function refreshEpochs() {
+  function refreshEpochs(afterRotation = false) {
+    if (afterRotation) rotationGen.current += 1;
+    const startedAt = rotationGen.current;
     invoke<PendingEpoch[] | null>("arca_epochs_pending")
       .then((items) => {
+        const rotated = startedAt > rotatedSeen.current;
+        if (rotated) rotatedSeen.current = startedAt;
         setEpochs(items ?? []);
         // The pairing section has its own copy of this for the swap buttons. Not "arca-epochs-changed": this section listens to it.
-        window.dispatchEvent(new CustomEvent<PendingEpoch[]>("arca-epochs-loaded", { detail: items ?? [] }));
+        window.dispatchEvent(new CustomEvent<LoadedEpochs>("arca-epochs-loaded", { detail: { epochs: items ?? [], rotated } }));
       })
       .catch(() => {});
   }
@@ -731,7 +741,7 @@ function ArcaModeSection() {
         )}
         {integrityError && <p className="settings-error-banner">{t("arca.verifyFailed", { message: integrityError })}</p>}
         {rotationHalfDoneShown(status) && <p className="settings-error-banner">{t("arca.rotationHalfDone")}</p>}
-        {view === "on" && <ArcaRotationBlock hubId={selected} halfDone={rotationHalfDoneShown(status)} onChanged={refreshStatus} onRotated={refreshEpochs} onSynced={noteManualSync} />}
+        {view === "on" && <ArcaRotationBlock hubId={selected} halfDone={rotationHalfDoneShown(status)} onChanged={refreshStatus} onRotated={() => refreshEpochs(true)} onSynced={noteManualSync} />}
         {view === "on" && (epochs.length > 0 || epochsResult !== null) && epochsBlock()}
         {view === "on" && (losers.length > 0 || losersResult !== null) && losersBlock()}
         {view === "on" && (kept.length > 0 || keptResult !== null) && keptBlock()}
