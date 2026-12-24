@@ -249,7 +249,6 @@ function ArcaModeSection() {
     let gone = false;
     listen("arca-verify-report", () => {
       refreshVerify();
-      refreshLoop();
     }).then((fn) => {
       if (gone) fn();
       else unlisten = fn;
