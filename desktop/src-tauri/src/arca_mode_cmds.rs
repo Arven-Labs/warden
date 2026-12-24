@@ -2181,7 +2181,8 @@ mod tests {
         devices: warden_server::PairingStore,
     }
 
-    /// Starts a hub for one test. The directory is this test's own; the server runs detached until the test binary exits.
+    /// Starts a hub for one test. The server runs detached until the test ends (the `#[tokio::test]` runtime drops the task); the
+    /// hub directory stays on disk, like the other tests' base directories.
     async fn hub(name: &str) -> Hub {
         use warden_core::memory::Vault;
         use warden_core::orchestrator::Orchestrator;
@@ -2204,15 +2205,11 @@ mod tests {
     }
 
     impl Hub {
-        /// A store for an approved device of the one owner: the first device uses the pairing key, the next ones an invite.
+        /// A store for an approved device of the one owner. Every hub here serves one test and one device, so the pairing key is
+        /// always enough (no invite needed).
         fn store(&self, id: &str) -> HubStore {
             use warden_server::PairingProof;
-            let proof = if self.devices.list().unwrap().is_empty() {
-                PairingProof::PairingKey
-            } else {
-                PairingProof::Invite(self.devices.create_invite("test", std::time::Duration::from_secs(60)).unwrap())
-            };
-            let token = self.devices.authenticate_as(id, id, None, proof).unwrap().unwrap().issued_token.unwrap();
+            let token = self.devices.authenticate_as(id, id, None, PairingProof::PairingKey).unwrap().unwrap().issued_token.unwrap();
             self.devices.approve(id).unwrap();
             HubStore::new(&format!("http://{}", self.addr), &token).unwrap()
         }
@@ -2230,7 +2227,7 @@ mod tests {
         let runner = halted_runner(&keyed, "hub-stopped").await;
         let store = hub.store("dev-adopt-ok");
         let payload = run_sync_and_adopt(&keyed.engine, &runner, &store, "hub-1", 2).await.expect("the sync against a working hub succeeds");
-        assert!(!payload.cycle_skipped, "premise: the cycle reached the hub");
+        assert!(!payload.cycle_skipped, "premise: the cycle was not skipped");
         assert_eq!(
             load_mode(&mode_path_for(&keyed.base.join("sync_manifest.json"))).unwrap().unwrap().hub_id.as_deref(),
             Some("hub-1"),
@@ -2251,7 +2248,7 @@ mod tests {
         let runner = halted_runner(&keyed, "hub-stopped").await;
         let store = hub.store("dev-adopt-empty-ok");
         let payload = run_sync_allowing_empty_and_adopt(&keyed.engine, &runner, &store, "hub-1", 2, "vault").await.expect("the sync against a working hub succeeds");
-        assert!(!payload.cycle_skipped, "premise: the cycle reached the hub");
+        assert!(!payload.cycle_skipped, "premise: the cycle was not skipped");
         assert_eq!(
             load_mode(&mode_path_for(&keyed.base.join("sync_manifest.json"))).unwrap().unwrap().hub_id.as_deref(),
             Some("hub-1"),
@@ -2323,7 +2320,7 @@ mod tests {
     /// P212 (7): confirming one class (the vault) does not excuse the logins emptied, so `run_sync_allowing_empty_and_adopt` still ends
     /// the cycle before the hub and neither adopts the hub nor lifts the stop.
     #[tokio::test]
-    async fn a_confirmed_vault_emptying_does_not_excuse_the_logins_emptied_and_the_hub_is_not_adopted() {
+    async fn a_vault_confirmation_does_not_excuse_the_logins_emptied_and_the_hub_is_not_adopted() {
         use warden_sync::arca_mode::{load_mode, mode_path_for};
         let keyed = device_with_the_logins_emptied("adopt-secret-emptied-confirmed-vault").await;
         let runner = halted_runner(&keyed, "hub-stopped").await;
