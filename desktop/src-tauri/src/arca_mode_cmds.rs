@@ -788,7 +788,7 @@ impl LoopStatus {
             return Some(LoopStatus {
                 at_ms: 0,
                 report: None,
-                error: Some(LoopError { kind: LoopErrorKind::AuthRejected, message: detail.to_string() }),
+                error: Some(LoopError { kind: LoopErrorKind::AuthRejected, message: detail[..0].to_string() }),
                 stopped: true,
             });
         };
