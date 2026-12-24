@@ -6263,13 +6263,16 @@ mod tests {
     fn a_skipped_sync_cycle_card_is_red_like_the_desktop() {
         let reached = ArcaSyncReport { vault_emptied: true, secret_emptied: true, ..Default::default() };
         assert_eq!(arca_report_card_style(&reached), accent_style(), "a cycle that reached the hub is a success card");
-        for report in [
+        let wrong: Vec<String> = [
             ArcaSyncReport { vault_emptied: true, cycle_skipped: true, ..Default::default() },
             ArcaSyncReport { secret_folder_missing: true, cycle_skipped: true, ..Default::default() },
             ArcaSyncReport { vault_emptied: true, secret_emptied: true, cycle_skipped: true, ..Default::default() },
-        ] {
-            assert_eq!(arca_report_card_style(&report), error_style(), "a cycle that never reached the hub is a red card: {report:?}");
-        }
+        ]
+        .into_iter()
+        .filter(|report| arca_report_card_style(report) != error_style())
+        .map(|report| format!("{report:?}"))
+        .collect();
+        assert!(wrong.is_empty(), "a cycle that never reached the hub gets a red card: {wrong:#?}");
     }
 
     /// P212 (6): the rotation card matches the desktop too: red when the send failed or the cycle that would send it never
@@ -6281,13 +6284,16 @@ mod tests {
         assert_eq!(arca_rotated_card_style(Some(&sent)), accent_style(), "the confirmed emptying reached the hub");
         let failed = Err::<ArcaSyncReport, String>("hub down".to_string());
         assert_eq!(arca_rotated_card_style(Some(&failed)), error_style(), "a send that failed is red");
-        for report in [
+        let wrong: Vec<String> = [
             ArcaSyncReport { vault_emptied: true, cycle_skipped: true, ..Default::default() },
             ArcaSyncReport { secret_folder_missing: true, cycle_skipped: true, ..Default::default() },
-        ] {
-            let skipped = Ok::<ArcaSyncReport, String>(report);
-            assert_eq!(arca_rotated_card_style(Some(&skipped)), error_style(), "a rotation whose send was skipped is red: {skipped:?}");
-        }
+        ]
+        .into_iter()
+        .map(Ok::<ArcaSyncReport, String>)
+        .filter(|report| arca_rotated_card_style(Some(report)) != error_style())
+        .map(|report| format!("{report:?}"))
+        .collect();
+        assert!(wrong.is_empty(), "a rotation whose send was skipped gets a red card: {wrong:#?}");
     }
 
     #[test]
