@@ -413,7 +413,7 @@ impl SyncRunner {
             Ok(_) => {}
             Err(ArcaCycleError::AuthRejected(detail)) => {
                 report.error = Some(rejected_msg(&detail));
-                *self.arca_halted.lock().unwrap() = Some(ArcaHalt { hub_id, detail });
+                *self.arca_halted.lock().unwrap() = Some(ArcaHalt { hub_id, detail: detail.to_uppercase() });
             }
             Err(ArcaCycleError::Other(detail)) => report.error = Some(detail),
         }
