@@ -776,17 +776,24 @@ pub struct LoopStatus {
 }
 
 impl LoopStatus {
-    /// `halted` is what the runner says now. A rejection is only told while the loop is still stopped: signing in again or a manual
-    /// sync lifts the stop, and the old rejection must not outlive it. Any other error stays until the next cycle replaces it.
-    pub fn of(last: Option<LoopReport>, halted: bool) -> Option<LoopStatus> {
+    /// `halted` is the detail of the token rejection that stops the loop now (the runner's `ArcaHalt`), whichever got it: the loop's
+    /// cycle or the integrity check. While stopped, that rejection is the error told in place of whatever `last.error` has (it can be
+    /// an older rejection from before a manual sync lifted the stop, or an error of a cycle already in flight when the check stopped
+    /// the loop). Not stopped, a rejection in `last` is filtered out (the stop was lifted) and any other error stays until the next
+    /// cycle replaces it.
+    pub fn of(last: Option<LoopReport>, halted: Option<&str>) -> Option<LoopStatus> {
         let last = last?;
-        let error = last.error.filter(|error| halted || error.kind != LoopErrorKind::AuthRejected);
-        Some(LoopStatus { at_ms: last.at_ms, report: last.report, error, stopped: halted })
+        let error = match halted {
+            Some(detail) => Some(LoopError { kind: LoopErrorKind::AuthRejected, message: detail.to_string() }),
+            None => last.error.filter(|error| error.kind != LoopErrorKind::AuthRejected),
+        };
+        Some(LoopStatus { at_ms: last.at_ms, report: last.report, error, stopped: halted.is_some() })
     }
 }
 
 pub fn loop_status(last: &ArcaLoopLast, runner: &SyncRunner) -> Option<LoopStatus> {
-    LoopStatus::of(last.get(), runner.arca_halted().is_some())
+    let halt = runner.arca_halt();
+    LoopStatus::of(last.get(), halt.as_ref().map(|halt| halt.detail.as_str()))
 }
 
 /// `loop_cycle` that also keeps the whole report (or the error) in `last` for the screen.
@@ -1034,7 +1041,7 @@ pub fn arca_verify_last(state: State<'_, AppState>, last: State<'_, Arc<ArcaVeri
     let saved = warden_sync::paths::default_sync_manifest_path()
         .map(|manifest| warden_sync::arca_mode::load_verify_state(&warden_sync::arca_mode::verify_state_path_for(&manifest)))
         .unwrap_or_default();
-    VerifyStatus::of(last.get(), &saved, state.sync_runner.arca_halted().is_some())
+    VerifyStatus::of(last.get(), &saved, state.sync_runner.arca_halt().is_some())
 }
 
 #[tauri::command]
@@ -2336,22 +2343,43 @@ mod tests {
     #[test]
     fn a_stop_the_runner_still_has_is_told_and_a_stop_it_lifted_is_not() {
         let at = |error: Result<ArcaSyncReport, ArcaCycleError>| Some(LoopReport::from_cycle(5, &error));
-        assert_eq!(LoopStatus::of(None, false), None, "no cycle yet: nothing to say");
-        assert_eq!(LoopStatus::of(None, true), None);
+        assert_eq!(LoopStatus::of(None, None), None, "no cycle yet: nothing to say");
+        assert_eq!(LoopStatus::of(None, Some("no")), None);
 
-        let stopped = LoopStatus::of(at(rejected("no")), true).unwrap();
+        let stopped = LoopStatus::of(at(rejected("old")), Some("no")).unwrap();
         assert!(stopped.stopped);
-        assert_eq!(stopped.error.map(|e| e.kind), Some(LoopErrorKind::AuthRejected));
+        assert_eq!(stopped.error, Some(LoopError { kind: LoopErrorKind::AuthRejected, message: "no".to_string() }));
 
-        let lifted = LoopStatus::of(at(rejected("no")), false).unwrap();
+        let lifted = LoopStatus::of(at(rejected("no")), None).unwrap();
         assert!(!lifted.stopped);
         assert_eq!(lifted.error, None, "the person signed in again or synced by hand: the old rejection is not shown");
     }
 
     #[test]
+    fn the_stop_tells_the_rejection_the_runner_has_now_not_the_old_error_of_the_last_cycle() {
+        // The integrity check can stop the loop after a manual sync lifted an older stop: the loop's last cycle still keeps that
+        // older rejection, and it must not come back as the detail of the new stop.
+        let old_cycle = Some(LoopReport::from_cycle(5, &rejected("401 from the old cycle")));
+        let stopped_by_check = LoopStatus::of(old_cycle.clone(), Some("401 from the check")).unwrap();
+        assert!(stopped_by_check.stopped);
+        assert_eq!(stopped_by_check.error, Some(LoopError { kind: LoopErrorKind::AuthRejected, message: "401 from the check".to_string() }));
+
+        let old_down = Some(LoopReport::from_cycle(5, &Err(ArcaCycleError::Other("connection refused".to_string()))));
+        let stopped_after_down = LoopStatus::of(old_down, Some("401 from the check")).unwrap();
+        assert!(stopped_after_down.stopped);
+        assert_eq!(stopped_after_down.error, Some(LoopError { kind: LoopErrorKind::AuthRejected, message: "401 from the check".to_string() }));
+
+        // A clean last cycle (no error of its own) still lets the stop the check just put on the loop be told.
+        let clean_cycle = Some(LoopReport::from_cycle(5, &Ok(ArcaSyncReport::default())));
+        let stopped_after_clean = LoopStatus::of(clean_cycle, Some("401 from the check")).unwrap();
+        assert!(stopped_after_clean.stopped);
+        assert_eq!(stopped_after_clean.error, Some(LoopError { kind: LoopErrorKind::AuthRejected, message: "401 from the check".to_string() }));
+    }
+
+    #[test]
     fn a_hub_that_was_only_down_keeps_being_told_and_never_counts_as_stopped() {
         let down = Some(LoopReport::from_cycle(5, &Err(ArcaCycleError::Other("connection refused".to_string()))));
-        let status = LoopStatus::of(down, false).unwrap();
+        let status = LoopStatus::of(down, None).unwrap();
         assert!(!status.stopped);
         assert_eq!(status.error.map(|e| e.message), Some("connection refused".to_string()));
     }
@@ -2359,7 +2387,7 @@ mod tests {
     #[test]
     fn a_report_goes_through_the_status_with_its_time() {
         let kept = Some(LoopReport::from_cycle(11, &Ok(ArcaSyncReport { secret_emptied: true, ..Default::default() })));
-        let status = LoopStatus::of(kept, false).unwrap();
+        let status = LoopStatus::of(kept, None).unwrap();
         assert_eq!(status.at_ms, 11);
         assert!(status.report.unwrap().secret_emptied);
         assert_eq!(status.error, None);
@@ -2367,9 +2395,9 @@ mod tests {
 
     #[test]
     fn the_status_reaches_the_screen_in_camel_case() {
-        let status = LoopStatus::of(Some(LoopReport::from_cycle(7, &rejected("no"))), true).unwrap();
+        let status = LoopStatus::of(Some(LoopReport::from_cycle(7, &rejected("no"))), Some("no")).unwrap();
         assert_eq!(serde_json::to_string(&status).unwrap(), r#"{"atMs":7,"report":null,"error":{"kind":"authRejected","message":"no"},"stopped":true}"#);
-        let other = LoopStatus::of(Some(LoopReport::from_cycle(8, &Err(ArcaCycleError::Other("x".to_string())))), false).unwrap();
+        let other = LoopStatus::of(Some(LoopReport::from_cycle(8, &Err(ArcaCycleError::Other("x".to_string())))), None).unwrap();
         assert_eq!(serde_json::to_string(&other).unwrap(), r#"{"atMs":8,"report":null,"error":{"kind":"other","message":"x"},"stopped":false}"#);
     }
 
@@ -2383,6 +2411,22 @@ mod tests {
         let status = loop_status(&last, &runner).expect("a cycle ran");
         assert!(!status.stopped, "this runner was never stopped");
         assert_eq!(status.error, None);
+    }
+
+    #[tokio::test]
+    async fn the_stop_the_integrity_check_put_tells_the_checks_rejection_not_the_old_cycles() {
+        let device = device_in_arca_mode("loop-status-check-stop").await;
+        device.engine.arca_set_hub("hub-1").await.unwrap();
+        let verify: warden_bootstrap::auto_sync::ArcaVerify = std::sync::Arc::new(|_hub| {
+            Box::pin(async { Err::<warden_bootstrap::auto_sync::ArcaVerifySummary, ArcaCycleError>(ArcaCycleError::AuthRejected("401 from the check".to_string())) })
+        });
+        let runner = device.runner.with_arca_verify(verify);
+        assert!(matches!(runner.verify_if_due(1).await, warden_bootstrap::auto_sync::VerifyRound::Ran(Err(_))));
+        let last = ArcaLoopLast::default();
+        last.record(LoopReport::from_cycle(1, &rejected("401 from the old cycle")));
+        let status = loop_status(&last, &runner).expect("a cycle ran");
+        assert!(status.stopped);
+        assert_eq!(status.error, Some(LoopError { kind: LoopErrorKind::AuthRejected, message: "401 from the check".to_string() }));
     }
 
     #[tokio::test]

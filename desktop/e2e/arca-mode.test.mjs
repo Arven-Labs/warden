@@ -802,6 +802,17 @@ describe("the arca mode of the vault on the desktop", () => {
       await page.evaluate(({ handler }) => window.__TAURI_INTERNALS__.runCallback(handler, { event: "arca-loop-report", id: 1, payload: null }), { handler: listener.args.handler });
     }
 
+    /** Sends the event the backend emits after each round of the integrity check (it carries nothing: the screen asks again). */
+    async function verifyEvent(page, calls) {
+      let listener;
+      for (let i = 0; i < 100 && !listener; i++) {
+        listener = calls.find((c) => c.cmd === "plugin:event|listen" && c.args.event === "arca-verify-report");
+        if (!listener) await page.waitForTimeout(100);
+      }
+      assert.ok(listener, "the section listens to arca-verify-report");
+      await page.evaluate(({ handler }) => window.__TAURI_INTERNALS__.runCallback(handler, { event: "arca-verify-report", id: 1, payload: null }), { handler: listener.args.handler });
+    }
+
     test("a warning the automatic cycle left is there when the section opens, in both languages, with no click", { timeout: TIMEOUT }, async () => {
       for (const [locale, warning] of [
         ["en-US", /The MCP logins folder is gone/],
@@ -882,6 +893,39 @@ describe("the arca mode of the vault on the desktop", () => {
       const { context, page, errors } = await openSync(ON, { arca_loop_last: () => loopOf({ report: null, error: { kind: "authRejected", message: "401" }, stopped: true }) }, { locale: "pt-BR" });
       try {
         await page.getByText(/Sync automático parado: o hub não aceita este dispositivo\. Entre de novo no hub e use Sincronizar agora\. Detalhe: 401/).waitFor();
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
+    test("a stop the integrity check put on the loop shows the check's refusal, not the old cycle's", { timeout: TIMEOUT }, async () => {
+      // P212 (5): after a manual sync lifts an old refusal, the last cycle still keeps that refusal. A later refusal of the integrity
+      // check stops the loop again, and the screen must show the rejection that stopped it now (the backend's `LoopStatus` already
+      // carries the check's detail; the verify event has to make the section ask the loop again).
+      let state = "stopped";
+      const oldStop = loopOf({ report: null, error: { kind: "authRejected", message: "401 from the old cycle" }, stopped: true }, Date.now() - 60_000);
+      const lifted = loopOf({ report: null, error: null, stopped: false }, Date.now() - 60_000);
+      const checkStop = loopOf({ report: null, error: { kind: "authRejected", message: "401 from the check" }, stopped: true }, Date.now() - 60_000);
+      const { context, page, calls, errors } = await openSync(ON, {
+        arca_loop_last: () => (state === "stopped" ? oldStop : state === "lifted" ? lifted : checkStop),
+        arca_sync_run: () => {
+          state = "lifted";
+          return CLEAN_CYCLE;
+        },
+        arca_verify_last: () =>
+          state === "check" ? { atMs: Date.now() - 1000, clean: false, counts: null, error: { kind: "authRejected", message: "401 from the check" }, stopped: true } : null,
+      });
+      try {
+        await page.getByText(/Automatic sync stopped: the hub does not accept this device\. Sign in to it again and press Sync now\. Detail: 401 from the old cycle/).waitFor();
+        await page.getByRole("button", { name: "Sync now", exact: true }).click();
+        await page.getByText("Nothing new.").waitFor();
+        await page.getByText(/Automatic sync stopped/).waitFor({ state: "detached", timeout: 5000 });
+
+        state = "check";
+        await verifyEvent(page, calls);
+        await page.getByText(/Automatic sync stopped: the hub does not accept this device\. Sign in to it again and press Sync now\. Detail: 401 from the check/).waitFor({ timeout: 5000 });
+        assert.equal(await page.getByText(/401 from the old cycle/).count(), 0, "the old cycle's rejection is not the detail of the new stop");
         assert.deepEqual(errors, [], "the page raised no error");
       } finally {
         await context.close();
@@ -1414,6 +1458,35 @@ describe("the arca mode of the vault on the desktop", () => {
         assert.equal(await page.getByText("word01", { exact: true }).count(), 0, "the backend dropped that key, so the phrase leaves the page");
         assert.equal(asked(calls, "arca_sync_run").length, 0, "a key that was not changed is not sent");
         assert.deepEqual(errors, [], "a refusal is shown, not raised");
+      } finally {
+        await context.close();
+      }
+    });
+
+    // P212 (5) S-d: the rotation block tells the section when a confirmation ends or a cancel runs (`onChanged`), and the section must
+    // ask the loop and its lists again then, not only the status.
+    test("a rotation that fails asks the loop again and shows what it says now", { timeout: TIMEOUT }, async () => {
+      let failed = false;
+      const clean = { atMs: Date.now() - 60_000, report: CLEAN_CYCLE, error: null, stopped: false };
+      const warning = { atMs: Date.now() + 60_000, report: { ...CLEAN_CYCLE, secretFolderMissing: true, cycleSkipped: true }, error: null, stopped: false };
+      const { context, page, calls, errors } = await openSync(ON, {
+        arca_rotation_begin: () => START,
+        arca_rotation_confirm: () => {
+          failed = true;
+          return Promise.reject({ partial: false, message: "the words typed are not the ones asked for" });
+        },
+        arca_loop_last: () => (failed ? warning : clean),
+      });
+      try {
+        await startRotation(page);
+        await fillAsked(page);
+        await page.getByRole("checkbox", { name: "I revoked the lost device's token on the hub" }).check();
+        await page.getByRole("button", { name: "Change the key", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, change the key", exact: true }).click();
+        await page.getByText(/The key was not changed: the words typed are not the ones asked for/).waitFor();
+        await page.getByText(/The MCP logins folder is gone/).waitFor({ timeout: 5000 });
+        assert.equal(asked(calls, "arca_loop_last").length >= 2, true, "the loop was asked again after the confirmation failed");
+        assert.deepEqual(errors, [], "the page raised no error");
       } finally {
         await context.close();
       }

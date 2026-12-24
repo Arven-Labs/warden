@@ -181,6 +181,16 @@ pub enum VerifyRound {
     Ran(Result<ArcaVerifySummary, ArcaCycleError>),
 }
 
+/// The hub whose token was rejected and the detail of that rejection: the cycle's or the integrity check's, whichever got it last
+/// (the first one stops the loop; after `resume_arca`, the next one is the one that stops it again). While a halt is held `arca_round`
+/// does not call the cycle again, but the check does not take the runner's lock: a cycle already in flight can finish afterwards and
+/// record a newer `LoopReport` (another error included), while this halt remains what stops the loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArcaHalt {
+    pub hub_id: String,
+    pub detail: String,
+}
+
 /// Whether a round is due: `last_at_ms` is when the last finished one ran (0 before any). A clock that went back (`last_at_ms` in the
 /// future) counts as due, so a wrong clock cannot silence the check until the time catches up.
 pub fn verify_is_due(last_at_ms: u64, now_ms: u64) -> bool {
@@ -200,8 +210,9 @@ pub struct SyncRunner {
     arca_cycle: Option<ArcaCycle>,
     /// `None` on hosts that do not check the arca copy.
     arca_verify: Option<ArcaVerify>,
-    /// The hub whose token was rejected. Kept in memory only, so a restart tries once more.
-    arca_halted: Mutex<Option<String>>,
+    /// The hub whose token was rejected and the detail of the rejection that stopped the loop. Kept in memory only, so a restart tries
+    /// once more.
+    arca_halted: Mutex<Option<ArcaHalt>>,
     /// A key rotation's key is waiting in the host's slot for its confirmation (`set_rotation_in_progress`). Memory only, like the
     /// rotation itself.
     rotation_waiting: AtomicBool,
@@ -325,7 +336,7 @@ impl SyncRunner {
         }
         {
             let mut halted = self.arca_halted.lock().unwrap();
-            match halted.as_deref() {
+            match halted.as_ref().map(|halt| halt.hub_id.as_str()) {
                 Some(stopped) if stopped == hub_id => return VerifyRound::NotRun,
                 // The vault now points at another hub: the earlier stop was about the old one.
                 Some(_) => *halted = None,
@@ -333,8 +344,8 @@ impl SyncRunner {
             }
         }
         let result = verify(hub_id.clone()).await;
-        if matches!(result, Err(ArcaCycleError::AuthRejected(_))) {
-            *self.arca_halted.lock().unwrap() = Some(hub_id);
+        if let Err(ArcaCycleError::AuthRejected(detail)) = &result {
+            *self.arca_halted.lock().unwrap() = Some(ArcaHalt { hub_id, detail: detail.clone() });
         }
         VerifyRound::Ran(result)
     }
@@ -364,9 +375,9 @@ impl SyncRunner {
         *self.arca_halted.lock().unwrap() = None;
     }
 
-    /// The hub the loop stopped on because it refused this device's token, until `resume_arca` or another hub is chosen. The screen
-    /// asks this (a stopped loop no longer runs the cycle, so the last cycle's report cannot say it is stopped).
-    pub fn arca_halted(&self) -> Option<String> {
+    /// What stopped the loop now: the hub and the detail of the rejection that did it (the loop's cycle's or the integrity check's).
+    /// `None` until one does; cleared by `resume_arca` and when the vault points at another hub.
+    pub fn arca_halt(&self) -> Option<ArcaHalt> {
         self.arca_halted.lock().unwrap().clone()
     }
 
@@ -379,7 +390,7 @@ impl SyncRunner {
         let rejected_msg = |detail: &str| format!("the hub does not accept this device ({detail}): sign in to the hub again, then use Sync now");
         {
             let mut halted = self.arca_halted.lock().unwrap();
-            match halted.as_deref() {
+            match halted.as_ref().map(|halt| halt.hub_id.as_str()) {
                 Some(stopped) if stopped == hub_id => {
                     report.error = Some(rejected_msg("the token was refused earlier"));
                     return;
@@ -401,8 +412,8 @@ impl SyncRunner {
             }
             Ok(_) => {}
             Err(ArcaCycleError::AuthRejected(detail)) => {
-                *self.arca_halted.lock().unwrap() = Some(hub_id);
                 report.error = Some(rejected_msg(&detail));
+                *self.arca_halted.lock().unwrap() = Some(ArcaHalt { hub_id, detail });
             }
             Err(ArcaCycleError::Other(detail)) => report.error = Some(detail),
         }
@@ -917,15 +928,17 @@ mod tests {
 
     #[tokio::test]
     async fn the_runner_says_which_hub_it_stopped_on_until_it_resumes() {
-        let (cycle, _) = fake_cycle(vec![Err(ArcaCycleError::AuthRejected("no".into()))]);
+        let (cycle, _) = fake_cycle(vec![Err(ArcaCycleError::AuthRejected("401 from the cycle".into()))]);
         let a = arca_device("arca-loop-halted-getter", Some("hub-1"), cycle).await;
-        assert_eq!(a.arca_halted(), None, "nothing ran yet");
+        assert_eq!(a.arca_halt(), None, "nothing ran yet");
         a.run_once().await;
-        assert_eq!(a.arca_halted().as_deref(), Some("hub-1"));
+        assert_eq!(a.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), Some("hub-1"));
+        assert_eq!(a.arca_halt(), Some(ArcaHalt { hub_id: "hub-1".to_string(), detail: "401 from the cycle".to_string() }));
         a.run_once().await;
-        assert_eq!(a.arca_halted().as_deref(), Some("hub-1"), "a stopped round keeps it stopped");
+        assert_eq!(a.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), Some("hub-1"), "a stopped round keeps it stopped");
         a.resume_arca();
-        assert_eq!(a.arca_halted(), None);
+        assert_eq!(a.arca_halt(), None);
+        assert_eq!(a.arca_halt(), None, "the detail of the refusal goes with the stop");
     }
 
     #[tokio::test]
@@ -933,9 +946,9 @@ mod tests {
         let (cycle, _) = fake_cycle(vec![Err(ArcaCycleError::Other("connection refused".into())), changed(0)]);
         let a = arca_device("arca-loop-not-halted", Some("hub-1"), cycle).await;
         a.run_once().await;
-        assert_eq!(a.arca_halted(), None, "a hub that is down does not stop the loop");
+        assert_eq!(a.arca_halt(), None, "a hub that is down does not stop the loop");
         a.run_once().await;
-        assert_eq!(a.arca_halted(), None);
+        assert_eq!(a.arca_halt(), None);
     }
 
     #[tokio::test]
@@ -945,7 +958,7 @@ mod tests {
         a.run_once().await;
         point_at(&a, "hub-2");
         a.run_once().await;
-        assert_eq!(a.arca_halted(), None);
+        assert_eq!(a.arca_halt(), None);
     }
 
     #[tokio::test]
@@ -1343,10 +1356,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_rejected_token_stops_the_verify_until_the_runner_resumes() {
-        let (verify, calls) = fake_verify(vec![Err(ArcaCycleError::AuthRejected("no".into())), clean()]);
+        let (verify, calls) = fake_verify(vec![Err(ArcaCycleError::AuthRejected("401 from the check".into())), clean()]);
         let a = verify_device("verify-rejected", Some("hub-1"), verify, 0).await;
         assert!(matches!(a.verify_if_due(NOW).await, VerifyRound::Ran(Err(ArcaCycleError::AuthRejected(_)))));
-        assert_eq!(a.arca_halted().as_deref(), Some("hub-1"));
+        assert_eq!(a.arca_halt().as_ref().map(|halt| halt.hub_id.as_str()), Some("hub-1"));
+        assert_eq!(a.arca_halt(), Some(ArcaHalt { hub_id: "hub-1".to_string(), detail: "401 from the check".to_string() }));
         assert_eq!(a.verify_if_due(NOW).await, VerifyRound::NotRun, "a refused token must not be sent again");
         assert_eq!(calls.lock().unwrap().len(), 1);
         a.resume_arca();
@@ -1369,7 +1383,7 @@ mod tests {
         let (verify, calls) = fake_verify(vec![Err(ArcaCycleError::Other("connection refused".into())), clean()]);
         let a = verify_device("verify-down", Some("hub-1"), verify, 0).await;
         assert!(matches!(a.verify_if_due(NOW).await, VerifyRound::Ran(Err(ArcaCycleError::Other(_)))));
-        assert_eq!(a.arca_halted(), None);
+        assert_eq!(a.arca_halt(), None);
         // The failed round saved nothing, so it is still due at the next look.
         assert_eq!(a.verify_if_due(NOW).await, VerifyRound::Ran(clean()));
         assert_eq!(calls.lock().unwrap().len(), 2);
