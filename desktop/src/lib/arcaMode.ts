@@ -164,8 +164,8 @@ export interface PendingEpoch {
 }
 
 /** What the mode section hands the pairing section when it reads the pending epochs again (`arca-epochs-loaded`). `rotated` is
- * true only for the read right after this computer's own key rotation was confirmed: the list can empty because the rotation took
- * effect, not because the epoch was acknowledged or a click found nothing. */
+ * true on the first read that succeeds after this computer's own key rotation was confirmed: the list can empty because the
+ * rotation took effect, not because the epoch was acknowledged or a click found nothing. */
 export interface LoadedEpochs {
   epochs: PendingEpoch[];
   rotated: boolean;

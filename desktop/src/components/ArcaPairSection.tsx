@@ -33,7 +33,8 @@ function ArcaPairSection() {
   const runningRef = useRef(false);
   // Counts what the person asked for on this block, so that the late answer of an older click can be told apart and dropped.
   const askedRef = useRef(0);
-  // Whether the last list the mode section handed over came right after this computer's own rotation was confirmed.
+  // Set by an event reporting that this computer's own rotation was confirmed, consumed by the effect below. A later read that
+  // carries no rotation must not erase it before that effect runs.
   const rotatedRef = useRef(false);
 
   // The swap only exists with the arca mode on (the backend refuses it otherwise), and the epochs are only asked then, as the mode
@@ -60,7 +61,7 @@ function ArcaPairSection() {
   useEffect(() => {
     const onLoaded = (event: Event) => {
       const { epochs: items, rotated } = (event as CustomEvent<LoadedEpochs>).detail;
-      rotatedRef.current = rotated;
+      if (rotated) rotatedRef.current = true;
       setModeOn(true);
       setEpochs(items);
     };
