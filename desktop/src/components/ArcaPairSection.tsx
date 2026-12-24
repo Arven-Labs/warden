@@ -114,7 +114,7 @@ function ArcaPairSection() {
       if (typeof outcome === "object") {
         // The core found nothing newer when the person clicked (P224 (15)): the sentence is the core's and the flag lets the effect
         // above clear it when a newer epoch is pending again.
-        setResult({ ok: false, text: t("arcaPair.failed", { message: outcome.nothingNewer }), nothingNewer: true });
+        setResult({ ok: false, text: t("arcaPair.cancelled"), nothingNewer: true });
       } else {
         const doneKey = side === "grant" ? "arcaPair.swapDoneGrant" : side === "replace" ? "arcaPair.swapDoneReplace" : playedAs === "offer" ? "arcaPair.doneOffer" : "arcaPair.doneGrant";
         setResult(outcome === "cancelled" ? { ok: false, text: t("arcaPair.cancelled") } : { ok: true, text: t(doneKey) });
