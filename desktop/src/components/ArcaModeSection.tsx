@@ -131,7 +131,7 @@ function ArcaModeSection() {
   const rotationGen = useRef(0);
   const rotatedSeen = useRef(0);
   // Best effort: if the question fails the screen keeps what it had. Only asked with the mode on (see the effect below).
-  function refreshEpochs(afterRotation = false) {
+  function refreshEpochs(afterRotation = true) {
     if (afterRotation) rotationGen.current += 1;
     const startedAt = rotationGen.current;
     invoke<PendingEpoch[] | null>("arca_epochs_pending")
