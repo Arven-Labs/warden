@@ -161,7 +161,7 @@ pub fn swap_outcome(result: Result<(), KeySwapError>) -> Result<Outcome, String>
     match result {
         Ok(()) => Ok(Outcome::Done),
         Err(KeySwapError::Cancelled) => Ok(Outcome::Cancelled),
-        Err(error @ KeySwapError::NothingNewer) => Ok(Outcome::NothingNewer(key_swap_message(&error))),
+        Err(error @ KeySwapError::NothingNewer) => Ok(Outcome::NothingNewer(format!("nothing newer: {}", key_swap_message(&error)))),
         Err(error) => Err(key_swap_message(&error)),
     }
 }
