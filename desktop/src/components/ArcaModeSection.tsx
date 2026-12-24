@@ -88,7 +88,7 @@ function ArcaModeSection() {
   const loopAsk = useRef(0);
   // What the last automatic cycle did. Best effort: if the question fails the screen keeps what it had (it is a warning, not a result).
   function refreshLoop() {
-    const asked = ++loopAsk.current;
+    const asked = loopAsk.current;
     invoke<LoopStatus | null>("arca_loop_last")
       .then((status) => {
         if (asked === loopAsk.current) setLoop(status);
