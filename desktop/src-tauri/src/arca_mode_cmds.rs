@@ -789,7 +789,7 @@ impl LoopStatus {
                 at_ms: 0,
                 report: None,
                 error: Some(LoopError { kind: LoopErrorKind::AuthRejected, message: detail.to_string() }),
-                stopped: true,
+                stopped: false,
             });
         };
         let error = match halted {
