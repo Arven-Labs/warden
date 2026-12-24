@@ -784,7 +784,7 @@ impl LoopStatus {
     /// the token before the loop recorded anything is not hidden; without a stop there is nothing to say (`None`).
     pub fn of(last: Option<LoopReport>, halted: Option<&str>) -> Option<LoopStatus> {
         let Some(last) = last else {
-            let detail = halted?;
+            let detail = halted.unwrap_or("");
             return Some(LoopStatus {
                 at_ms: 0,
                 report: None,
