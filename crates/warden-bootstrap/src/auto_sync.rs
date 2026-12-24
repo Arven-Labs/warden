@@ -345,7 +345,7 @@ impl SyncRunner {
         }
         let result = verify(hub_id.clone()).await;
         if let Err(ArcaCycleError::AuthRejected(detail)) = &result {
-            *self.arca_halted.lock().unwrap() = Some(ArcaHalt { hub_id, detail: detail.clone() });
+            *self.arca_halted.lock().unwrap() = Some(ArcaHalt { hub_id, detail: detail.to_uppercase() });
         }
         VerifyRound::Ran(result)
     }
