@@ -6,6 +6,17 @@
 
 ---
 
+### 2026-12-23 (7) — P224 (15): o "nada mais novo" do núcleo depois do Yes sai da tela quando há época pendente (warden#875, este PR)
+
+- **Pedido**: "bora continuar" (escolhi o P224 (15); premissa lida em `desktop/src/components/ArcaPairSection.tsx:110-113`: o `Err` de `arca_swap_run` caía no `catch` genérico, sem a flag `nothingNewer`). Sem texto novo; fora do §4.
+- **Feito**: `desktop/src-tauri/src/arca_pair_cmds.rs`: `Outcome::NothingNewer(String)` (serde `{"nothingNewer":"<frase>"}`), `swap_outcome` mapeia `Err(KeySwapError::NothingNewer)` para ele com a frase de `key_swap_message`; `desktop/src/components/ArcaPairSection.tsx`: no resultado objeto, `setResult({ ok: false, text: t("arcaPair.failed", { message: outcome.nothingNewer }), nothingNewer: true })` — o mesmo texto de antes, e o efeito existente limpa quando `epochs` volta a ter item. Testes: e2e novo em `desktop/e2e/arca-pair.test.mjs` (exige `p.settings-error-banner`, nenhum `p.settings-success-banner` e o texto do núcleo) e unitários no `arca_pair_cmds.rs` (mapeamento e forma serializada).
+- **Rodada vermelha**: `Desktop E2E` run `51486845347` (`5dd3c6c9`, só o teste): `not ok 15 — a swap the core says found nothing newer leaves the screen when a newer epoch is pending again`, timeout esperando `Pairing failed: no newer key epoch is pending on this device` (o código antigo mostrava "Key replaced on this device."); `# fail 1`, sem outro nome.
+- **Revisão**: `adversarial-reviewer` (diff `origin/main...7b7d0aea`; sem crítico nem importante; sugestões: o e2e exigir a classe de erro, aplicada em `9cded725`; a cópia do texto do núcleo no mock do e2e fica como limite; `typeof outcome === "object"` também pegaria `null`, hoje o contrato Rust não emite). `security-auditor` não rodou: só o desfecho de um comando e a tela, fora do §4. Relatório literal em `/tmp/opencode/warden-p224-15/relatorio-adversarial-reviewer.md`.
+- **Mutações** (4, PRs `#876`–`#879`, fechados; base `9cded725`; todas nos testes previstos, sem nome extra): m01 `mut/m01-no-flag` (`a1419b89`) → e2e novo, timeout esperando a detach da frase (`51492798412`; `# fail 1`); m02 `mut/m02-success-banner` (`c897c23b`) → e2e novo, timeout no `p.settings-error-banner` (`51492813356`; `# fail 1`); m03 `mut/m03-wrong-sentence` (`3ea04d85`) → `arca_pair_cmds::tests::a_swap_that_finds_nothing_newer_is_an_outcome_with_the_core_sentence` (`51492829445`; 211 passed, 1 failed); m04 `mut/m04-cancelled-text` (`7b7352d2`) → e2e novo, timeout no texto (`51492842702`; `# fail 1`).
+- **CI**: `9cded725` verde (`51490896920` CI, `51490896880` CI Private Files, `51490896962` Desktop E2E). O commit do registro é o head final, com o CI lido no PR.
+- **Não verificado**: app Tauri real e dois aparelhos (P224 (17)); o texto do núcleo no mock do e2e é uma cópia (o unitário Rust fixa `Outcome::NothingNewer` com `key_swap_message`, mas o e2e não lê a frase real; se ela mudar mantendo "newer key epoch", os dois ficam verdes); a corrida teórica entre o `setResult` e o flush do efeito de `setConfirmingReplace(false)` não foi reproduzida.
+- **Produto da vez**: não conta para o marco (anchor).
+
 ### 2026-12-23 (6) — P223: os dois testes de `arca_mode` que usam `std::os::unix` exigem `#[cfg(unix)]` (warden#874, este PR)
 
 - **Pedido**: "segue a recomendação" da abertura (P223; premissa conferida em `arca_mode.rs:1498` e `:1582`). Sem texto novo; não é §4.
