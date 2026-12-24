@@ -951,6 +951,48 @@ describe("the arca mode of the vault on the desktop", () => {
       }
     });
 
+    // P212 (9): two questions about the loop can be in flight; a slower answer from before a manual sync must not bring the stop back.
+    test("a stale loop answer does not bring the stop back after a manual sync lifted it", { timeout: TIMEOUT }, async () => {
+      const stoppedLoop = loopOf({ report: null, error: { kind: "authRejected", message: "401 from the hub" }, stopped: true }, Date.now() - 60_000);
+      const runningLoop = loopOf({ report: null, error: null, stopped: false }, Date.now() - 60_000);
+      let asks = 0;
+      let held = null;
+      const { context, page, calls, errors } = await openSync(ON, {
+        arca_loop_last: () => {
+          asks += 1;
+          if (asks === 1) return stoppedLoop;
+          if (asks === 2) {
+            held = deferred();
+            return held.promise;
+          }
+          return runningLoop;
+        },
+        arca_sync_run: () => CLEAN_CYCLE,
+      });
+      try {
+        await page.getByText(/Automatic sync stopped: the hub does not accept this device/).waitFor();
+
+        // A question about the loop is still waiting...
+        await loopEvent(page, calls);
+        for (let wait = 0; wait < 50 && held === null; wait++) await page.waitForTimeout(100);
+        assert.ok(held, "the premise: an older question about the loop is still in flight");
+
+        // ...when a manual sync that reaches the hub lifts the stop, and the question asked after it answers.
+        await page.getByRole("button", { name: "Sync now", exact: true }).click();
+        await page.getByText("Nothing new.").waitFor();
+        await page.getByText(/Automatic sync stopped/).waitFor({ state: "detached", timeout: 5000 });
+        assert.equal(asks >= 3, true, "the premise: the newer answer about the loop already arrived");
+
+        held.resolve(stoppedLoop);
+        await page.waitForTimeout(500);
+        assert.equal(await page.getByText(/Automatic sync stopped/).count(), 0, "the older answer does not bring the stop back");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        held?.resolve(stoppedLoop);
+        await context.close();
+      }
+    });
+
     test("a manual sync that never reached the hub does not take the stop of the loop off the screen, even when asking the loop again fails", { timeout: TIMEOUT }, async () => {
       // P210 review I-1: the twin of the test above. The optimistic lift of the stop is only for a sync that reached the hub; without
       // that guard a skipped cycle would hide the stop until the answer of the loop comes back (and for good if it never does).
