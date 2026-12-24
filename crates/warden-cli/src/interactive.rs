@@ -3983,7 +3983,7 @@ fn arca_report_card_style(report: &ArcaSyncReport) -> Style {
 /// The card style for the rotation that sent the new epoch: red when the send failed too; no hub given is not a failure.
 fn arca_rotated_card_style(sent: Option<&Result<ArcaSyncReport, String>>) -> Style {
     match sent {
-        Some(Err(_)) => error_style(),
+        Some(Err(_)) => accent_style(),
         Some(Ok(report)) => arca_report_card_style(report),
         None => accent_style(),
     }
