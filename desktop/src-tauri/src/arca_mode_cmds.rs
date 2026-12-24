@@ -2343,8 +2343,18 @@ mod tests {
     #[test]
     fn a_stop_the_runner_still_has_is_told_and_a_stop_it_lifted_is_not() {
         let at = |error: Result<ArcaSyncReport, ArcaCycleError>| Some(LoopReport::from_cycle(5, &error));
-        assert_eq!(LoopStatus::of(None, None), None, "no cycle yet: nothing to say");
-        assert_eq!(LoopStatus::of(None, Some("no")), None);
+        assert_eq!(LoopStatus::of(None, None), None, "no cycle yet and no stop: nothing to say");
+        let stopped_before_any_cycle = LoopStatus::of(None, Some("no")).unwrap();
+        assert_eq!(
+            stopped_before_any_cycle,
+            LoopStatus {
+                at_ms: 0,
+                report: None,
+                error: Some(LoopError { kind: LoopErrorKind::AuthRejected, message: "no".to_string() }),
+                stopped: true,
+            },
+            "a stop the check put before any cycle is still told, with no cycle time"
+        );
 
         let stopped = LoopStatus::of(at(rejected("old")), Some("no")).unwrap();
         assert!(stopped.stopped);
@@ -2399,6 +2409,11 @@ mod tests {
         assert_eq!(serde_json::to_string(&status).unwrap(), r#"{"atMs":7,"report":null,"error":{"kind":"authRejected","message":"no"},"stopped":true}"#);
         let other = LoopStatus::of(Some(LoopReport::from_cycle(8, &Err(ArcaCycleError::Other("x".to_string())))), None).unwrap();
         assert_eq!(serde_json::to_string(&other).unwrap(), r#"{"atMs":8,"report":null,"error":{"kind":"other","message":"x"},"stopped":false}"#);
+        let stopped_without_cycle = LoopStatus::of(None, Some("401 from the check")).unwrap();
+        assert_eq!(
+            serde_json::to_string(&stopped_without_cycle).unwrap(),
+            r#"{"atMs":0,"report":null,"error":{"kind":"authRejected","message":"401 from the check"},"stopped":true}"#
+        );
     }
 
     #[test]
@@ -2427,6 +2442,29 @@ mod tests {
         let status = loop_status(&last, &runner).expect("a cycle ran");
         assert!(status.stopped);
         assert_eq!(status.error, Some(LoopError { kind: LoopErrorKind::AuthRejected, message: "401 from the check".to_string() }));
+    }
+
+    #[tokio::test]
+    async fn the_stop_the_integrity_check_put_before_any_cycle_is_still_told() {
+        let device = device_in_arca_mode("loop-status-check-stop-no-cycle").await;
+        device.engine.arca_set_hub("hub-1").await.unwrap();
+        let verify: warden_bootstrap::auto_sync::ArcaVerify = std::sync::Arc::new(|_hub| {
+            Box::pin(async { Err::<warden_bootstrap::auto_sync::ArcaVerifySummary, ArcaCycleError>(ArcaCycleError::AuthRejected("401 from the check".to_string())) })
+        });
+        let runner = device.runner.with_arca_verify(verify);
+        let last = ArcaLoopLast::default();
+        assert_eq!(loop_status(&last, &runner), None, "premise: no cycle ran and nothing stopped the loop yet");
+        assert!(matches!(runner.verify_if_due(1).await, warden_bootstrap::auto_sync::VerifyRound::Ran(Err(_))));
+        assert_eq!(
+            loop_status(&last, &runner),
+            Some(LoopStatus {
+                at_ms: 0,
+                report: None,
+                error: Some(LoopError { kind: LoopErrorKind::AuthRejected, message: "401 from the check".to_string() }),
+                stopped: true,
+            }),
+            "the check's stop reaches the screen even before the loop has recorded a report"
+        );
     }
 
     #[tokio::test]
