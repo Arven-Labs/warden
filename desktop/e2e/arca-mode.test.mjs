@@ -932,6 +932,28 @@ describe("the arca mode of the vault on the desktop", () => {
       }
     });
 
+    test("a refused first check shows the stop and no 'not checked yet' line", { timeout: TIMEOUT }, async () => {
+      // P212 (10): a round refused before any finished round leaves `atMs: 0`; the stop banner says why, and the integrity line must
+      // not claim the copy "has not been checked yet" nor that it is checked every 6 hours while the loop is stopped.
+      const stopped = loopOf({ report: null, error: { kind: "authRejected", message: "401 from the check" }, stopped: true }, Date.now() - 60_000);
+      const verifyAnswer = deferred();
+      const { context, page, calls, errors } = await openSync(ON, {
+        arca_loop_last: () => stopped,
+        arca_verify_last: () => verifyAnswer.promise,
+      });
+      try {
+        await page.getByText(/Automatic sync stopped: the hub does not accept this device\. Sign in to it again and press Sync now\. Detail: 401 from the check/).waitFor();
+        for (let i = 0; i < 100 && asked(calls, "arca_verify_last").length === 0; i++) await page.waitForTimeout(100);
+        assert.ok(asked(calls, "arca_verify_last").length > 0, "the section asked for the integrity round");
+        verifyAnswer.resolve({ atMs: 0, clean: false, counts: null, error: { kind: "authRejected", message: "401 from the check" }, stopped: true });
+        await page.waitForTimeout(300);
+        assert.equal(await page.getByText(/has not been checked yet/).count(), 0, "the stop already says what happened: no 'not checked yet' line");
+        assert.deepEqual(errors, [], "the page raised no error");
+      } finally {
+        await context.close();
+      }
+    });
+
     test("a manual sync that never reached the hub (a class is emptied) says so in red and does not hide the stop of the loop", { timeout: TIMEOUT }, async () => {
       // P210: `Ok` from a skipped cycle proves nothing about the hub. The loop is stopped because the hub refused this device; a manual
       // sync that ends before the hub must not read as a success nor take the "Automatic sync stopped" warning off the screen.

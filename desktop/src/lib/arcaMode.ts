@@ -123,10 +123,13 @@ export type VerifyView =
   | { key: "arca.verifyProblemNoCounts"; params: { date: string } }
   | { key: "arca.verifyNever"; params: Record<string, never> };
 
-/** What the section says about the integrity of the copy: the last finished round, in words. `formatDate` is the screen's own. */
+/** What the section says about the integrity of the copy: the last finished round, in words. `formatDate` is the screen's own.
+ * With no finished round (`atMs` 0) and a failed one (`error`), there is no line here: the error is the `verifyFailed` banner (or the
+ * stop banner, for a refused token), and `verifyNever` would say the copy has not been checked yet, which is false, and that it is
+ * checked about every 6 hours, which does not hold while the loop is stopped (P212 (10)). */
 export function verifyView(status: VerifyStatus | null, formatDate: (ms: number) => string): VerifyView | null {
   if (status === null) return null;
-  if (status.atMs === 0) return { key: "arca.verifyNever", params: {} };
+  if (status.atMs === 0) return status.error === null ? { key: "arca.verifyNever", params: {} } : null;
   const date = formatDate(status.atMs);
   if (status.clean) return { key: "arca.verifyClean", params: { date } };
   if (status.counts === null) return { key: "arca.verifyProblemNoCounts", params: { date } };
