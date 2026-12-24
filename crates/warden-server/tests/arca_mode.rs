@@ -1494,6 +1494,7 @@ async fn a_click_with_the_tip_updating_a_removed_file_stays_an_error_and_keeps_t
 /// Characterization, NOT a proof of the new check: a vault folder the device cannot read is an error of the cycle. The error comes from
 /// the `recover` that opens every cycle (the arca opens each root and walks it), before the code of P208 runs, so the scan error
 /// inside `classes_emptied_since` has no test (it is reachable only by a race, the folder turning unreadable between the two).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_tip_ahead_of_the_folder_with_an_unreadable_vault_folder_is_refused_before_the_floor() {
     use std::os::unix::fs::PermissionsExt;
@@ -1578,6 +1579,7 @@ async fn a_tip_ahead_of_the_folder_with_the_logins_emptied_goes_on_when_the_pers
 }
 
 /// A vault whose only file the scan leaves out (a link) counts as emptied, as in the arca's floor, and the report says what was left out.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_tip_ahead_of_the_folder_with_only_a_link_left_in_the_vault_holds_the_cycle_back_and_names_it() {
     let (_hub, a, _b, store_a, _store_b) = stopped_before_the_apply("link", &[("a.md", "old a")]).await;
