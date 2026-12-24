@@ -83,10 +83,16 @@ function ArcaModeSection() {
       .catch((e) => setResult({ ok: false, text: String(e) }));
   }
 
+  // Bumped on every question about the loop: an answer from an older question must not overwrite what a newer question (or the
+  // optimistic update of a sync that reached the hub, whose `finally` asks again) already put on the screen.
+  const loopAsk = useRef(0);
   // What the last automatic cycle did. Best effort: if the question fails the screen keeps what it had (it is a warning, not a result).
   function refreshLoop() {
+    const asked = ++loopAsk.current;
     invoke<LoopStatus | null>("arca_loop_last")
-      .then(setLoop)
+      .then((status) => {
+        if (asked === loopAsk.current) setLoop(status);
+      })
       .catch(() => {});
     // A cycle (the loop's or a manual one) is what saves a copy, so the list is asked again at the same moments. The same goes for the
     // files set aside: they come from the recovery a cycle starts with.
