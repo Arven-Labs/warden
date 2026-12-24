@@ -777,9 +777,10 @@ pub struct LoopStatus {
 
 impl LoopStatus {
     /// `halted` is the detail of the token rejection that stops the loop now (the runner's `ArcaHalt`), whichever got it: the loop's
-    /// cycle or the integrity check. While stopped, that rejection is the error told, not an older one kept in `last` (a manual sync
-    /// lifts the stop; a later refusal of the check can stop it again, and the old rejection must not come back as its detail). A
-    /// rejection there is only kept while the loop is stopped; any other error stays until the next cycle replaces it.
+    /// cycle or the integrity check. While stopped, that rejection is the error told in place of whatever `last.error` has (it can be
+    /// an older rejection from before a manual sync lifted the stop, or an error of a cycle already in flight when the check stopped
+    /// the loop). Not stopped, a rejection in `last` is filtered out (the stop was lifted) and any other error stays until the next
+    /// cycle replaces it.
     pub fn of(last: Option<LoopReport>, halted: Option<&str>) -> Option<LoopStatus> {
         let last = last?;
         let error = match halted {

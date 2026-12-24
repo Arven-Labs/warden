@@ -182,8 +182,9 @@ pub enum VerifyRound {
 }
 
 /// The hub whose token was rejected and the detail of that rejection: the cycle's or the integrity check's, whichever got it last
-/// (the first one stops the loop; after `resume_arca`, the next one is the one that stops it again). While a halt is held no cycle
-/// runs (`arca_round` returns before calling the cycle), so the last `LoopReport` is at most as new as this halt.
+/// (the first one stops the loop; after `resume_arca`, the next one is the one that stops it again). While a halt is held `arca_round`
+/// does not call the cycle again, but the check does not take the runner's lock: a cycle already in flight can finish afterwards and
+/// record a newer `LoopReport` (another error included), while this halt remains what stops the loop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArcaHalt {
     pub hub_id: String,
