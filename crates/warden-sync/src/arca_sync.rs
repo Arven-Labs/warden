@@ -2661,6 +2661,8 @@ mod tests {
         assert!(deferred_incompleteness(&held).is_err(), "with the manifests held back the cycle stops now");
         let cut = ReplicateReport { missing: vec![manifest], byte_limit_reached: true, ..Default::default() };
         assert!(deferred_incompleteness(&cut).is_err(), "and so does a round cut at the limit");
+        let counted = ReplicateReport { missing: vec![manifest], object_limit_reached: true, ..Default::default() };
+        assert!(deferred_incompleteness(&counted).is_err(), "and one cut at the object limit");
     }
 
     // ---------- `pull_to_the_end` (P187): the key change repeats the pull until the hub is copied ----------
@@ -3021,6 +3023,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_hub_with_more_objects_than_one_round_is_pulled_to_the_end() {
+        let hub = hub_with_files("objects-to-the-end", &[1000; 4]).await;
+        let replica = engine_in(&hub.base, "b").with_pull_object_limit(2);
+
+        let report = pull_to_the_end(&replica, &hub.remote, 64).await.unwrap();
+
+        assert!(!report.object_limit_reached && !report.manifests_withheld, "{report:?}");
+        assert_eq!(tips_of(&replica).await, vec![hub.head], "the head of the hub is in the replica");
+        let objects = hub.remote.list(ObjectKind::Blob).await.unwrap().len() + hub.remote.list(ObjectKind::Manifest).await.unwrap().len();
+        assert!(objects > 4, "the premise: more than two rounds of two objects: {objects}");
+        assert_eq!(report.copied, objects, "what every round copied, not only the last one");
+    }
+
+    #[tokio::test]
+    async fn the_rounds_of_the_object_limit_are_bounded_by_the_caller() {
+        let hub = hub_with_files("objects-bounded", &[1000; 4]).await;
+        let probe = engine_in(&hub.base, "probe").with_pull_object_limit(2);
+        let mut needed = 1;
+        while probe.pull(&hub.remote).await.unwrap().object_limit_reached {
+            needed += 1;
+            assert!(needed < 30, "the probe does not finish");
+        }
+        assert!(needed >= 3, "the premise: one round does not finish this hub: {needed}");
+
+        let one_short = engine_in(&hub.base, "short").with_pull_object_limit(2);
+        let report = pull_to_the_end(&one_short, &hub.remote, needed - 1).await.unwrap();
+        assert!(report.object_limit_reached && report.manifests_withheld, "{report:?}");
+        assert!(tips_of(&one_short).await.is_empty(), "no manifest before the blobs are all there");
+
+        let exact = engine_in(&hub.base, "exact").with_pull_object_limit(2);
+        let report = pull_to_the_end(&exact, &hub.remote, needed).await.unwrap();
+        assert!(!report.object_limit_reached && !report.manifests_withheld, "{report:?}");
+        assert_eq!(tips_of(&exact).await, vec![hub.head]);
+    }
+
+    /// The arca also bounds a `push` by bytes. The cycle does not repeat it: it ends in this error and the next one goes on.
+    #[tokio::test]
+    async fn a_push_cut_at_the_byte_limit_says_nothing_was_lost_and_the_next_ones_finish_it() {
+        let hub = hub_with_files("push-cut", &[1000; 4]).await;
+        let limit = 2 * biggest_object(&hub.remote).await;
+        let device = engine_in(&hub.base, "a").with_push_limit(limit);
+        let other_hub = DiskStore::open(hub.base.join("other-hub")).unwrap();
+
+        let mut report = device.push(&other_hub).await.unwrap();
+        assert!(report.byte_limit_reached && report.copied > 0, "the premise: one push does not send it all: {report:?}");
+        let shown = format!("{:#}", ensure_complete(&report, "push", true).unwrap_err());
+        assert!(shown.starts_with("the push stopped at the arca's per-round byte limit before it was complete: nothing was lost"), "{shown}");
+
+        let mut pushes = 1;
+        while report.byte_limit_reached {
+            report = device.push(&other_hub).await.unwrap();
+            pushes += 1;
+            assert!(pushes < 30, "the pushes do not finish");
+        }
+        ensure_complete(&report, "push", true).unwrap();
+        assert_eq!(other_hub.list(ObjectKind::Manifest).await.unwrap().len(), hub.remote.list(ObjectKind::Manifest).await.unwrap().len());
+    }
+
+    #[tokio::test]
     async fn a_round_that_copies_nothing_ends_the_loop_instead_of_spinning() {
         // The big blob never fits the limit, so every round after the small ones are in copies nothing: that is no progress, and
         // `byte_limit_reached` with `copied == 0` is not a reason to go on.
@@ -3256,6 +3317,42 @@ mod tests {
             .filter_map(|(name, report, what, resumes, want)| {
                 let got = ensure_complete(report, what, *resumes).err().map(|e| format!("{e:#}"));
                 (got != *want).then(|| format!("{name}: got {got:?}, want {want:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The arca's other limit of a round, the number of objects written: the same four ways to say it, naming that limit. With
+    /// both flags the byte text is the one shown.
+    #[test]
+    fn a_round_that_stopped_at_the_object_limit_names_that_limit() {
+        let ids = |n: u8| (0..n).map(|i| ObjectId::of(ObjectKind::Blob, &[i])).collect::<Vec<_>>();
+        let cut = ReplicateReport { object_limit_reached: true, manifests_withheld: true, ..Default::default() };
+        let damaged = ReplicateReport { corrupt: ids(1), missing: ids(2), unreadable: ids(3), ..cut.clone() };
+        let found = " (found: 1 corrupt, 2 missing and 3 unreadable objects)";
+        let said = |then: &str, also: &str| format!("the pull stopped at the arca's per-round object limit before it was complete: {then}{also}");
+        let cycle = "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)";
+        let swap = "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy";
+        let damage = "repeating it may copy nothing more, and the damaged objects counted next may keep holding the manifests back";
+        let damage_swap = "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back";
+        let cases: Vec<(&str, ReplicateReport, bool, String)> = vec![
+            ("the cycle", cut.clone(), true, said(cycle, "")),
+            ("the key change", cut.clone(), false, said(swap, "")),
+            ("the cycle, damaged", damaged.clone(), true, said(damage, found)),
+            ("the key change, damaged", damaged, false, said(damage_swap, found)),
+            ("no manifest held back", ReplicateReport { object_limit_reached: true, ..Default::default() }, true, said(cycle, "")),
+            (
+                "both limits: the byte one",
+                ReplicateReport { byte_limit_reached: true, ..cut },
+                true,
+                format!("the pull stopped at the arca's per-round byte limit before it was complete: {cycle}"),
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|(name, report, resumes, want)| {
+                let got = ensure_complete(report, "pull", *resumes).err().map(|e| format!("{e:#}"));
+                (got.as_ref() != Some(want)).then(|| format!("{name}: got {got:?}, want {want:?}"))
             })
             .collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
