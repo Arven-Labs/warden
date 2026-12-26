@@ -4046,7 +4046,12 @@ async fn a_manifest_that_cannot_be_read_is_not_told_as_a_key_change() {
     let hub = hub().await;
     let (a, _) = synced_device(&hub, "phrase-damaged-store").await;
     let store = store_path_for(&a.manifest);
-    let manifest = names_under(&store).into_iter().map(|name| store.join(name)).find(|path| path.is_file()).expect("premise: a local manifest");
+    let manifest = names_under(&store)
+        .into_iter()
+        .filter(|name| name.starts_with("manifest"))
+        .map(|name| store.join(name))
+        .find(|path| path.is_file())
+        .expect("premise: a local manifest");
     std::fs::write(manifest, "junk").unwrap();
 
     let refused = words_of(&a).await;
