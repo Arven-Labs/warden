@@ -196,7 +196,8 @@ pub enum PhraseRefusal {
     MarkUnreadable(std::path::PathBuf),
     /// Another device seems to have changed the key.
     ChangedElsewhere,
-    /// A key change of this device did not finish.
+    /// A manifest of the next epoch is in the local store and its key was not saved: a change started here, or a swap that left no
+    /// mark.
     ChangeUnfinished,
     Failed(String),
 }
