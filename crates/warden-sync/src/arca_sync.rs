@@ -3930,41 +3930,15 @@ mod tests {
         assert!(message.contains("the next one tries again"), "{message}");
     }
 
+    /// The error is the same for every cause (this device's own change stopped half way, another device's change, a forged object), so
+    /// the whole text is the advice and its ORDER matters: the person who stopped their own change reads first not to replace the key
+    /// and not to acknowledge the epoch. The first sentence claims only that a newer key is announced.
     #[test]
-    fn a_newer_key_epoch_says_another_device_changed_the_key_and_what_the_person_can_do() {
-        let message = said(EngineError::NeedsNewKey { have: 0, found: 3 }, "merging");
-        assert!(message.starts_with("merging: "), "{message}");
-        assert!(message.contains("another device switched this vault to a newer key"), "{message}");
-        assert!(message.contains("this cycle did nothing"), "{message}");
-        assert!(
-            message.contains("replace this device's key to get the new one (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed the key hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you do not recognise it"),
-            "{message}"
+    fn a_newer_key_epoch_puts_the_resume_of_a_half_done_change_before_replacing_the_key() {
+        assert_eq!(
+            said(EngineError::NeedsNewKey { have: 1, found: 2 }, "merging"),
+            "merging: a newer key is announced for this vault (epoch 2; this device has 1), so this cycle did nothing. If this device started a key change that did not finish, do not replace the key and do not acknowledge the epoch: finish it with the same 24 words (`/arca rotate resume` in the CLI; \"Resume an interrupted change…\" in the desktop). If another device of yours or one you trust changed the key, replace this device's key to get the new one (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed the key hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you do not recognise it, look at the pending epochs first and only then acknowledge them: the epoch of an object is not authenticated, so anyone who holds the old key can forge one."
         );
-        assert!(!message.contains("pair this device again"), "a device with a key cannot pair: {message}");
-        assert!(message.contains("only then acknowledge"), "{message}");
-        assert!(message.contains('3'), "the epoch it found is shown: {message}");
-    }
-
-    /// The text is the same for everyone (the cycle cannot tell whether the stopped change was this device's own), so it also tells
-    /// the person who interrupted their OWN key change what to do: pairing again or acknowledging the epoch would be wrong for them,
-    /// the way out is to finish it with the same 24 words (`/arca rotate resume` in the CLI, `commands.rs`; "Resume an interrupted
-    /// change…" in the desktop, `arca.rotationResume` in `i18n/en/sync.ts`). The pair of epochs differs from the neighbour test's.
-    #[test]
-    fn a_newer_key_epoch_also_says_how_to_finish_a_key_change_that_this_device_started() {
-        let message = said(EngineError::NeedsNewKey { have: 1, found: 2 }, "merging");
-        let at = |needle: &str| message.find(needle).unwrap_or_else(|| panic!("missing {needle:?}: {message}"));
-        assert!(message.contains("epoch 2; this device has 1"), "the epochs are shown: {message}");
-        assert!(message.contains("If this device started a key change that did not finish"), "{message}");
-        assert!(message.contains("do not replace the key and do not acknowledge the epoch"), "{message}");
-        assert!(!message.contains("pair again"), "{message}");
-        assert!(message.contains("do not acknowledge the epoch"), "{message}");
-        assert!(message.contains("finish it with the same 24 words"), "{message}");
-        assert!(message.contains("`/arca rotate resume`"), "{message}");
-        assert!(message.contains("Resume an interrupted change"), "{message}");
-        // The sentence is added at the END: the advice for the other two readers stays where it was, and this one follows it.
-        assert!(at("only then acknowledge") < at("If this device started a key change that did not finish"), "{message}");
-        assert!(at("If this device started a key change that did not finish") < at("`/arca rotate resume`"), "{message}");
-        assert!(at("`/arca rotate resume`") < at("Resume an interrupted change"), "{message}");
     }
 
     #[test]

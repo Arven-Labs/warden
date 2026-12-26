@@ -5622,26 +5622,33 @@ mod tests {
     }
 
     #[test]
-    fn the_epoch_notice_ends_with_the_way_out_for_a_key_change_this_device_left_half_done() {
+    fn the_epoch_notice_puts_the_resume_of_a_half_done_change_before_the_swap_and_the_ack() {
         // The way out for a change this device started itself is `/arca rotate resume` with the same 24 words: `/arca swap offer` takes
-        // the key of ANOTHER device and `/arca ack` keeps the old key. One sentence, the same for everyone, after the old advice.
-        speak(i18n::Locale::En);
-        let en = arca_epoch_lines(&[epoch(5, "0f0f0f")]).join("\n");
-        let en_old_advice_ends = en.find("run /arca ack.").expect(&en);
-        let en_new = en.find("If this device started a key change that did not finish").expect(&en);
-        assert!(en_new > en_old_advice_ends, "the new sentence comes after the old advice: {en}");
-        assert!(en[en_new..].contains("same 24 words") && en[en_new..].contains("/arca rotate resume"), "{en}");
-        // The two refusals are the point of the sentence: without them the old advice would still read as the way out.
-        assert!(en[en_new..].contains("do not use /arca swap offer") && en[en_new..].contains("do not run /arca ack"), "{en}");
-        assert!(en.ends_with("/arca rotate resume."), "{en}");
-        speak(i18n::Locale::PtBr);
-        let pt = arca_epoch_lines(&[epoch(5, "0f0f0f")]).join("\n");
-        let pt_old_advice_ends = pt.find("rode /arca ack.").expect(&pt);
-        let pt_new = pt.find("Se este dispositivo começou uma troca de chave que não terminou").expect(&pt);
-        assert!(pt_new > pt_old_advice_ends, "a frase nova vem depois do conselho antigo: {pt}");
-        assert!(pt[pt_new..].contains("mesmas 24 palavras") && pt[pt_new..].contains("/arca rotate resume"), "{pt}");
-        assert!(pt[pt_new..].contains("não use /arca swap offer") && pt[pt_new..].contains("não rode /arca ack"), "{pt}");
-        assert!(pt.ends_with("/arca rotate resume."), "{pt}");
+        // the key of ANOTHER device and `/arca ack` keeps the old key, so it comes FIRST. The notice does not say another device did it.
+        let cases = [
+            (
+                i18n::Locale::En,
+                "newer key found: there is a notice of a newer key for this vault. Syncing is stopped until you decide.",
+                "If this device started a key change that did not finish, do not use /arca swap offer and do not run /arca ack: finish it with the same 24 words, with /arca rotate resume. If another device of yours or one you trust switched the key, get the new key with /arca swap offer (the device that switched runs /arca swap grant). If you do not recognise it, do not trust the notice: the epoch of an object is not authenticated, so anyone who holds the old key can forge one. To go on with the current key, run /arca ack.",
+            ),
+            (
+                i18n::Locale::PtBr,
+                "chave mais nova encontrada: há um aviso de chave mais nova para este cofre. O sync está parado até você decidir.",
+                "Se este dispositivo começou uma troca de chave que não terminou, não use /arca swap offer e não rode /arca ack: termine com as mesmas 24 palavras, com /arca rotate resume. Se quem trocou foi outro dispositivo seu ou de confiança, pegue a chave nova com /arca swap offer (o dispositivo que trocou roda /arca swap grant). Se você não reconhece, não confie no aviso: a época de um objeto não é autenticada, então quem tem a chave velha pode forjar uma. Para seguir com a chave atual, rode /arca ack.",
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (locale, notice, hint) in cases {
+            speak(locale);
+            let lines = arca_epoch_lines(&[epoch(5, "0f0f0f")]);
+            if lines.first().map(String::as_str) != Some(notice) {
+                wrong.push(format!("notice: {:?}", lines.first()));
+            }
+            if lines.last().map(String::as_str) != Some(hint) {
+                wrong.push(format!("hint: {:?}", lines.last()));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
