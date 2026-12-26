@@ -1939,6 +1939,7 @@ enum Stop {
 }
 
 /// What `pull_to_the_end` returns.
+#[derive(Debug)]
 struct Pulled {
     report: ReplicateReport,
     #[allow(dead_code)]
