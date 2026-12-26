@@ -30,6 +30,7 @@ use warden_sync::arca_pairing::{key_fingerprint, list_offers, HubAccess, Pairing
 use warden_sync::arca_pairing_flow::{Ask, PairingPrompts, Shown, Wait};
 use warden_sync::arca_rotation::{PendingRotation, Remedy, RotationError, RotationFailure};
 use warden_sync::arca_sync::{NotCleared, PendingEpoch, PhraseRefusal, ORPHAN_MIN_AGE};
+use warden_sync::lock::{lock_path_for, SyncLock};
 use warden_sync::SyncEngine;
 
 struct Hub {
@@ -4037,6 +4038,33 @@ async fn a_damaged_mark_shows_no_words() {
     let (a, _) = synced_device(&hub, "phrase-damaged-mark").await;
     std::fs::write(swap_marker(&a), "junk").unwrap();
     assert_eq!(words_of(&a).await, Err(PhraseRefusal::MarkUnreadable(swap_marker(&a))));
+}
+
+/// A damaged disk is not a key change: nobody is sent to type 24 words that may not exist.
+#[tokio::test]
+async fn a_manifest_that_cannot_be_read_is_not_told_as_a_key_change() {
+    let hub = hub().await;
+    let (a, _) = synced_device(&hub, "phrase-damaged-store").await;
+    let store = store_path_for(&a.manifest);
+    let manifest = names_under(&store).into_iter().map(|name| store.join(name)).find(|path| path.is_file()).expect("premise: a local manifest");
+    std::fs::write(manifest, "junk").unwrap();
+
+    let refused = words_of(&a).await;
+
+    assert!(matches!(refused, Err(PhraseRefusal::Failed(_))), "{refused:?}");
+}
+
+#[tokio::test]
+async fn the_words_are_not_read_while_another_process_is_syncing_and_the_wait_is_short() {
+    let hub = hub().await;
+    let (a, _) = synced_device(&hub, "phrase-busy").await;
+    let _held = SyncLock::acquire(&lock_path_for(&a.manifest)).await.unwrap();
+
+    let started = std::time::Instant::now();
+    let refused = words_of(&a).await;
+
+    assert!(matches!(&refused, Err(PhraseRefusal::Failed(why)) if why.contains("still syncing")), "{refused:?}");
+    assert!(started.elapsed() >= Duration::from_secs(4) && started.elapsed() < Duration::from_secs(60), "{:?}", started.elapsed());
 }
 
 // ---- the ordinary cycle and a manifest without its parents (P218) ----

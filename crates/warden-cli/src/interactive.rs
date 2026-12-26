@@ -7963,9 +7963,34 @@ mod tests {
         let elsewhere = phrase_refusal_text(&PhraseRefusal::ChangedElsewhere);
         assert!(elsewhere.contains("/arca swap offer") && !elsewhere.contains("/arca rotate resume"), "{elsewhere}");
         let unfinished = phrase_refusal_text(&PhraseRefusal::ChangeUnfinished);
-        assert!(unfinished.contains("/arca rotate resume") && !unfinished.contains("swap"), "{unfinished}");
+        // It may be a swap between devices that left no mark: `rotate resume` only for whoever started a new key here.
+        assert!(unfinished.contains("If you started making a new key on this device") && unfinished.contains("/arca rotate resume"), "{unfinished}");
+        assert!(unfinished.contains("if you were getting the key from another device, run /arca swap offer"), "{unfinished}");
+        assert!(mark.contains("If another of your devices changed the key"), "{mark}");
         let pairing = phrase_refusal_text(&PhraseRefusal::PairingPending);
         assert!(pairing.contains(&AnchorError::Pending.to_string()), "{pairing}");
+    }
+
+    /// Stands for a sync that brings news while the question is on the screen: the state changes before the answer.
+    struct ChangingAsker {
+        mark: PathBuf,
+    }
+
+    impl FieldAsker for ChangingAsker {
+        async fn ask(&mut self, _title: &str) -> anyhow::Result<Option<String>> {
+            std::fs::write(&self.mark, "junk")?;
+            Ok(Some("y".to_string()))
+        }
+    }
+
+    #[tokio::test]
+    async fn what_changed_while_the_question_was_open_is_seen_after_the_yes() {
+        let device = device_with_the_arca_on("phrase-changed-meanwhile").await;
+        let mut asker = ChangingAsker { mark: device.base.join("arca_swap_pending") };
+        assert!(matches!(
+            arca_phrase_run(&device.engine, &mut asker, true).await.unwrap(),
+            PhraseAsk::Refused(PhraseRefusal::MarkUnreadable(_))
+        ));
     }
 
     #[test]
