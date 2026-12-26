@@ -1811,7 +1811,7 @@ const HISTORY_DAMAGED: &str = "manifests on the hub are damaged or could not be 
 fn deferred_incompleteness(pulled: &ReplicateReport) -> anyhow::Result<Option<anyhow::Error>> {
     match ensure_complete(pulled, "pull", true) {
         Ok(()) => Ok(None),
-        Err(error) if !pulled.manifests_withheld && !pulled.byte_limit_reached && !pulled.object_limit_reached => Ok(Some(error)),
+        Err(error) if !pulled.manifests_withheld && !pulled.byte_limit_reached => Ok(Some(error)),
         Err(error) => Err(error),
     }
 }
