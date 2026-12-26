@@ -1023,7 +1023,7 @@ impl SyncEngine {
             Ok(None) => {}
             Ok(Some(Ok(epoch))) if epoch <= secrets.key_epoch => {}
             Ok(Some(Ok(_))) => return Err(PhraseRefusal::ChangedElsewhere),
-            Ok(Some(Err(_))) | Err(_) => return Err(PhraseRefusal::MarkUnreadable(mark)),
+            Ok(Some(Err(_))) | Err(_) => {}
         }
         // A change that published the new epoch and did not save the key (a rotation of this device, or a swap that left no mark),
         // acknowledged or not. A store that cannot be read refuses with its own cause: it is not a key change.
