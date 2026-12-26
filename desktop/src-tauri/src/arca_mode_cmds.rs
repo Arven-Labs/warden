@@ -471,8 +471,8 @@ pub struct RotationFailure {
     pub partial: bool,
     pub message: String,
     pub newer_epoch: bool,
-    /// The core's `Remedy::NothingToResume` (warden ADR 0004): no manifest of a new key is in the local store, so nothing was
-    /// published and there is nothing to resume. A refusal (`partial` is false). `message` is then only the cause, without the core's
+    /// The core's `Remedy::NothingToResume` (warden ADR 0004): no manifest of a new key is in the local store, or the words are
+    /// those of a stopped swap between devices; nothing was published and there is nothing to resume. A refusal (`partial` is false). `message` is then only the cause, without the core's
     /// English hint: the screen says what to do in its own words (`failureView`).
     pub nothing_to_resume: bool,
 }

@@ -3840,17 +3840,16 @@ async fn the_mark_of_another_key_does_not_stop_the_resume_of_a_change_of_this_de
 }
 
 #[tokio::test]
-async fn a_mark_left_by_a_swap_that_finished_does_not_stop_a_later_change() {
+async fn a_mark_left_by_a_swap_that_finished_is_not_told_as_a_stopped_swap() {
     let hub = hub().await;
     let g = swapped_group(&hub, "resume-old-mark").await;
     let head = g.a.engine.arca_head_id().await.unwrap();
-    // Planted: the removal of the mark failed after the swap.
+    // Planted: the removal of the mark failed after the swap. The words are the key B now uses.
     plant_swap_marker(&g.b, &g.b_store, head).await;
-    let shown = own_change_stopped_half_way(&g.b, 20).await;
 
-    resume(&g.b, &shown, 21).await.expect("the mark is of a key already in use, not of these words");
+    let failure = resume(&g.b, &g.a_phrase, 20).await.expect_err("the change is already done");
 
-    assert_eq!(secrets_of(&g.b).key_epoch, 2);
+    assert_eq!(failure.remedy, Some(Remedy::SameKey), "{failure:?}");
 }
 
 #[tokio::test]
