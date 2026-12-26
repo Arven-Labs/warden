@@ -3871,6 +3871,11 @@ async fn a_damaged_mark_refuses_a_typed_resume_and_is_not_read_for_a_new_change(
         assert_eq!(failure.cause(), expected, "the file is named, and when to delete it: {failure:?}");
         assert_eq!(disk_of(&a), before, "nothing was written");
     }
+    // What the text says to do works.
+    let epoch = secrets_of(&a).key_epoch;
+    std::fs::remove_file(swap_marker(&a)).unwrap();
+    resume(&a, &shown, 6).await.expect("without the mark the change of this device finishes");
+    assert_eq!(secrets_of(&a).key_epoch, epoch + 1);
 
     // Another hub: on this one the manifest of epoch 1 above would stop its first cycle.
     let other_hub = self::hub().await;
