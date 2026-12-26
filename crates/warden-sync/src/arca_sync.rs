@@ -2146,7 +2146,7 @@ fn engine_failure(error: EngineError, what: &str) -> anyhow::Error {
 fn heads_failure(error: EngineError) -> anyhow::Error {
     match error {
         EngineError::NeedsNewKey { have, found } => anyhow::anyhow!(
-            "a newer key is announced for this vault (epoch {found}; this device has {have}), so it cannot sync. If this device started making a new key and the change stopped half way, finish it with the same 24 words (`/arca rotate resume`; desktop: \"Resume an interrupted change…\") and do not acknowledge the epoch. If another device changed the key, replace this device's key (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed it hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you recognise neither, do not trust it: the epoch is not authenticated, so anyone with the old key can forge one."
+            "a newer key is announced for this vault (epoch {found}; this device has {have}), so it cannot sync. If a key change started on this device did not finish, finish it with the same 24 words (`/arca rotate resume`; desktop: \"Resume an interrupted change…\") and do not acknowledge the epoch. If another device changed the key, replace this device's key (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed it hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you recognise neither, do not trust it: the epoch is not authenticated, so anyone with the old key can forge one."
         ),
         other => anyhow::Error::from(other),
     }
