@@ -6,6 +6,18 @@
 
 ---
 
+### 2026-12-26 — P225, PR 1: `/arca phrase` mostra as 24 palavras do cofre sob pedido (warden#959, este PR)
+
+- **Pedido**: o dono escolheu ver a frase primeiro (restaurar é o PR 2), sob pedido, por `/arca phrase`; no PR 2, sem código de ponta, avisar e seguir. ADR 0007.
+- **Feito**: `SyncEngine::arca_recovery_phrase` (uma trava, espera de 5 s, recusas quando a chave não é ou pode não ser a em uso); comando na CLI (recusa saída que não é terminal, pergunta, confere de novo depois do "y"); textos em `en` e `pt-BR`.
+- **Rodadas vermelhas**: `ddc52d3` (run `51995085430`), 13 caíram por asserção. `bf5fe80d` (run `52006465147`), 2 caíram; a do armazenamento danificado caiu por defeito do teste (corrompia um blob) e **a versão final dele não teve rodada vermelha** (a prova é a mutação). Passaram de primeira os testes da trava, da mudança entre pergunta e "y", o da resposta que não é sim e o da largura da pergunta.
+- **Revisões**: `security-auditor` (plano, diff, delta) e `adversarial-reviewer` (diff, delta), sem crítico nem importante em aberto. Textos de "troca parada" e "marca ilegível" viraram condicionais por decisão do dono; armazenamento ilegível recusa com a própria causa.
+- **Mutações** (#961 a #976, base `85bd09bd`, fechadas): 16 de 16 derrubaram os testes previstos.
+- **Não verificado**: terminal real (a caixa, o cartão, o `tee`, o redimensionamento); Windows; a fiação de `cmd_arca_phrase` e o título da caixa (só leitura); a largura da pergunta não teve mutação. Limites no P225.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-26 — Preparação da release `v0.1.3` (warden#960, este PR)
 
 - **Pedido**: sessão aberta no truthid; o dono respondeu "segue a recomendação" (preparar a release; tag e publicação são dele). O app TruthID 2.2.12 responde 404 ao caminho da rede local que a `v0.1.2` usa (`crates/warden-truthid/src/lan.rs:38,54` na tag); a `main` já usa o código derivado (warden#790).
