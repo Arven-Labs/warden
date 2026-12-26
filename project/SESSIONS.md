@@ -16,6 +16,20 @@
 - **Não verificado**: terminal real (a caixa, o cartão, o `tee`, o redimensionamento); Windows; a fiação de `cmd_arca_phrase` e o título da caixa (só leitura); a largura da pergunta não teve mutação. Limites no P225.
 - **Produto da vez**: não conta para o anchor.
 
+---
+
+### 2026-12-26 — Preparação da release `v0.1.3` (warden#960, este PR)
+
+- **Pedido**: sessão aberta no truthid; o dono respondeu "segue a recomendação" (preparar a release; tag e publicação são dele). O app TruthID 2.2.12 responde 404 ao caminho da rede local que a `v0.1.2` usa (`crates/warden-truthid/src/lan.rs:38,54` na tag); a `main` já usa o código derivado (warden#790).
+- **Feito**: versão `0.1.3` em `Cargo.toml`, `Cargo.lock` (15 crates do workspace, por `cargo update --workspace`), `desktop/package.json`, `desktop/package-lock.json` e `tauri.conf.json`.
+- **CI**: no `1832296a`, `CI` (`51997637946`), `CI Private Files`, `Desktop E2E`, `Web E2E` e `windows-check` (`51997633302`) success.
+- **Alertas do Dependabot abertos na `main`** (#55, #58, #59, `domutils`): escopo de desenvolvimento da extensão; não entram nos instaladores. Não triados além disso.
+- **Não verificado**: instaladores e APK (só saem na tag); compilação em macOS; rede local com o app real; o que entrou desde a `v0.1.2` não foi relido.
+- **Fica**: mesclar, tag `v0.1.3`, conferir o rascunho e publicar (dono). O APK é assinado com chave de debug que muda a cada build (`build.yml`, P156): para atualizar o celular é preciso desinstalar antes.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-26 — P220 (9b): `rotate resume` não conclui uma troca entre aparelhos parada (warden#942, este PR)
 
 - **Pedido**: o dono aprovou o plano (marca da troca; reusar o texto de "nada a retomar"; causa em inglês nomeando "outro aparelho").
