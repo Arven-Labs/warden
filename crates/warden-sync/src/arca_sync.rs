@@ -801,7 +801,8 @@ impl SyncEngine {
         save_folder(&folder_path_for(&self.manifest_path), &first).map_err(failed)?;
         let pulled = pull_to_the_end(&engine, hub, MAX_SWAP_PULL_ROUNDS).await.map_err(|e| failed(engine_failure(e, "pulling from the hub")))?;
         // The copy was wiped above, so a repeat of the whole swap starts from nothing: only the rounds above can finish a big hub.
-        ensure_complete(&pulled, "pull", false).map_err(failed)?;
+        ensure_pulled(&pulled, false).map_err(failed)?;
+        let pulled = pulled.report;
         drop(engine);
         // The head has to be in the local replica now: a state that names a manifest that never arrives refuses every cycle.
         let local = DiskStore::open(store_path_for(&self.manifest_path)).map_err(|error| failed(error.into()))?;
@@ -1366,6 +1367,7 @@ impl SyncEngine {
         // a gap that the next round fills.
         let pulled = pull_to_the_end(&engine, hub, MAX_PULL_ROUNDS).await.map_err(|e| engine_failure(e, "pulling from the hub"))?;
         let unserved = deferred_incompleteness(&pulled)?;
+        let pulled = pulled.report;
         report.pulled = pulled.copied;
         report.forged = pulled.forged.len();
         // P215: the anchored history is judged on what the pull brought, before the cleanup moves anything, and acted on before any
@@ -1919,12 +1921,33 @@ const HISTORY_DAMAGED: &str = "manifests on the hub are damaged or could not be 
 ///
 /// Limit: the epoch of a manifest that was not handed over is not known. If it is the first of a newer key, this cycle does not see
 /// it and sends with the old key, as it already did for one that fails to be read.
-fn deferred_incompleteness(pulled: &ReplicateReport) -> anyhow::Result<Option<anyhow::Error>> {
-    match ensure_complete(pulled, "pull", true) {
+fn deferred_incompleteness(pulled: &Pulled) -> anyhow::Result<Option<anyhow::Error>> {
+    let report = &pulled.report;
+    match ensure_pulled(pulled, true) {
         Ok(()) => Ok(None),
-        Err(error) if !pulled.manifests_withheld && !pulled.byte_limit_reached && !pulled.object_limit_reached => Ok(Some(error)),
+        Err(error) if !report.manifests_withheld && !report.byte_limit_reached && !report.object_limit_reached => Ok(Some(error)),
         Err(error) => Err(error),
     }
+}
+
+/// Why `pull_to_the_end` returned, for the text of a round cut at a limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+enum Stop {
+    Stalled,
+    Other,
+}
+
+/// What `pull_to_the_end` returns.
+struct Pulled {
+    report: ReplicateReport,
+    #[allow(dead_code)]
+    stop: Stop,
+}
+
+/// `ensure_complete` for a pull, which also knows why the rounds ended.
+fn ensure_pulled(pulled: &Pulled, resumes: bool) -> anyhow::Result<()> {
+    ensure_complete(&pulled.report, "pull", resumes)
 }
 
 /// The most rounds the cycle pulls, the same bound as the key change. What it costs here: all of them run under the `sync_lock`, so
@@ -1962,7 +1985,7 @@ const MAX_SWAP_PULL_ROUNDS: usize = 64;
 ///
 /// `copied` and `forged` are those of every round (a forged object is read and listed again by each one, so it is counted once);
 /// the rest is the last round's.
-async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote: &R, max_rounds: usize) -> Result<ReplicateReport, EngineError> {
+async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote: &R, max_rounds: usize) -> Result<Pulled, EngineError> {
     let mut report = engine.pull(remote).await?;
     let mut rounds = 1;
     let mut copied = report.copied;
@@ -1979,7 +2002,7 @@ async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote:
     }
     report.copied = copied;
     report.forged = forged;
-    Ok(report)
+    Ok(Pulled { report, stop: Stop::Other })
 }
 
 /// Whether the round found damage that holds every manifest back, so that going on would only copy more before failing: a missing
@@ -2772,16 +2795,17 @@ mod tests {
         let manifest = ObjectId { kind: ObjectKind::Manifest, hash: [1u8; 32] };
         let blob = ObjectId { kind: ObjectKind::Blob, hash: [2u8; 32] };
 
-        assert!(deferred_incompleteness(&ReplicateReport::default()).unwrap().is_none(), "a whole round");
+        let deferred = |report: ReplicateReport| deferred_incompleteness(&Pulled { report, stop: Stop::Other });
+        assert!(deferred(ReplicateReport::default()).unwrap().is_none(), "a whole round");
         let unserved = ReplicateReport { missing: vec![manifest], ..Default::default() };
-        let later = deferred_incompleteness(&unserved).unwrap().expect("kept for the end");
+        let later = deferred(unserved).unwrap().expect("kept for the end");
         assert!(format!("{later:#}").contains("did not hand over"), "{later:#}");
         let held = ReplicateReport { missing: vec![manifest, blob], manifests_withheld: true, ..Default::default() };
-        assert!(deferred_incompleteness(&held).is_err(), "with the manifests held back the cycle stops now");
+        assert!(deferred(held).is_err(), "with the manifests held back the cycle stops now");
         let cut = ReplicateReport { missing: vec![manifest], byte_limit_reached: true, ..Default::default() };
-        assert!(deferred_incompleteness(&cut).is_err(), "and so does a round cut at the limit");
+        assert!(deferred(cut).is_err(), "and so does a round cut at the limit");
         let counted = ReplicateReport { missing: vec![manifest], object_limit_reached: true, ..Default::default() };
-        assert!(deferred_incompleteness(&counted).is_err(), "and one cut at the object limit");
+        assert!(deferred(counted).is_err(), "and one cut at the object limit");
     }
 
     // ---------- `pull_to_the_end` (P187): the key change repeats the pull until the hub is copied ----------
@@ -2797,11 +2821,34 @@ mod tests {
         corrupt: Option<ObjectId>,
         /// A blob that this hub lists but does not have (`get` answers `None`): a `missing` object.
         listed_but_gone: Option<ObjectId>,
+        /// Ids listed before all the others of their kind, in this order (a `DiskStore` lists in the order of the folder, which the
+        /// random nonce of every object changes from run to run).
+        first: Vec<ObjectId>,
+        /// Objects handed out with the first byte flipped, like `corrupt`, as many as wanted.
+        broken: HashSet<ObjectId>,
+        /// Objects whose `get` fails with an error of that object alone: `unreadable` ones.
+        unreadable: HashSet<ObjectId>,
+        /// How many `get` calls each id had.
+        gets: std::sync::Mutex<HashMap<ObjectId, usize>>,
     }
 
     impl<'a> CountingHub<'a> {
         fn new(inner: &'a DiskStore) -> Self {
-            CountingHub { inner, lists: AtomicUsize::new(0), fail_from_list: None, corrupt: None, listed_but_gone: None }
+            CountingHub {
+                inner,
+                lists: AtomicUsize::new(0),
+                fail_from_list: None,
+                corrupt: None,
+                listed_but_gone: None,
+                first: Vec::new(),
+                broken: HashSet::new(),
+                unreadable: HashSet::new(),
+                gets: Default::default(),
+            }
+        }
+
+        fn gets_of(&self, id: &ObjectId) -> usize {
+            self.gets.lock().unwrap().get(id).copied().unwrap_or(0)
         }
     }
 
@@ -2810,11 +2857,15 @@ mod tests {
             self.inner.put(id, bytes).await
         }
         async fn get(&self, id: &ObjectId) -> Result<Option<Vec<u8>>, StoreError> {
+            *self.gets.lock().unwrap().entry(*id).or_insert(0) += 1;
             if self.listed_but_gone == Some(*id) {
                 return Ok(None);
             }
+            if self.unreadable.contains(id) {
+                return Err(StoreError::Unavailable(std::io::ErrorKind::Other));
+            }
             let mut bytes = self.inner.get(id).await?;
-            if self.corrupt == Some(*id) {
+            if self.corrupt == Some(*id) || self.broken.contains(id) {
                 if let Some(first) = bytes.as_mut().and_then(|b| b.first_mut()) {
                     *first ^= 0xff;
                 }
@@ -2829,7 +2880,9 @@ mod tests {
             if self.fail_from_list.is_some_and(|from| call >= from) {
                 return Err(StoreError::Unavailable(std::io::ErrorKind::TimedOut));
             }
-            self.inner.list(kind).await
+            let mut ids: Vec<ObjectId> = self.first.iter().filter(|id| id.kind == kind).copied().collect();
+            ids.extend(self.inner.list(kind).await?.into_iter().filter(|id| !self.first.contains(id)));
+            Ok(ids)
         }
         async fn delete(&self, id: &ObjectId) -> Result<(), StoreError> {
             self.inner.delete(id).await
@@ -3115,7 +3168,7 @@ mod tests {
         assert!(rounds_needed(&hub, limit).await >= 3, "the premise: one round does not finish this hub");
 
         let replica = engine_in(&hub.base, "b").with_pull_limit(limit);
-        let report = pull_to_the_end(&replica, &hub.remote, 64).await.unwrap();
+        let report = pull_to_the_end(&replica, &hub.remote, 64).await.unwrap().report;
 
         assert!(!report.byte_limit_reached && !report.manifests_withheld, "{report:?}");
         assert_eq!(tips_of(&replica).await, vec![hub.head], "the head of the hub is in the replica");
@@ -3131,12 +3184,12 @@ mod tests {
         assert!(needed >= 3, "{needed}");
 
         let one_short = engine_in(&hub.base, "short").with_pull_limit(limit);
-        let report = pull_to_the_end(&one_short, &hub.remote, needed - 1).await.unwrap();
+        let report = pull_to_the_end(&one_short, &hub.remote, needed - 1).await.unwrap().report;
         assert!(report.byte_limit_reached && report.manifests_withheld, "{report:?}");
         assert!(tips_of(&one_short).await.is_empty(), "no manifest before the blobs are all there");
 
         let exact = engine_in(&hub.base, "exact").with_pull_limit(limit);
-        let report = pull_to_the_end(&exact, &hub.remote, needed).await.unwrap();
+        let report = pull_to_the_end(&exact, &hub.remote, needed).await.unwrap().report;
         assert!(!report.byte_limit_reached && !report.manifests_withheld, "{report:?}");
         assert_eq!(tips_of(&exact).await, vec![hub.head]);
     }
@@ -3146,7 +3199,7 @@ mod tests {
         let hub = hub_with_files("objects-to-the-end", &[1000; 4]).await;
         let replica = engine_in(&hub.base, "b").with_pull_object_limit(2);
 
-        let report = pull_to_the_end(&replica, &hub.remote, 64).await.unwrap();
+        let report = pull_to_the_end(&replica, &hub.remote, 64).await.unwrap().report;
 
         assert!(!report.object_limit_reached && !report.manifests_withheld, "{report:?}");
         assert_eq!(tips_of(&replica).await, vec![hub.head], "the head of the hub is in the replica");
@@ -3167,12 +3220,12 @@ mod tests {
         assert!(needed >= 3, "the premise: one round does not finish this hub: {needed}");
 
         let one_short = engine_in(&hub.base, "short").with_pull_object_limit(2);
-        let report = pull_to_the_end(&one_short, &hub.remote, needed - 1).await.unwrap();
+        let report = pull_to_the_end(&one_short, &hub.remote, needed - 1).await.unwrap().report;
         assert!(report.object_limit_reached && report.manifests_withheld, "{report:?}");
         assert!(tips_of(&one_short).await.is_empty(), "the manifest did not fit in the rounds given");
 
         let exact = engine_in(&hub.base, "exact").with_pull_object_limit(2);
-        let report = pull_to_the_end(&exact, &hub.remote, needed).await.unwrap();
+        let report = pull_to_the_end(&exact, &hub.remote, needed).await.unwrap().report;
         assert!(!report.object_limit_reached && !report.manifests_withheld, "{report:?}");
         assert_eq!(tips_of(&exact).await, vec![hub.head]);
     }
@@ -3216,7 +3269,7 @@ mod tests {
 
         let counted = CountingHub::new(&hub.remote);
         let replica = engine_in(&hub.base, "b").with_pull_limit(limit);
-        let report = pull_to_the_end(&replica, &counted, 64).await.unwrap();
+        let report = pull_to_the_end(&replica, &counted, 64).await.unwrap().report;
 
         let rounds = counted.lists.load(Ordering::SeqCst) / per_pull;
         assert!(rounds <= 2, "{rounds} rounds: the loop spun");
@@ -3235,7 +3288,7 @@ mod tests {
 
         let counted = CountingHub::new(&hub.remote);
         let replica = engine_in(&hub.base, "b");
-        let report = pull_to_the_end(&replica, &counted, 64).await.unwrap();
+        let report = pull_to_the_end(&replica, &counted, 64).await.unwrap().report;
 
         assert_eq!(counted.lists.load(Ordering::SeqCst), per_pull, "one round");
         assert!(!report.byte_limit_reached && !report.manifests_withheld, "{report:?}");
@@ -3296,7 +3349,7 @@ mod tests {
 
         let looped = hub_of();
         let replica = engine_in(&hub.base, "b").with_pull_limit(limit);
-        let report = pull_to_the_end(&replica, &looped, 64).await.unwrap();
+        let report = pull_to_the_end(&replica, &looped, 64).await.unwrap().report;
 
         assert_eq!(report.corrupt.len() + report.missing.len(), 1, "the damage is still reported by the loop: {report:?}");
         (looped.lists.load(Ordering::SeqCst), single.lists.load(Ordering::SeqCst))
@@ -3340,7 +3393,7 @@ mod tests {
         let after_probe = counted.lists.load(Ordering::SeqCst);
         let single = after_probe - before;
         let replica = engine_in(&hub.base, "c").with_pull_limit(limit);
-        let report = pull_to_the_end(&replica, &counted, 64).await.unwrap();
+        let report = pull_to_the_end(&replica, &counted, 64).await.unwrap().report;
         let looped = counted.lists.load(Ordering::SeqCst) - after_probe;
         assert!(looped > single, "the loop went on past the missing manifest: {looped} list calls against {single} for one round");
         assert_eq!(report.missing, vec![manifest], "{report:?}");
@@ -3380,6 +3433,304 @@ mod tests {
         // The text the sync cycle shows for exactly this report (it keeps the local copy, `resumes`): it must not promise more copying.
         let shown = format!("{:#}", ensure_complete(&last.unwrap(), "pull", true).unwrap_err());
         assert!(shown.contains("may copy nothing more") && !shown.contains("goes on copying"), "{shown}");
+    }
+
+    // ---------- P228: a round that only read objects it does not keep still went on ----------
+
+    /// The size of every junk object below as `pull` counts it: 1000 bytes of plaintext, the header and the tag.
+    const JUNK: u64 = 1052;
+    /// The round limit of the tests below: the good blob and two junk objects fit, a third one does not.
+    const JUNK_LIMIT: u64 = 2700;
+
+    /// Manifests with a good envelope that the device of `engine_in` (key 3, epoch 1) does not keep: `key` 3 and `epoch` 0 is its
+    /// old history, `key` 9 and `epoch` 1 is forged, `key` 9 and `epoch` 2 is of a newer key.
+    fn junk_manifests(key: u8, epoch: u32, count: usize) -> Vec<(ObjectId, Vec<u8>)> {
+        let keys = EpochKeys::derive(&VaultKey::from_bytes([key; 32]), epoch);
+        (0..count)
+            .map(|_| {
+                let sealed = arca_core::crypto::seal(&keys, ObjectKind::Manifest, &[b'x'; 1000]).unwrap();
+                assert_eq!(sealed.bytes.len() as u64, JUNK, "premise: the size the limits are built on");
+                (sealed.id, sealed.bytes)
+            })
+            .collect()
+    }
+
+    /// Bytes that are no envelope, under the id of their own hash: `malformed`.
+    fn junk_bytes(kind: ObjectKind, count: usize) -> Vec<(ObjectId, Vec<u8>)> {
+        (0..count)
+            .map(|n| {
+                let bytes = vec![n as u8; JUNK as usize];
+                (ObjectId::of(kind, &bytes), bytes)
+            })
+            .collect()
+    }
+
+    async fn plant(hub: &TestHub, objects: &[(ObjectId, Vec<u8>)]) -> Vec<ObjectId> {
+        for (id, bytes) in objects {
+            hub.remote.put(id, bytes).await.unwrap();
+        }
+        objects.iter().map(|(id, _)| *id).collect()
+    }
+
+    /// A hub with one file of 200 bytes (one blob, one manifest) and, ahead of them in the list, `junk`.
+    async fn hub_behind(name: &str, junk: &[(ObjectId, Vec<u8>)]) -> (TestHub, Vec<ObjectId>) {
+        let hub = hub_with_files(name, &[200]).await;
+        assert!(biggest_object(&hub.remote).await < JUNK_LIMIT - JUNK, "premise: every good object fits beside one junk object");
+        let ids = plant(&hub, junk).await;
+        (hub, ids)
+    }
+
+    fn hub_first<'a>(hub: &'a TestHub, first: &[ObjectId]) -> CountingHub<'a> {
+        let mut counted = CountingHub::new(&hub.remote);
+        counted.first = first.to_vec();
+        counted
+    }
+
+    /// The `list` calls of one `pull` of a hub of this shape (every round makes the same ones).
+    async fn lists_per_round(hub: &TestHub, counted: CountingHub<'_>) -> usize {
+        engine_in(&hub.base, "lists").with_pull_limit(JUNK_LIMIT).pull(&counted).await.unwrap();
+        counted.lists.load(Ordering::SeqCst)
+    }
+
+    /// Premise of the tests below, on a replica of its own: a plain `pull` loop finishes, needs at least 3 rounds, and one of them
+    /// stops at the limit having copied nothing (where the loop used to give up).
+    async fn assert_a_round_copies_nothing_on_the_way(hub: &TestHub, counted: CountingHub<'_>) {
+        let probe = engine_in(&hub.base, "probe").with_pull_limit(JUNK_LIMIT);
+        let mut copied = Vec::new();
+        loop {
+            let report = probe.pull(&counted).await.unwrap();
+            copied.push((report.copied, report.byte_limit_reached));
+            if !report.byte_limit_reached {
+                break;
+            }
+            assert!(copied.len() < 30, "the probe does not finish: {copied:?}");
+        }
+        assert!(copied.len() >= 3 && copied.contains(&(0, true)), "premise: {copied:?}");
+    }
+
+    async fn assert_the_loop_reaches_the_head(hub: &TestHub, junk: &[ObjectId]) -> Pulled {
+        assert_a_round_copies_nothing_on_the_way(hub, hub_first(hub, junk)).await;
+        let replica = engine_in(&hub.base, "b").with_pull_limit(JUNK_LIMIT);
+        let pulled = pull_to_the_end(&replica, &hub_first(hub, junk), 64).await.unwrap();
+        let report = &pulled.report;
+        assert!(!report.byte_limit_reached && !report.manifests_withheld, "{report:?}");
+        assert_eq!(tips_of(&replica).await, vec![hub.head], "the head of the hub is in the replica");
+        assert_eq!(pulled.stop, Stop::Other);
+        pulled
+    }
+
+    #[tokio::test]
+    async fn old_history_over_the_limit_ahead_of_the_head_does_not_stop_the_loop() {
+        let (hub, junk) = hub_behind("old-ahead", &junk_manifests(3, 0, 10)).await;
+        assert_the_loop_reaches_the_head(&hub, &junk).await;
+    }
+
+    #[tokio::test]
+    async fn forged_manifests_over_the_limit_ahead_of_the_head_do_not_stop_the_loop() {
+        let (hub, junk) = hub_behind("forged-ahead", &junk_manifests(9, 1, 10)).await;
+        let pulled = assert_the_loop_reaches_the_head(&hub, &junk).await;
+        let forged: HashSet<ObjectId> = pulled.report.forged.iter().copied().collect();
+        assert_eq!((pulled.report.forged.len(), forged), (10, junk.into_iter().collect()), "each forged object once, from every round");
+    }
+
+    #[tokio::test]
+    async fn malformed_manifests_over_the_limit_ahead_of_the_head_do_not_stop_the_loop() {
+        let (hub, junk) = hub_behind("malformed-ahead", &junk_bytes(ObjectKind::Manifest, 10)).await;
+        assert_the_loop_reaches_the_head(&hub, &junk).await;
+    }
+
+    /// The blob phase: the manifests are all held back while the junk blobs fill the round.
+    #[tokio::test]
+    async fn malformed_blobs_over_the_limit_ahead_of_the_good_one_do_not_stop_the_loop() {
+        let (hub, junk) = hub_behind("malformed-blobs", &junk_bytes(ObjectKind::Blob, 10)).await;
+        assert_the_loop_reaches_the_head(&hub, &junk).await;
+    }
+
+    /// The `<state>.seen` keeps the old history between engines, so a call cut by its rounds is finished by the next one.
+    #[tokio::test]
+    async fn a_call_cut_short_is_finished_by_a_new_engine_without_reading_the_old_history_again() {
+        let (hub, junk) = hub_behind("seen-again", &junk_manifests(3, 0, 10)).await;
+        let state = hub.base.join("b-state.json");
+        let first = hub_first(&hub, &junk);
+        let replica = engine_in(&hub.base, "b").with_pull_limit(JUNK_LIMIT).with_state(&state);
+        let cut = pull_to_the_end(&replica, &first, 2).await.unwrap();
+        assert!(cut.report.byte_limit_reached, "premise: two rounds do not finish this hub: {:?}", cut.report);
+        let noted: Vec<ObjectId> = junk.iter().filter(|id| first.gets_of(id) > 0).copied().collect();
+        assert!(!noted.is_empty() && noted.len() < junk.len(), "premise: part of the old history was read: {}", noted.len());
+        drop(replica);
+
+        let second = hub_first(&hub, &junk);
+        let replica = engine_in(&hub.base, "b").with_pull_limit(JUNK_LIMIT).with_state(&state);
+        let pulled = pull_to_the_end(&replica, &second, 64).await.unwrap();
+
+        assert!(!pulled.report.byte_limit_reached && !pulled.report.manifests_withheld, "{:?}", pulled.report);
+        let again: Vec<&ObjectId> = noted.iter().filter(|id| second.gets_of(id) > 0).collect();
+        assert!(again.is_empty(), "read again: {again:?}");
+    }
+
+    /// Past the 256 pending newer epochs the arca reads the same ids again in every round: an id seen twice is not progress.
+    #[tokio::test]
+    async fn newer_keys_past_the_pending_cap_stop_the_loop_as_stalled() {
+        let (hub, junk) = hub_behind("newer-over-cap", &junk_manifests(9, 2, 300)).await;
+        let limit = 31 * JUNK;
+        assert!((300 - 256) * JUNK > limit, "premise: what does not fit the pending list does not fit a round either");
+        let per_round = {
+            let counted = hub_first(&hub, &junk);
+            engine_in(&hub.base, "lists").with_pull_limit(limit).pull(&counted).await.unwrap();
+            counted.lists.load(Ordering::SeqCst)
+        };
+        let counted = hub_first(&hub, &junk);
+        let replica = engine_in(&hub.base, "b").with_pull_limit(limit);
+
+        let pulled = pull_to_the_end(&replica, &counted, 64).await.unwrap();
+
+        let rounds = counted.lists.load(Ordering::SeqCst) / per_round;
+        assert!((9..=15).contains(&rounds), "{rounds} rounds");
+        assert!(pulled.report.byte_limit_reached && pulled.report.copied > 0, "{:?}", pulled.report);
+        assert_eq!(pulled.stop, Stop::Stalled);
+    }
+
+    /// One forged manifest and then corrupt ones over the limit: the arca lists the forged one again in every round without reading
+    /// it, and reads the corrupt ones again. Nothing new after the first round.
+    async fn stuck_on_corrupt_manifests(name: &str) -> (TestHub, Vec<ObjectId>, HashSet<ObjectId>) {
+        let mut junk = junk_manifests(9, 1, 1);
+        junk.extend(junk_manifests(9, 1, 4));
+        let (hub, ids) = hub_behind(name, &junk).await;
+        let broken = ids[1..].iter().copied().collect();
+        (hub, ids, broken)
+    }
+
+    fn corrupting<'a>(hub: &'a TestHub, first: &[ObjectId], broken: &HashSet<ObjectId>) -> CountingHub<'a> {
+        let mut counted = hub_first(hub, first);
+        counted.broken = broken.clone();
+        counted
+    }
+
+    #[tokio::test]
+    async fn corrupt_manifests_over_the_limit_end_in_the_stalled_texts() {
+        let (hub, junk, broken) = stuck_on_corrupt_manifests("corrupt-stalled").await;
+        let per_round = lists_per_round(&hub, corrupting(&hub, &junk, &broken)).await;
+        let counted = corrupting(&hub, &junk, &broken);
+        let replica = engine_in(&hub.base, "b").with_pull_limit(JUNK_LIMIT);
+
+        let pulled = pull_to_the_end(&replica, &counted, 64).await.unwrap();
+
+        let rounds = counted.lists.load(Ordering::SeqCst) / per_round;
+        assert!(rounds <= 3, "{rounds} rounds: a listed again object counted as new");
+        assert!(pulled.report.byte_limit_reached, "{:?}", pulled.report);
+        assert_eq!(pulled.report.corrupt.len(), 3, "premise: two corrupt manifests fit a round, the third ends it");
+        assert_eq!(pulled.stop, Stop::Stalled);
+        let found = " (found: 3 corrupt, 0 missing and 0 unreadable objects)";
+        let cycle = deferred_incompleteness(&pulled).err().map(|e| format!("{e:#}"));
+        assert_eq!(cycle, Some(format!("{STALLED_CYCLE}{found}")));
+        let swap = ensure_pulled(&pulled, false).err().map(|e| format!("{e:#}"));
+        assert_eq!(swap, Some(format!("{STALLED_SWAP}{found}")));
+    }
+
+    /// A manifest the hub cannot read (what a damaged file in the arca's hub gives) holds nothing back: not the damage text.
+    #[tokio::test]
+    async fn an_unreadable_manifest_does_not_turn_the_stalled_text_into_the_damage_one() {
+        let (hub, junk, broken) = stuck_on_corrupt_manifests("unreadable-manifest").await;
+        let bad = plant(&hub, &junk_manifests(9, 1, 1)).await;
+        let mut first = bad.clone();
+        first.extend(&junk);
+        let mut counted = corrupting(&hub, &first, &broken);
+        counted.unreadable = bad.iter().copied().collect();
+        let replica = engine_in(&hub.base, "b").with_pull_limit(JUNK_LIMIT);
+
+        let pulled = pull_to_the_end(&replica, &counted, 64).await.unwrap();
+
+        assert_eq!(pulled.report.unreadable, bad, "premise: it is reported unreadable");
+        let shown = ensure_pulled(&pulled, true).err().map(|e| format!("{e:#}"));
+        assert_eq!(shown, Some(format!("{STALLED_CYCLE} (found: 3 corrupt, 0 missing and 1 unreadable objects)")));
+    }
+
+    #[tokio::test]
+    async fn the_last_allowed_round_with_nothing_new_is_stalled() {
+        let (hub, junk, broken) = stuck_on_corrupt_manifests("corrupt-last-round").await;
+        let replica = engine_in(&hub.base, "b").with_pull_limit(JUNK_LIMIT);
+
+        let pulled = pull_to_the_end(&replica, &corrupting(&hub, &junk, &broken), 2).await.unwrap();
+
+        assert_eq!(pulled.stop, Stop::Stalled);
+    }
+
+    /// The rounds run out on a round that copied nothing but read new junk: it was still going on, the text of today holds.
+    #[tokio::test]
+    async fn rounds_that_run_out_on_new_junk_are_not_stalled() {
+        let (hub, junk) = hub_behind("out-of-rounds", &junk_manifests(9, 1, 10)).await;
+        let counted = hub_first(&hub, &junk);
+        let replica = engine_in(&hub.base, "b").with_pull_limit(JUNK_LIMIT);
+
+        let pulled = pull_to_the_end(&replica, &counted, 2).await.unwrap();
+
+        assert!(pulled.report.byte_limit_reached, "{:?}", pulled.report);
+        assert_eq!(pulled.stop, Stop::Other);
+    }
+
+    /// With a blob the hub cannot read the manifests stay held back and the classification finds new old ids in every round: going on
+    /// for those would only spin, up to the rounds, and end in the same error.
+    #[tokio::test]
+    async fn an_unreadable_blob_does_not_keep_the_loop_going_for_new_ids() {
+        let (hub, junk) = hub_behind("unreadable-blob", &junk_manifests(3, 0, 16)).await;
+        let bad = plant(&hub, &junk_bytes(ObjectKind::Blob, 1)).await;
+        let mut first = bad.clone();
+        first.extend(&junk);
+        let hub_of = || {
+            let mut counted = hub_first(&hub, &first);
+            counted.unreadable = bad.iter().copied().collect();
+            counted
+        };
+        let per_round = lists_per_round(&hub, hub_of()).await;
+        let counted = hub_of();
+        let replica = engine_in(&hub.base, "b").with_pull_limit(JUNK_LIMIT);
+
+        let pulled = pull_to_the_end(&replica, &counted, 64).await.unwrap();
+
+        assert_eq!(counted.lists.load(Ordering::SeqCst) / per_round, 2, "one round that copied the good blob, one that did not");
+        assert!(pulled.report.byte_limit_reached && !pulled.report.foreign_epochs.is_empty(), "premise: the last round found ids: {:?}", pulled.report);
+        assert_eq!(pulled.stop, Stop::Other);
+        let shown = ensure_pulled(&pulled, true).err().map(|e| format!("{e:#}")).unwrap();
+        assert!(shown.contains("the damaged objects counted next") && shown.ends_with("1 unreadable objects)"), "{shown}");
+    }
+
+    const STALLED_CYCLE: &str = "the pull stopped at the arca's per-round byte limit before it was complete: nothing was lost, but the last round copied nothing new, so repeating it may stop at the same place (objects on the hub that are read and not kept, such as damaged or forged manifests, use up the limit): if it keeps happening, tell whoever runs the hub";
+    const STALLED_SWAP: &str = "the pull stopped at the arca's per-round byte limit before it was complete: the local copy is rebuilt from nothing every time, and the last round copied nothing new, so repeating it may stop at the same place (objects on the hub that are read and not kept use up the limit)";
+
+    /// The texts of a pull cut at the limit, by why it stopped and by what is damaged: only a damaged BLOB is "damage"; a damaged
+    /// manifest holds nothing back and is only counted. A push keeps counting every damaged object as damage.
+    #[test]
+    fn the_texts_of_a_cut_pull_follow_why_it_stopped_and_what_is_damaged() {
+        let manifest = ObjectId::of(ObjectKind::Manifest, b"m");
+        let cut = ReplicateReport { byte_limit_reached: true, manifests_withheld: true, ..Default::default() };
+        let corrupt = ReplicateReport { corrupt: vec![manifest], ..cut.clone() };
+        let unreadable = ReplicateReport { unreadable: vec![manifest], ..cut.clone() };
+        let pulled = |report: &ReplicateReport, stop| Pulled { report: report.clone(), stop };
+        let start = "the pull stopped at the arca's per-round byte limit before it was complete: ";
+        let cycle = "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)";
+        let swap = "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy";
+        let one_corrupt = " (found: 1 corrupt, 0 missing and 0 unreadable objects)";
+        let one_unreadable = " (found: 0 corrupt, 0 missing and 1 unreadable objects)";
+        let cases = [
+            ("stalled, the cycle", pulled(&cut, Stop::Stalled), true, STALLED_CYCLE.to_string()),
+            ("stalled, the key change", pulled(&cut, Stop::Stalled), false, STALLED_SWAP.to_string()),
+            ("a corrupt manifest, the cycle", pulled(&corrupt, Stop::Other), true, format!("{start}{cycle}{one_corrupt}")),
+            ("a corrupt manifest, the key change", pulled(&corrupt, Stop::Other), false, format!("{start}{swap}{one_corrupt}")),
+            ("an unreadable manifest, the cycle", pulled(&unreadable, Stop::Other), true, format!("{start}{cycle}{one_unreadable}")),
+        ];
+        let mut wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|(name, pulled, resumes, want)| {
+                let got = ensure_pulled(pulled, *resumes).err().map(|e| format!("{e:#}"));
+                (got.as_ref() != Some(want)).then(|| format!("{name}: got {got:?}, want {want:?}"))
+            })
+            .collect();
+        let pushed = ensure_complete(&corrupt, "push", true).err().map(|e| format!("{e:#}"));
+        let damage = format!("the push stopped at the arca's per-round byte limit before it was complete: repeating it may copy nothing more (a corrupt blob larger than the round's limit ends every round at the same place), and the damaged objects counted next may keep holding the manifests back{one_corrupt}");
+        if pushed.as_ref() != Some(&damage) {
+            wrong.push(format!("a push with a corrupt manifest: got {pushed:?}"));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
