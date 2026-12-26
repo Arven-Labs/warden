@@ -3239,7 +3239,8 @@ async fn a_newer_key_epoch_on_the_hub_stops_the_cycle_in_words_and_the_object_ne
 
     let stopped = a.engine.arca_sync(&hub.store("dev-a-rotated"), 3).await.expect_err("a newer epoch stops the cycle");
     let message = format!("{stopped:#}");
-    assert!(message.contains("another device switched this vault to a newer key"), "{message}");
+    // The second half tells the cycle's error from `heads_failure`'s, which opens the same way.
+    assert!(message.contains("a newer key is announced for this vault") && message.contains("so this cycle did nothing"), "{message}");
     assert!(message.contains("/arca swap offer") && message.contains("/arca swap grant"), "{message}");
     assert!(!message.contains("pair this device again"), "{message}");
     assert!(!message.contains(&rotated.to_string()), "the object id is not shown: {message}");
@@ -4002,7 +4003,8 @@ async fn a_newer_key_is_told_before_the_gap_and_nothing_is_sent() {
 
     let why = format!("{:#}", g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the cycle stops"));
 
-    assert!(why.contains("switched this vault to a newer key"), "{why}");
+    // The second half tells the cycle's error from `heads_failure`'s, which opens the same way.
+    assert!(why.contains("a newer key is announced for this vault") && why.contains("so this cycle did nothing"), "{why}");
     let mut after = g.b_store.list(ObjectKind::Manifest).await.unwrap();
     before.sort_by_key(|id| id.hash);
     after.sort_by_key(|id| id.hash);
