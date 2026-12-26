@@ -6,6 +6,18 @@
 
 ---
 
+### 2026-12-26 — Subida do `rev` do `arca-core` para `82799ab` e o teto de objetos por rodada (warden#927, este PR)
+
+- **Pedido**: sessão aberta na arca; o dono aprovou o plano (subir o `rev` para a `main` da arca e tratar `object_limit_reached`), com o texto do erro nomeando o teto de objetos e sem repetir o `push` no ciclo.
+- **Desvio do plano, decidido pelo dono**: o `rev` é `82799ab`, não `2e1d37a`. A releitura do `security-auditor` e do `adversarial-reviewer` achou que a arca#870 faz manifests descartados gastarem o teto de 1 GiB, o que pode travar o ciclo e a troca de chave num hub com muito histórico (P228). Ficam de fora a arca#870 e a arca#879 (`restore`, sem chamador no Warden); as duas já não estavam na `main` do Warden.
+- **Feito**: `rev` nos 3 `Cargo.toml` e no `Cargo.lock` (só a linha `source`); `crates/warden-sync/src/arca_sync.rs`: `pull_to_the_end` repete também no teto de objetos, `ensure_complete` e `deferred_incompleteness` tratam `object_limit_reached`, textos novos "per-round object limit" (com os dois tetos vale o de bytes).
+- **Rodada vermelha** (`44a70c2`, run `51890281452`, com o `rev` `2e1d37a`): caíram por asserção `a_hub_with_more_objects_than_one_round_is_pulled_to_the_end`, `the_rounds_of_the_object_limit_are_bounded_by_the_caller`, `a_round_that_stopped_at_the_object_limit_names_that_limit` e `only_a_manifest_the_hub_does_not_hand_over_waits_for_the_end_of_the_cycle`; o teste do `push` cortado passou (caracterização). O caso "both limits, damaged", acrescentado depois, não teve rodada vermelha própria (coberto pela m06).
+- **CI**: verde no `f35021b` (`CI` `51955749275`, `Web E2E`, `CI Private Files` e `windows-check`).
+- **Mutações** (base `f35021b`, warden#943 a #948, fechados; passo Tests, todas nos nomes previstos): laço sem o teto de objetos (2 testes do laço); guarda de `ensure_complete` sem o flag (texto de objetos); sem o ramo do teto de objetos (texto de objetos); nomes dos tetos trocados (4 testes de texto); `deferred_incompleteness` sem o flag (o do ciclo); `(true, true)` com o texto de bytes preso ao flag errado (texto de objetos).
+- **Não verificado**: nada compilado nem rodado na VM; o travamento da arca#870 não foi reproduzido; app real, hub real e celular.
+- **Produto da vez**: não conta para o marco (anchor).
+- **Próximo**: P228 antes de qualquer subida do `rev`.
+
 ### 2026-12-26 — P224 (11): o aviso de chave nova põe a retomada antes de trocar a chave (warden#928, este PR)
 
 - **Pedido**: "sim" à recomendação da abertura (P224 (11)). Decisões do dono no plano: retomada primeiro; abertura neutra ("há um aviso"); CLI incluída. Depois da revisão: dizer "criar uma chave nova", prender o `/arca ack` ao aviso não reconhecido e incluir os dois textos vizinhos.
