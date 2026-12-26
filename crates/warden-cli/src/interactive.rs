@@ -4507,7 +4507,7 @@ enum PhraseAsk {
 /// The core is asked before the question, so that nobody is asked about words that will not be shown, and again after the yes,
 /// because the answer can take any time and a sync can run meanwhile.
 async fn arca_phrase_run(engine: &warden_sync::SyncEngine, asker: &mut impl FieldAsker, stdout_is_terminal: bool) -> anyhow::Result<PhraseAsk> {
-    if !stdout_is_terminal {
+    if !stdout_is_terminal && engine.arca_recovery_phrase().await.is_err() {
         return Ok(PhraseAsk::NotATerminal);
     }
     if let Err(refusal) = engine.arca_recovery_phrase().await {
