@@ -1021,7 +1021,7 @@ impl SyncEngine {
         let mark = swap_mark_path_for(&self.manifest_path);
         match load_swap_mark(&mark).map(|sealed| sealed.map(|sealed| arca_core::envelope::Header::decode(&sealed).map(|(header, _)| header.key_epoch))) {
             Ok(None) => {}
-            Ok(Some(Ok(epoch))) if epoch <= secrets.key_epoch => {}
+            Ok(Some(Ok(epoch))) if epoch < secrets.key_epoch => {}
             Ok(Some(Ok(_))) => return Err(PhraseRefusal::ChangedElsewhere),
             Ok(Some(Err(_))) | Err(_) => return Err(PhraseRefusal::MarkUnreadable(mark)),
         }
