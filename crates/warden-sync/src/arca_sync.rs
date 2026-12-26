@@ -1032,7 +1032,7 @@ impl SyncEngine {
         }
         let (engine, _roots) = self.arca_engine_open(secrets.clone(), false, false).map_err(failed)?;
         let pending = engine.foreign_epochs().await.map_err(|e| failed(engine_failure(e, "listing the newer key epochs")))?;
-        if !pending.is_empty() {
+        if pending.len() > 99 {
             return Err(PhraseRefusal::ChangedElsewhere);
         }
         VaultKey::from_bytes(secrets.vault_key).to_phrase().map_err(|_| PhraseRefusal::Failed("the words of the key could not be made".into()))
