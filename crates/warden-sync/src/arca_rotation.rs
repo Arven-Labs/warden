@@ -92,7 +92,8 @@ pub enum Remedy {
     /// No manifest of the new epoch is in the local store, so there is nothing to finish (warden ADR 0004, option 3): a resume by a
     /// typed phrase is refused, and so is a first attempt that stopped before its manifest was out. **A refusal**: nothing was
     /// written (a first attempt that stopped may have left blobs that no manifest cites: inert, a new key seals others). The way out is
-    /// a new key (or, if the words are the key another device of the person already uses, pairing).
+    /// a new key (or, if the words are the key another device of the person already uses, pairing). Also the refusal of the words of
+    /// a swap between devices that stopped half way (`arca_swap_pending`): the way out there is the swap again.
     NothingToResume,
 }
 
@@ -170,7 +171,8 @@ impl PendingRotation {
     /// Resumes a rotation that stopped half way: the 24 words typed are the confirmation, so no positions are asked. It only works
     /// when an earlier attempt already published the manifest of the new epoch; with none in the local store `confirm_detailed` is
     /// refused (`Remedy::NothingToResume`, warden ADR 0004), because the words would not be the key of anything yet. It no longer
-    /// rotates to "a phrase the person already has" (no screen offered that).
+    /// rotates to "a phrase the person already has" (no screen offered that). It is refused too for the key of a swap between
+    /// devices that stopped half way.
     pub fn from_phrase(phrase: &str) -> Result<PendingRotation, RotationError> {
         let key = VaultKey::from_phrase(phrase).map_err(|_| RotationError::BadPhrase)?;
         Ok(PendingRotation { key, positions: Vec::new() })

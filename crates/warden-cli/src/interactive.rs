@@ -4154,8 +4154,8 @@ enum ArcaRotate {
     Cancelled,
     Done,
     Refused(RotationError),
-    /// A refusal with `Remedy::NothingToResume` (warden ADR 0004): no manifest of a new key is in the local store, so there is nothing
-    /// to resume. The text is the cause the core gave, without its English hint; it says what to do in the CLI's own words.
+    /// A refusal with `Remedy::NothingToResume` (warden ADR 0004): no manifest of a new key is in the local store, or the words are
+    /// those of a stopped swap between devices, so there is nothing to resume. The text is the cause the core gave, without its English hint; it says what to do in the CLI's own words.
     NothingToResume(String),
 }
 
@@ -4207,9 +4207,9 @@ fn rotation_error_lines(error: &RotationError, resuming: bool) -> Vec<String> {
 }
 
 /// What the terminal says when nothing was published (warden ADR 0004, `Remedy::NothingToResume`). In `/arca rotate resume` the
-/// words the person typed complete nothing: the core's cause is always the same sentence, so it is not shown, and the way out is
-/// to make a new key or, if the words are the key of another device, to pair (the generic `rotate_refused` would say "run
-/// /arca rotate resume again", which is refused again). In `/arca rotate` it is a first try that failed before publishing: the
+/// words the person typed complete nothing: the core's cause (no manifest of a new key, or the key of a stopped swap between
+/// devices) is not shown here, and the way out is to make a new key or, if the words are the key of another device, to get it
+/// from that device (the generic `rotate_refused` would say "run /arca rotate resume again", which is refused again). In `/arca rotate` it is a first try that failed before publishing: the
 /// cause is shown, the phrase that was shown is void, and the way out is another `/arca rotate`.
 fn nothing_to_resume_lines(cause: &str, resuming: bool) -> Vec<String> {
     if resuming {
