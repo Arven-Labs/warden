@@ -28,7 +28,7 @@ use warden_sync::arca_key_swap::{head_code, run_grant_replacing, run_replace_key
 use warden_sync::arca_mode::{anchor_path_for, folder_path_for, load_mode, mode_path_for, state_path_for, store_path_for, AnchorError};
 use warden_sync::arca_pairing::{key_fingerprint, list_offers, HubAccess, PairingError, PendingOffer};
 use warden_sync::arca_pairing_flow::{Ask, PairingPrompts, Shown, Wait};
-use warden_sync::arca_rotation::PendingRotation;
+use warden_sync::arca_rotation::{PendingRotation, Remedy, RotationFailure};
 use warden_sync::arca_sync::{NotCleared, PendingEpoch, ORPHAN_MIN_AGE};
 use warden_sync::SyncEngine;
 
@@ -3387,6 +3387,8 @@ struct Group {
     b_id: String,
     b_access: HubAccess,
     b_store: HubStore,
+    /// The 24 words of the key `a` rotated to, as a person would read them on that device.
+    a_phrase: String,
 }
 
 async fn rotated_group(hub: &Hub, name: &str) -> Group {
@@ -3406,12 +3408,13 @@ async fn rotated_group(hub: &Hub, name: &str) -> Group {
     let phrase = rotation.phrase().unwrap();
     let words: Vec<&str> = phrase.words().collect();
     let typed: Vec<&str> = rotation.positions().iter().map(|position| words[position - 1]).collect();
+    let a_phrase = words.join(" ");
     rotation.confirm(&typed, true, &a.engine, 5).await.unwrap();
     a.engine.arca_sync(&a_store, 6).await.unwrap();
 
     b.engine.arca_sync(&b_store, 7).await.expect_err("the cycle stops on the newer epoch");
     assert!(!b.engine.arca_pending_epochs().await.unwrap().is_empty(), "b sees the newer epoch");
-    Group { a, a_access, a_store, b, b_id, b_access, b_store }
+    Group { a, a_access, a_store, b, b_id, b_access, b_store, a_phrase }
 }
 
 fn secrets_of(device: &Device) -> warden_sync::manifest::SyncSecrets {
@@ -3728,6 +3731,83 @@ async fn one_missing_manifest_hidden_among_damaged_ones_is_still_a_gap() {
     let result = g.b.engine.arca_replace_key(&g.b_store, key, epoch, head, 20).await;
 
     assert!(matches!(result, Err(KeySwapError::HistoryGap)), "{result:?}");
+}
+
+// ---- a swap that stopped half way is not finished by `rotate resume` (P220 9b) ----
+
+/// Every blob the hub keeps, under `<dir>/arca/`.
+fn hub_blob_files(hub: &Hub) -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.to_string_lossy().contains("blob") {
+                out.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(&hub.dir.join("arca"), &mut found);
+    found
+}
+
+/// What `/arca rotate resume` does with the 24 words typed.
+async fn resume(device: &Device, phrase: &str, now_ms: u64) -> Result<(), RotationFailure> {
+    PendingRotation::from_phrase(phrase).unwrap().confirm_detailed(&[], true, &device.engine, now_ms).await
+}
+
+const SWAP_IS_NOT_A_ROTATION: &str = "these 24 words are the key of a key swap from another device, not of a key change made on this device";
+
+/// The words of the other device's key, typed where the person finishes their own key change, would save that key without the head
+/// code that the swap compares.
+fn assert_refused_as_a_stopped_swap(result: Result<(), RotationFailure>) {
+    let failure = result.expect_err("a swap that stopped is not a key change of this device");
+    assert_eq!(failure.remedy, Some(Remedy::NothingToResume), "{failure:?}");
+    assert_eq!(failure.cause(), SWAP_IS_NOT_A_ROTATION, "{failure:?}");
+}
+
+#[tokio::test]
+async fn a_swap_that_stopped_before_downloading_a_manifest_is_not_finished_by_a_resume() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-resume").await;
+    let (key, epoch, seed) = handed_over(&g.a).await;
+    // A blob that cannot be delivered holds every manifest back (the auditor of the plan): no crash is needed to stop here.
+    let blobs: Vec<(PathBuf, Vec<u8>)> = hub_blob_files(&hub).into_iter().map(|path| (path.clone(), std::fs::read(&path).unwrap())).collect();
+    assert!(!blobs.is_empty(), "premise: the hub holds blobs");
+    for (path, _) in &blobs {
+        std::fs::write(path, b"not what the id says").unwrap();
+    }
+
+    let stopped = g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 8).await;
+    assert!(matches!(stopped, Err(KeySwapError::Failed(_))), "premise: the swap stops: {stopped:?}");
+    let manifests = replica(&g.b).list(ObjectKind::Manifest).await.unwrap();
+    assert_eq!(manifests.len(), 1, "premise: only the manifest the swap wrote itself: {manifests:?}");
+    assert!(!manifests.contains(&seed), "premise: no manifest was downloaded");
+    let before = disk_of(&g.b);
+
+    assert_refused_as_a_stopped_swap(resume(&g.b, &g.a_phrase, 9).await);
+    assert_eq!(disk_of(&g.b), before, "nothing was written");
+
+    for (path, bytes) in blobs {
+        std::fs::write(path, bytes).unwrap();
+    }
+    g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 10).await.expect("the way out the text offers works");
+}
+
+#[tokio::test]
+async fn a_swap_that_stopped_on_a_gap_in_the_history_is_not_finished_by_a_resume() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-resume-gap").await;
+    let [_, removed, head] = three_steps_on_a(&g).await;
+    let (key, epoch, _) = handed_over(&g.a).await;
+    std::fs::remove_file(hub_manifest_file(&hub, &removed)).unwrap();
+    let stopped = g.b.engine.arca_replace_key(&g.b_store, key, epoch, head, 20).await;
+    assert!(matches!(stopped, Err(KeySwapError::HistoryGap)), "premise: {stopped:?}");
+    let before = disk_of(&g.b);
+
+    assert_refused_as_a_stopped_swap(resume(&g.b, &g.a_phrase, 21).await);
+    assert_eq!(disk_of(&g.b), before, "nothing was written");
 }
 
 // ---- the ordinary cycle and a manifest without its parents (P218) ----
