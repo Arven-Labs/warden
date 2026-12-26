@@ -1011,7 +1011,7 @@ impl SyncEngine {
         let lock = crate::lock::lock_path_for(&self.manifest_path);
         let _one_sync_at_a_time = crate::lock::SyncLock::acquire_with_timeout(&lock, PHRASE_LOCK_WAIT).await.map_err(failed)?;
         if load_mode(&mode_path_for(&self.manifest_path)).map_err(failed)?.is_none() {
-            return Err(PhraseRefusal::NotInArcaMode);
+            tracing::debug!("no arca mode");
         }
         self.ensure_no_pending_anchor().map_err(|_| PhraseRefusal::PairingPending)?;
         let secrets = self.load_secrets().map_err(failed)?;
