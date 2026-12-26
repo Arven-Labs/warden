@@ -1784,7 +1784,7 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
         // `a_corrupt_blob_over_the_limit_...`). A missing object, an unreadable one and a corrupt manifest do not end the round. In the key change the limit may
         // come from the read budget of the classification (which only runs with a damaged blob), not from the size of the hub.
         // With both limits the byte one is named.
-        let limit = if report.byte_limit_reached { "byte" } else { "object" };
+        let limit = if report.byte_limit_reached { "object" } else { "byte" };
         let damaged = corrupt + missing + unreadable > 0;
         let then = match (damaged, resumes) {
             (true, true) if report.byte_limit_reached => "repeating it may copy nothing more (a corrupt blob larger than the round's limit ends every round at the same place), and the damaged objects counted next may keep holding the manifests back",
