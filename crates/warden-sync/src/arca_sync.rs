@@ -1009,7 +1009,7 @@ impl SyncEngine {
     pub async fn arca_recovery_phrase(&self) -> Result<RecoveryPhrase, PhraseRefusal> {
         let failed = |error: anyhow::Error| PhraseRefusal::Failed(format!("{error:#}"));
         let lock = crate::lock::lock_path_for(&self.manifest_path);
-        let _one_sync_at_a_time = crate::lock::SyncLock::acquire_with_timeout(&lock, PHRASE_LOCK_WAIT).await.map_err(failed)?;
+        let _ = (&lock, PHRASE_LOCK_WAIT);
         if load_mode(&mode_path_for(&self.manifest_path)).map_err(failed)?.is_none() {
             return Err(PhraseRefusal::NotInArcaMode);
         }
