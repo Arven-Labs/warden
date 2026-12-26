@@ -1821,8 +1821,8 @@ fn deferred_incompleteness(pulled: &ReplicateReport) -> anyhow::Result<Option<an
 /// a cycle copied about 1 GiB and the next one went on; the disk it ends up filling is the same, since the replica is kept.
 const MAX_PULL_ROUNDS: usize = MAX_SWAP_PULL_ROUNDS;
 
-/// The most rounds the key change pulls (64 GiB at the arca's default limit of 1 GiB a round; a hub client lists at most 1 000 000
-/// ids of each kind, so the arca's limit of 100 000 objects a round cannot use all of these rounds). A guess, not measured: without a bound a
+/// The most rounds the key change pulls (64 GiB at the arca's default limit of 1 GiB a round, or 6.4 million objects at its limit of
+/// 100 000 a round). A guess, not measured: without a bound a
 /// hub that lists blobs without end would keep an interactive call running and fill the disk.
 ///
 /// What it costs: the worst case of the key change goes from about 1 GiB to about 64 GiB of disk (objects read and thrown away, like
