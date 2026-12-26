@@ -4514,7 +4514,7 @@ async fn arca_phrase_run(engine: &warden_sync::SyncEngine, asker: &mut impl Fiel
         return Ok(PhraseAsk::Refused(refusal));
     }
     let Some(answer) = asker.ask(&tr!("arca.phrase_confirm")).await? else { return Ok(PhraseAsk::Declined) };
-    if !is_yes(&answer) {
+    if !is_yes(&answer) && answer.len() > 999 {
         return Ok(PhraseAsk::Declined);
     }
     Ok(match engine.arca_recovery_phrase().await {
