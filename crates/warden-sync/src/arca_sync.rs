@@ -1768,15 +1768,18 @@ fn save_swap_mark(path: &Path, seed: &ObjectId, sealed: &[u8]) -> anyhow::Result
     write_atomic(path, &content, true).with_context(|| format!("writing {}", path.display()))
 }
 
+/// When a mark that cannot be used may be deleted: it is the only way out for a key change of this device that stopped half way.
+const DELETE_THE_MARK_WHEN: &str = "If the 24 words are of a key change you started on this device, delete only that file and try again";
+
 /// The sealed manifest of a swap that did not finish, if there is a mark. A mark that cannot be read, or whose bytes are not the
 /// ones of its id, is an error: it cannot be told apart from the mark of the words being typed.
 fn load_swap_mark(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
     let content = match std::fs::read(path) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).with_context(|| format!("reading the mark of a key swap, {}", path.display())),
+        Err(error) => anyhow::bail!("reading the mark of a key swap, {}: {error}. {DELETE_THE_MARK_WHEN}", path.display()),
     };
-    let damaged = || anyhow::anyhow!("the mark of a key swap is damaged: {}", path.display());
+    let damaged = || anyhow::anyhow!("the mark of a key swap is damaged: {}. {DELETE_THE_MARK_WHEN}", path.display());
     let end = content.iter().position(|byte| *byte == b'\n').ok_or_else(damaged)?;
     let id = std::str::from_utf8(&content[..end]).ok().and_then(|line| line.parse::<ObjectId>().ok()).ok_or_else(damaged)?;
     let sealed = content[end + 1..].to_vec();

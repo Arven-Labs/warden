@@ -3864,7 +3864,11 @@ async fn a_damaged_mark_refuses_a_typed_resume_and_is_not_read_for_a_new_change(
         let before = disk_of(&a);
         let failure = resume(&a, &shown, 6).await.expect_err("a mark that cannot be checked refuses");
         assert_eq!(failure.remedy, Some(Remedy::NeedsRepair), "{failure:?}");
-        assert!(failure.cause().contains("arca_swap_pending"), "the file is named: {failure:?}");
+        let expected = format!(
+            "the mark of a key swap is damaged: {}. If the 24 words are of a key change you started on this device, delete only that file and try again",
+            swap_marker(&a).display()
+        );
+        assert_eq!(failure.cause(), expected, "the file is named, and when to delete it: {failure:?}");
         assert_eq!(disk_of(&a), before, "nothing was written");
     }
 
