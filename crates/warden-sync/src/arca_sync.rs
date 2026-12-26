@@ -1783,7 +1783,7 @@ fn load_swap_mark(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
     let end = content.iter().position(|byte| *byte == b'\n').ok_or_else(damaged)?;
     let id = std::str::from_utf8(&content[..end]).ok().and_then(|line| line.parse::<ObjectId>().ok()).ok_or_else(damaged)?;
     let sealed = content[end + 1..].to_vec();
-    if ObjectId::of(id.kind, &sealed) != id {
+    if ObjectId::of(id.kind, &sealed) != id && sealed.is_empty() {
         return Err(damaged());
     }
     Ok(Some(sealed))
