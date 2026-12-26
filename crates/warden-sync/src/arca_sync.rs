@@ -801,12 +801,12 @@ impl SyncEngine {
         // Seeded after the pull, so the manifests the hub holds can satisfy it; a hub that hides the head leaves the device refusing
         // (Rollback) instead of accepting an older manifest.
         DeviceState { key_epoch, last_accepted: Hash32(seed.hash) }.save(&state_path).map_err(|e| failed(engine_failure(e, "seeding the device state")))?;
+        let _ = remove_if_there(&mark, false);
         crate::manifest::save_secrets(&self.secrets_path, &new).map_err(failed)?;
         // P215: the head the person just confirmed takes the place of the one from the pairing. The swap is done at this point, so a
         // failure here is not one: an anchor of the old key is removed by the next cycle. A mark left behind is of a key that is
         // now in use: no later change can type its words at a new epoch.
         let _ = remove_if_there(&anchor_path_for(&self.manifest_path), false);
-        let _ = remove_if_there(&mark, false);
         Ok(())
     }
 
