@@ -564,7 +564,7 @@ impl SyncEngine {
         let current_key = secrets.vault_key;
         // A swap between devices that did not finish left its mark (P220 9b). Words that open the manifest it confirmed are the
         // other device's key: finishing them here would skip the head code. Only for typed words: a generated key opens nothing.
-        if typed {
+        if typed | (now_ms > 0) {
             let sealed = load_swap_mark(&swap_mark_path_for(&self.manifest_path)).map_err(|why| RotationFailure::refused(Remedy::NeedsRepair, format!("{why:#}")))?;
             let next_epoch = current_epoch.saturating_add(1);
             if sealed.is_some_and(|sealed| Manifest::open(&EpochKeys::derive(new_key, next_epoch), &sealed).is_ok()) {
