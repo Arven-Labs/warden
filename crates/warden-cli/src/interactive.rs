@@ -4207,7 +4207,8 @@ fn rotation_error_lines(error: &RotationError, resuming: bool) -> Vec<String> {
 }
 
 /// What the terminal says when nothing was published (warden ADR 0004, `Remedy::NothingToResume`). In `/arca rotate resume` the
-/// words the person typed complete nothing: the core's cause is always the same sentence, so it is not shown, and the way out is
+/// words the person typed complete nothing: the core's cause (no manifest of a new key, or the key of a stopped swap between
+/// devices) is not shown here, and the way out is
 /// to make a new key or, if the words are the key of another device, to pair (the generic `rotate_refused` would say "run
 /// /arca rotate resume again", which is refused again). In `/arca rotate` it is a first try that failed before publishing: the
 /// cause is shown, the phrase that was shown is void, and the way out is another `/arca rotate`.

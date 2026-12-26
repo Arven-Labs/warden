@@ -561,6 +561,15 @@ impl SyncEngine {
         let secrets = self.load_secrets().map_err(open_refusal)?;
         let current_epoch = secrets.key_epoch;
         let current_key = secrets.vault_key;
+        // A swap between devices that did not finish left its mark (P220 9b). Words that open the manifest it confirmed are the
+        // other device's key: finishing them here would skip the head code. Only for typed words: a generated key opens nothing.
+        if typed {
+            let sealed = load_swap_mark(&swap_mark_path_for(&self.manifest_path)).map_err(|why| RotationFailure::refused(Remedy::NeedsRepair, format!("{why:#}")))?;
+            let next_epoch = current_epoch.saturating_add(1);
+            if sealed.is_some_and(|sealed| Manifest::open(&EpochKeys::derive(new_key, next_epoch), &sealed).is_ok()) {
+                return Err(RotationFailure::refused(Remedy::NothingToResume, "these 24 words are the key of a key swap from another device, not of a key change made on this device"));
+            }
+        }
         // Whether a manifest of the new epoch is already in the store (a resume). It tells `rotation_error_of` whether a class emptied (or
         // a blob that fails) is a refusal (a first attempt published nothing) or a stop (the manifest of the new epoch is out).
         let first_attempt = no_manifest_of_the_next_epoch(store_path_for(&self.manifest_path), current_epoch).await;
@@ -749,6 +758,10 @@ impl SyncEngine {
 
         // From here on, a stop leaves the old pair in `sync_secrets.json` (it is saved last): a cycle notes the newer epoch again
         // and the swap can be run again.
+        // First the mark (P220 9b): from the wipe on, a manifest of the new epoch may be in the store, and `rotate resume` with the
+        // other device's words would save its key without the head code. A swap that cannot leave the mark erases nothing.
+        let mark = swap_mark_path_for(&self.manifest_path);
+        save_swap_mark(&mark, &seed, &sealed).map_err(failed)?;
         let new = crate::manifest::SyncSecrets { vault_key, key_epoch, ..old };
         let state_path = state_path_for(&self.manifest_path);
         remove_if_there(&store_path_for(&self.manifest_path), true).map_err(failed)?;
@@ -788,8 +801,10 @@ impl SyncEngine {
         DeviceState { key_epoch, last_accepted: Hash32(seed.hash) }.save(&state_path).map_err(|e| failed(engine_failure(e, "seeding the device state")))?;
         crate::manifest::save_secrets(&self.secrets_path, &new).map_err(failed)?;
         // P215: the head the person just confirmed takes the place of the one from the pairing. The swap is done at this point, so a
-        // failure here is not one: an anchor of the old key is removed by the next cycle.
+        // failure here is not one: an anchor of the old key is removed by the next cycle. A mark left behind is of a key that is
+        // now in use: no later change can type its words at a new epoch.
         let _ = remove_if_there(&anchor_path_for(&self.manifest_path), false);
+        let _ = remove_if_there(&mark, false);
         Ok(())
     }
 
@@ -1737,6 +1752,36 @@ async fn skipped_in_vault_folder(root: std::path::PathBuf) -> Vec<SkippedVaultFi
         Ok(Ok(scan)) => skipped_vault_files(&scan.skipped),
         _ => Vec::new(),
     }
+}
+
+/// The mark a key swap leaves until it saves the key (P220 9b): the id of the manifest the person confirmed by the head code, a
+/// newline, and its sealed bytes, the same ones the hub holds. The replica cannot answer for it: the swap wipes and rewrites it.
+fn swap_mark_path_for(manifest_path: &Path) -> std::path::PathBuf {
+    manifest_path.with_file_name("arca_swap_pending")
+}
+
+fn save_swap_mark(path: &Path, seed: &ObjectId, sealed: &[u8]) -> anyhow::Result<()> {
+    let mut content = format!("{seed}\n").into_bytes();
+    content.extend_from_slice(sealed);
+    write_atomic(path, &content, true).with_context(|| format!("writing {}", path.display()))
+}
+
+/// The sealed manifest of a swap that did not finish, if there is a mark. A mark that cannot be read, or whose bytes are not the
+/// ones of its id, is an error: it cannot be told apart from the mark of the words being typed.
+fn load_swap_mark(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+    let content = match std::fs::read(path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("reading the mark of a key swap, {}", path.display())),
+    };
+    let damaged = || anyhow::anyhow!("the mark of a key swap is damaged: {}", path.display());
+    let end = content.iter().position(|byte| *byte == b'\n').ok_or_else(damaged)?;
+    let id = std::str::from_utf8(&content[..end]).ok().and_then(|line| line.parse::<ObjectId>().ok()).ok_or_else(damaged)?;
+    let sealed = content[end + 1..].to_vec();
+    if ObjectId::of(id.kind, &sealed) != id {
+        return Err(damaged());
+    }
+    Ok(Some(sealed))
 }
 
 /// Removes `path` (a folder when `dir`) if it is there. A link is removed as a link, never followed.
