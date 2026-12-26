@@ -76,7 +76,7 @@ use warden_core::tool::{Answer, ApprovalRequest, Approver};
 use warden_bootstrap::arca_hub;
 use warden_bootstrap::remote_identities::RemoteIdentity;
 use warden_bootstrap::saved_hubs::SavedHub;
-use warden_sync::arca_mode::ArcaMode;
+use warden_sync::arca_mode::{AnchorError, ArcaMode};
 use warden_sync::arca_pairing::{HubAccess, PendingOffer};
 use warden_sync::arca_sync::{is_auth_rejected, ArcaSyncReport, PendingEpoch, PhraseRefusal, RecoveryPhrase};
 use warden_sync::arca_key_swap::{run_grant_replacing, run_replace_key, KeySwapError};
@@ -4295,15 +4295,15 @@ enum PhraseScreen {
 }
 
 /// Draws the phrase box until the person presses Enter, gives up with Ctrl+C / Ctrl+D, or the terminal is resized.
-fn wait_for_the_phrase_to_be_read(terminal: &mut CliTerminal, rows: &[String], shown_for: (u16, u16)) -> anyhow::Result<PhraseScreen> {
-    let (title, keys) = (tr!("arca.rotate_phrase_title"), tr!("arca.rotate_phrase_keys"));
+fn wait_for_the_phrase_to_be_read(terminal: &mut CliTerminal, rows: &[String], shown_for: (u16, u16), title: &str) -> anyhow::Result<PhraseScreen> {
+    let keys = tr!("arca.rotate_phrase_keys");
     loop {
         // Looked at before EVERY frame, not only when a resize event arrives: `discard_pending_keys` reads (and so loses) resize
         // events too, and an event can come in between two polls.
         if !phrase_screen_still_valid(shown_for, crossterm::terminal::size().ok()) {
             return Ok(PhraseScreen::Resized);
         }
-        terminal.draw(|frame| render_phrase_box(frame, rows, &title, &keys))?;
+        terminal.draw(|frame| render_phrase_box(frame, rows, title, &keys))?;
         if !event::poll(POLL_INTERVAL)? {
             continue;
         }
@@ -4331,13 +4331,13 @@ fn wait_for_the_phrase_to_be_read(terminal: &mut CliTerminal, rows: &[String], s
 /// it erases from the viewport origin the terminal object last knew, which only `draw` recomputes, so the words could stay on
 /// the screen. On that path the whole screen and its scrollback are wiped (`clear_screen`, as when the program starts), and the
 /// card that follows says the words may still be visible, not that they were erased.
-fn show_phrase_once(terminal: &mut CliTerminal, rows: &[String], shown_for: (u16, u16)) -> anyhow::Result<PhraseScreen> {
+fn show_phrase_once(terminal: &mut CliTerminal, rows: &[String], shown_for: (u16, u16), title: &str) -> anyhow::Result<PhraseScreen> {
     terminal.clear()?;
     *terminal = new_inline_terminal_with_height((rows.len() + PHRASE_BOX_EXTRA_LINES) as u16)?;
     // This reads (and loses) a resize event that came in meanwhile, so the size is looked at again right after.
     discard_pending_keys();
     let screen = if phrase_screen_still_valid(shown_for, crossterm::terminal::size().ok()) {
-        wait_for_the_phrase_to_be_read(terminal, rows, shown_for)
+        wait_for_the_phrase_to_be_read(terminal, rows, shown_for, title)
     } else {
         Ok(PhraseScreen::Resized)
     };
@@ -4460,7 +4460,7 @@ async fn cmd_arca_rotate(terminal: &mut CliTerminal, session: &CliSession) -> an
     let pending = PendingRotation::generate()?;
     render_message_card(terminal, "arca", accent_style(), vec![(tr!("arca.rotate_intro"), Style::default())])?;
     let rows = phrase_rows(pending.phrase()?.words(), per_row);
-    let screen = show_phrase_once(terminal, &rows, (columns, lines));
+    let screen = show_phrase_once(terminal, &rows, (columns, lines), &tr!("arca.rotate_phrase_title"));
     drop(rows);
     match screen? {
         PhraseScreen::WrittenDown => {}
@@ -4495,7 +4495,6 @@ async fn cmd_arca_rotate_resume(terminal: &mut CliTerminal, session: &CliSession
 }
 
 /// What `/arca phrase` came to before anything is drawn.
-#[allow(dead_code)]
 enum PhraseAsk {
     /// The output is not a terminal: the words would be written somewhere else.
     NotATerminal,
@@ -4505,14 +4504,71 @@ enum PhraseAsk {
 }
 
 /// The checks and the question of `/arca phrase`, apart from the screen so it is tested without one.
-async fn arca_phrase_run(_engine: &warden_sync::SyncEngine, _asker: &mut impl FieldAsker, _stdout_is_terminal: bool) -> anyhow::Result<PhraseAsk> {
-    Ok(PhraseAsk::Declined)
+/// The core is asked before the question, so that nobody is asked about words that will not be shown, and again after the yes,
+/// because the answer can take any time and a sync can run meanwhile.
+async fn arca_phrase_run(engine: &warden_sync::SyncEngine, asker: &mut impl FieldAsker, stdout_is_terminal: bool) -> anyhow::Result<PhraseAsk> {
+    if !stdout_is_terminal {
+        return Ok(PhraseAsk::NotATerminal);
+    }
+    if let Err(refusal) = engine.arca_recovery_phrase().await {
+        return Ok(PhraseAsk::Refused(refusal));
+    }
+    let Some(answer) = asker.ask(&tr!("arca.phrase_confirm")).await? else { return Ok(PhraseAsk::Declined) };
+    if !is_yes(&answer) {
+        return Ok(PhraseAsk::Declined);
+    }
+    Ok(match engine.arca_recovery_phrase().await {
+        Ok(phrase) => PhraseAsk::Confirmed(phrase),
+        Err(refusal) => PhraseAsk::Refused(refusal),
+    })
 }
 
-/// `/arca phrase` — the 24 words of the vault key, on request (warden ADR 0007).
+/// The question of `/arca phrase`: the warning goes in a card, because the title of the field is cut at the width of the terminal.
+struct PhraseAsker<'a> {
+    terminal: &'a mut CliTerminal,
+}
+
+impl FieldAsker for PhraseAsker<'_> {
+    async fn ask(&mut self, title: &str) -> anyhow::Result<Option<String>> {
+        render_message_card(self.terminal, "arca", accent_style(), vec![(tr!("arca.phrase_intro"), Style::default())])?;
+        TerminalAsker { terminal: &mut *self.terminal }.ask(title).await
+    }
+}
+
+/// What the terminal says when the words are not shown.
+fn phrase_refusal_text(refusal: &PhraseRefusal) -> String {
+    match refusal {
+        PhraseRefusal::NotInArcaMode => tr!("arca.phrase_needs_mode"),
+        PhraseRefusal::PairingPending => tr!("arca.phrase_failed", message = AnchorError::Pending.to_string()),
+        PhraseRefusal::MarkUnreadable(path) => tr!("arca.phrase_mark_unreadable", path = path.display()),
+        PhraseRefusal::ChangedElsewhere => tr!("arca.phrase_changed_elsewhere"),
+        PhraseRefusal::ChangeUnfinished => tr!("arca.phrase_change_unfinished"),
+        PhraseRefusal::Failed(message) => tr!("arca.phrase_failed", message = message),
+    }
+}
+
+/// `/arca phrase` — the 24 words of the vault key, on request (warden ADR 0007). The words are shown as in a rotation: only in the
+/// live box, never in a card or in the history.
 async fn cmd_arca_phrase(terminal: &mut CliTerminal, session: &CliSession) -> anyhow::Result<()> {
     let engine = make_sync_engine(session)?;
-    arca_phrase_run(&engine, &mut TerminalAsker { terminal }, true).await.map(|_| ())
+    let stdout_is_terminal = std::io::IsTerminal::is_terminal(&std::io::stdout());
+    let phrase = match arca_phrase_run(&engine, &mut PhraseAsker { terminal: &mut *terminal }, stdout_is_terminal).await? {
+        PhraseAsk::Confirmed(phrase) => phrase,
+        PhraseAsk::Declined => return render_message_card(terminal, "arca", accent_style(), vec![(tr!("arca.phrase_not_shown"), Style::default())]),
+        PhraseAsk::NotATerminal => return arca_error_card(terminal, tr!("arca.phrase_not_a_terminal")),
+        PhraseAsk::Refused(refusal) => return arca_error_card(terminal, phrase_refusal_text(&refusal)),
+    };
+    // Measured after the question, so a window resized while it was open is measured as it is now.
+    let Ok((columns, lines)) = crossterm::terminal::size() else { return arca_error_card(terminal, tr!("arca.phrase_size_unknown")) };
+    let Some(per_row) = phrase_layout(columns as usize, lines as usize) else { return arca_error_card(terminal, tr!("arca.phrase_terminal_small")) };
+    let rows = phrase_rows(phrase.words(), per_row);
+    drop(phrase);
+    let screen = show_phrase_once(terminal, &rows, (columns, lines), &tr!("arca.phrase_title"));
+    drop(rows);
+    match screen? {
+        PhraseScreen::Resized => arca_error_card(terminal, tr!("arca.phrase_resized")),
+        PhraseScreen::WrittenDown | PhraseScreen::Cancelled => Ok(()),
+    }
 }
 
 /// How long the new device waits for a grant: the same 10 minutes an offer lives on the hub.
@@ -7897,6 +7953,19 @@ mod tests {
             let question = tr!("arca.phrase_confirm");
             assert!(UnicodeWidthStr::width(question.as_str()) <= PHRASE_MIN_WIDTH - 2, "{question:?}");
         }
+    }
+
+    #[test]
+    fn each_refusal_says_its_own_way_out_and_none_asks_to_delete_a_file() {
+        speak(i18n::Locale::En);
+        let mark = phrase_refusal_text(&PhraseRefusal::MarkUnreadable(PathBuf::from("/w/arca_swap_pending")));
+        assert!(mark.contains("/w/arca_swap_pending") && mark.contains("/arca swap offer") && !mark.contains("delete"), "{mark}");
+        let elsewhere = phrase_refusal_text(&PhraseRefusal::ChangedElsewhere);
+        assert!(elsewhere.contains("/arca swap offer") && !elsewhere.contains("/arca rotate resume"), "{elsewhere}");
+        let unfinished = phrase_refusal_text(&PhraseRefusal::ChangeUnfinished);
+        assert!(unfinished.contains("/arca rotate resume") && !unfinished.contains("swap"), "{unfinished}");
+        let pairing = phrase_refusal_text(&PhraseRefusal::PairingPending);
+        assert!(pairing.contains(&AnchorError::Pending.to_string()), "{pairing}");
     }
 
     #[test]

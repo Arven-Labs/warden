@@ -178,6 +178,10 @@ const VAULT_EMPTIED_REFUSAL: &str = concat!(
 /// of the operating system follows it. Nothing was written. It has no path: the error is the OS message only.
 const VAULT_UNREADABLE_REFUSAL: &str = "the vault folder cannot be read, and the newest manifest in this device's store lists vault files, so no new key epoch was published. Check that the disk or mount point the folder lives on is mounted and that this program may read it, then try again: ";
 
+/// How long `arca_recovery_phrase` waits for the sync lock: a person is at the screen, and the words must not show up minutes after
+/// the yes that asked for them.
+const PHRASE_LOCK_WAIT: Duration = Duration::from_secs(5);
+
 /// What `Debug` shows instead of a sensitive field of a `secret` item (P192 g, arca#515; P197).
 const REDACTED: &str = "<redacted>";
 
@@ -995,8 +999,41 @@ impl SyncEngine {
     }
 
     /// The 24 words of the key this device uses (warden ADR 0007, P225), refused when they are not, or may not be, the key in use.
+    ///
+    /// Under the sync lock, held once for the checks and for reading the key, so no rotation or swap runs between them. It reads only:
+    /// it does not create the vault or the logins folder. **What it cannot see:** a change made on another device that no cycle has
+    /// brought the news of, and an epoch of another device that the person acknowledged (this device's key is then the one in use
+    /// here).
     pub async fn arca_recovery_phrase(&self) -> Result<RecoveryPhrase, PhraseRefusal> {
-        Err(PhraseRefusal::Failed("not done yet".into()))
+        let failed = |error: anyhow::Error| PhraseRefusal::Failed(format!("{error:#}"));
+        let lock = crate::lock::lock_path_for(&self.manifest_path);
+        let _one_sync_at_a_time = crate::lock::SyncLock::acquire_with_timeout(&lock, PHRASE_LOCK_WAIT).await.map_err(failed)?;
+        if load_mode(&mode_path_for(&self.manifest_path)).map_err(failed)?.is_none() {
+            return Err(PhraseRefusal::NotInArcaMode);
+        }
+        self.ensure_no_pending_anchor().map_err(|_| PhraseRefusal::PairingPending)?;
+        let secrets = self.load_secrets().map_err(failed)?;
+
+        // A swap that stopped: its mark is of a later epoch than the key saved here. One left by a swap that finished is not (it is
+        // of this epoch, or of an earlier one after another change), so the epochs are compared and nothing is opened.
+        let mark = swap_mark_path_for(&self.manifest_path);
+        match load_swap_mark(&mark).map(|sealed| sealed.map(|sealed| arca_core::envelope::Header::decode(&sealed).map(|(header, _)| header.key_epoch))) {
+            Ok(None) => {}
+            Ok(Some(Ok(epoch))) if epoch <= secrets.key_epoch => {}
+            Ok(Some(Ok(_))) => return Err(PhraseRefusal::ChangedElsewhere),
+            Ok(Some(Err(_))) | Err(_) => return Err(PhraseRefusal::MarkUnreadable(mark)),
+        }
+        // A rotation of this device that published the new epoch and did not save the key, acknowledged or not. A store that cannot
+        // be read refuses too.
+        if !no_manifest_of_the_next_epoch(store_path_for(&self.manifest_path), secrets.key_epoch).await {
+            return Err(PhraseRefusal::ChangeUnfinished);
+        }
+        let (engine, _roots) = self.arca_engine_open(secrets.clone(), false, false).map_err(failed)?;
+        let pending = engine.foreign_epochs().await.map_err(|e| failed(engine_failure(e, "listing the newer key epochs")))?;
+        if !pending.is_empty() {
+            return Err(PhraseRefusal::ChangedElsewhere);
+        }
+        VaultKey::from_bytes(secrets.vault_key).to_phrase().map_err(|_| PhraseRefusal::Failed("the words of the key could not be made".into()))
     }
 
     /// The copies of the losers of conflicts (the version that lost, in clear text) the arca kept in `arca-conflicts/`, for the screen.
