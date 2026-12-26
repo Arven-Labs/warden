@@ -1284,7 +1284,7 @@ impl SyncEngine {
         // P218: what was set aside goes back before the pull, so what was already downloaded is not asked for again.
         let store = DiskStore::open(store_path_for(&self.manifest_path))?;
         restore_incomplete(&store, &incomplete_path_for(&self.manifest_path)).await.context("bringing back the manifests that waited for their parents")?;
-        // Every round in this call (P218): a pull cut at the byte limit leaves children without parents, and the person would be told of
+        // Every round in this call (P218): a pull cut at the byte or object limit leaves children without parents, and the person would be told of
         // a gap that the next round fills.
         let pulled = pull_to_the_end(&engine, hub, MAX_PULL_ROUNDS).await.map_err(|e| engine_failure(e, "pulling from the hub"))?;
         let unserved = deferred_incompleteness(&pulled)?;
@@ -1817,12 +1817,12 @@ fn deferred_incompleteness(pulled: &ReplicateReport) -> anyhow::Result<Option<an
 }
 
 /// The most rounds the cycle pulls, the same bound as the key change. What it costs here: all of them run under the `sync_lock`, so
-/// on a very big or a hostile hub one cycle can copy up to about 64 GiB (or 6.4 million objects) and keep other commands waiting until they give up. Before,
+/// on a very big or a hostile hub one cycle can copy up to about 64 GiB and keep other commands waiting until they give up. Before,
 /// a cycle copied about 1 GiB and the next one went on; the disk it ends up filling is the same, since the replica is kept.
 const MAX_PULL_ROUNDS: usize = MAX_SWAP_PULL_ROUNDS;
 
-/// The most rounds the key change pulls (64 GiB at the arca's default limit of 1 GiB a round, or 6.4 million objects at its limit of
-/// 100 000 a round). A guess, not measured: without a bound a
+/// The most rounds the key change pulls (64 GiB at the arca's default limit of 1 GiB a round; a hub client lists at most 1 000 000
+/// ids of each kind, so the arca's limit of 100 000 objects a round cannot use all of these rounds). A guess, not measured: without a bound a
 /// hub that lists blobs without end would keep an interactive call running and fill the disk.
 ///
 /// What it costs: the worst case of the key change goes from about 1 GiB to about 64 GiB of disk (objects read and thrown away, like
@@ -3054,7 +3054,7 @@ mod tests {
         let one_short = engine_in(&hub.base, "short").with_pull_object_limit(2);
         let report = pull_to_the_end(&one_short, &hub.remote, needed - 1).await.unwrap();
         assert!(report.object_limit_reached && report.manifests_withheld, "{report:?}");
-        assert!(tips_of(&one_short).await.is_empty(), "no manifest before the blobs are all there");
+        assert!(tips_of(&one_short).await.is_empty(), "the manifest did not fit in the rounds given");
 
         let exact = engine_in(&hub.base, "exact").with_pull_object_limit(2);
         let report = pull_to_the_end(&exact, &hub.remote, needed).await.unwrap();
@@ -3347,9 +3347,15 @@ mod tests {
             ("no manifest held back", ReplicateReport { object_limit_reached: true, ..Default::default() }, true, said(cycle, "")),
             (
                 "both limits: the byte one",
-                ReplicateReport { byte_limit_reached: true, ..cut },
+                ReplicateReport { byte_limit_reached: true, ..cut.clone() },
                 true,
                 format!("the pull stopped at the arca's per-round byte limit before it was complete: {cycle}"),
+            ),
+            (
+                "both limits, damaged: the whole byte text",
+                ReplicateReport { byte_limit_reached: true, corrupt: ids(1), ..cut },
+                true,
+                "the pull stopped at the arca's per-round byte limit before it was complete: repeating it may copy nothing more (a corrupt blob larger than the round's limit ends every round at the same place), and the damaged objects counted next may keep holding the manifests back (found: 1 corrupt, 0 missing and 0 unreadable objects)".to_string(),
             ),
         ];
         let wrong: Vec<String> = cases
