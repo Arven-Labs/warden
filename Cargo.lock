@@ -2000,7 +2000,7 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "arca-core",
@@ -8518,7 +8518,7 @@ dependencies = [
 
 [[package]]
 name = "warden-bootstrap"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "argon2",
@@ -8551,7 +8551,7 @@ dependencies = [
 
 [[package]]
 name = "warden-cli"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8571,7 +8571,7 @@ dependencies = [
 
 [[package]]
 name = "warden-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "aes-gcm",
  "aes-gcm-siv",
@@ -8607,7 +8607,7 @@ dependencies = [
 
 [[package]]
 name = "warden-gateway"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8633,7 +8633,7 @@ dependencies = [
 
 [[package]]
 name = "warden-hosted-protocol"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "hex",
  "hmac 0.12.1",
@@ -8644,7 +8644,7 @@ dependencies = [
 
 [[package]]
 name = "warden-mcp-server"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -8658,7 +8658,7 @@ dependencies = [
 
 [[package]]
 name = "warden-orchestrator"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -8678,7 +8678,7 @@ dependencies = [
 
 [[package]]
 name = "warden-server"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "arca-core",
@@ -8713,7 +8713,7 @@ dependencies = [
 
 [[package]]
 name = "warden-server-protocol"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -8729,7 +8729,7 @@ dependencies = [
 
 [[package]]
 name = "warden-sync"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "arca-core",
@@ -8757,7 +8757,7 @@ dependencies = [
 
 [[package]]
 name = "warden-telegram"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8775,7 +8775,7 @@ dependencies = [
 
 [[package]]
 name = "warden-truthid"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -8797,7 +8797,7 @@ dependencies = [
 
 [[package]]
 name = "warden-whatsapp"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8812,7 +8812,7 @@ dependencies = [
 
 [[package]]
 name = "warden_mobile_bridge"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "axum",
