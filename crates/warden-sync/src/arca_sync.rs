@@ -1027,7 +1027,7 @@ impl SyncEngine {
         }
         // A change that published the new epoch and did not save the key (a rotation of this device, or a swap that left no mark),
         // acknowledged or not. A store that cannot be read refuses with its own cause: it is not a key change.
-        if manifest_of_the_next_epoch(store_path_for(&self.manifest_path), secrets.key_epoch).await.map_err(failed)? {
+        if !no_manifest_of_the_next_epoch(store_path_for(&self.manifest_path), secrets.key_epoch).await {
             return Err(PhraseRefusal::ChangeUnfinished);
         }
         let (engine, _roots) = self.arca_engine_open(secrets.clone(), false, false).map_err(failed)?;
