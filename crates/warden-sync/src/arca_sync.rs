@@ -1787,7 +1787,7 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
         let limit = if report.byte_limit_reached { "byte" } else { "object" };
         let damaged = corrupt + missing + unreadable > 0;
         let then = match (damaged, resumes) {
-            (true, true) if report.byte_limit_reached => "repeating it may copy nothing more (a corrupt blob larger than the round's limit ends every round at the same place), and the damaged objects counted next may keep holding the manifests back",
+            (true, true) if !report.object_limit_reached => "repeating it may copy nothing more (a corrupt blob larger than the round's limit ends every round at the same place), and the damaged objects counted next may keep holding the manifests back",
             (true, true) => "repeating it may copy nothing more, and the damaged objects counted next may keep holding the manifests back",
             (true, false) => "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back",
             (false, true) => "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)",
