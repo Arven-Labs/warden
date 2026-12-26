@@ -1778,7 +1778,7 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
     // with it alone, repeating does copy more.
     let missing = report.missing.iter().filter(|id| id.kind == ObjectKind::Blob).count();
     let (corrupt, unreadable) = (report.corrupt.len(), report.unreadable.len());
-    if report.byte_limit_reached || report.object_limit_reached {
+    if report.byte_limit_reached {
         // A damaged object stays damaged: with one, repeating may never complete. It may also copy nothing more: a corrupt blob larger than
         // the byte limit (or corrupt blobs that add up to more) ends every round at the same place (arca#392; the test
         // `a_corrupt_blob_over_the_limit_...`). A missing object, an unreadable one and a corrupt manifest do not end the round. In the key change the limit may
