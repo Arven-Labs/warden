@@ -5629,12 +5629,12 @@ mod tests {
             (
                 i18n::Locale::En,
                 "newer key found: there is a notice of a newer key for this vault. Syncing is stopped until you decide.",
-                "If this device started a key change that did not finish, do not use /arca swap offer and do not run /arca ack: finish it with the same 24 words, with /arca rotate resume. If another device of yours or one you trust switched the key, get the new key with /arca swap offer (the device that switched runs /arca swap grant). If you do not recognise it, do not trust the notice: the epoch of an object is not authenticated, so anyone who holds the old key can forge one. To go on with the current key, run /arca ack.",
+                "If this device started making a new key and the change stopped half way, do not use /arca swap offer and do not run /arca ack: finish it with the same 24 words, with /arca rotate resume. If another device of yours or one you trust switched the key, get the new key with /arca swap offer (the device that switched runs /arca swap grant). If you do not recognise it, do not trust the notice: the epoch of an object is not authenticated, so anyone who holds the old key can forge one. In that case, to go on with the current key, run /arca ack.",
             ),
             (
                 i18n::Locale::PtBr,
                 "chave mais nova encontrada: há um aviso de chave mais nova para este cofre. O sync está parado até você decidir.",
-                "Se este dispositivo começou uma troca de chave que não terminou, não use /arca swap offer e não rode /arca ack: termine com as mesmas 24 palavras, com /arca rotate resume. Se quem trocou foi outro dispositivo seu ou de confiança, pegue a chave nova com /arca swap offer (o dispositivo que trocou roda /arca swap grant). Se você não reconhece, não confie no aviso: a época de um objeto não é autenticada, então quem tem a chave velha pode forjar uma. Para seguir com a chave atual, rode /arca ack.",
+                "Se este dispositivo começou a criar uma chave nova e a troca parou no meio, não use /arca swap offer e não rode /arca ack: termine com as mesmas 24 palavras, com /arca rotate resume. Se quem trocou foi outro dispositivo seu ou de confiança, pegue a chave nova com /arca swap offer (o dispositivo que trocou roda /arca swap grant). Se você não reconhece, não confie no aviso: a época de um objeto não é autenticada, então quem tem a chave velha pode forjar uma. Nesse caso, para seguir com a chave atual, rode /arca ack.",
             ),
         ];
         let mut wrong = Vec::new();
@@ -5646,6 +5646,31 @@ mod tests {
             }
             if lines.last().map(String::as_str) != Some(hint) {
                 wrong.push(format!("hint: {:?}", lines.last()));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// A rotation refused for a newer epoch: the person whose own earlier rotation stopped half way reads their way out first,
+    /// before the swap.
+    #[test]
+    fn a_refused_rotation_says_the_half_done_one_before_the_swap() {
+        let cases = [
+            (
+                i18n::Locale::En,
+                "this try wrote nothing, but a newer key epoch is already stored here and was not acknowledged, so a new key would hit the same wall. If an earlier rotation on this computer stopped half way with ANOTHER phrase, run /arca rotate resume and type the 24 words of that one. If another device rotated the key, run /arca to see the pending epochs and /arca swap offer to take its key. Do not acknowledge the epoch as a shortcut: the epoch of an object is not authenticated, so anyone who holds the old key can forge one; look at the pending ones first.",
+            ),
+            (
+                i18n::Locale::PtBr,
+                "esta tentativa não escreveu nada, mas uma época de chave mais nova já está guardada aqui e não foi reconhecida, então uma chave nova bateria na mesma parede. Se uma troca anterior neste computador parou no meio com OUTRA frase, rode /arca rotate resume e digite as 24 palavras daquela. Se outro dispositivo trocou a chave, rode /arca para ver as épocas pendentes e /arca swap offer para pegar a chave dele. Não reconheça a época como atalho: a época de um objeto não é autenticada, e quem tem a chave velha pode forjar uma; olhe as pendentes primeiro.",
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (locale, expected) in cases {
+            speak(locale);
+            let text = tr!("arca.rotate_newer_epoch");
+            if text != expected {
+                wrong.push(text);
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");

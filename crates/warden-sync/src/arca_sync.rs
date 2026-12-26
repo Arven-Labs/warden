@@ -2416,7 +2416,7 @@ mod tests {
     fn heads_failure_says_the_way_out_of_a_newer_key() {
         assert_eq!(
             format!("{:#}", heads_failure(EngineError::NeedsNewKey { have: 1, found: 2 })),
-            "a newer key is announced for this vault (epoch 2; this device has 1), so it cannot sync. If a key change started on this device did not finish, finish it with the same 24 words (`/arca rotate resume`; desktop: \"Resume an interrupted change…\") and do not acknowledge the epoch. If another device changed the key, replace this device's key (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed it hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you recognise neither, do not trust it: the epoch is not authenticated, so anyone with the old key can forge one."
+            "a newer key is announced for this vault (epoch 2; this device has 1), so it cannot sync. If this device started making a new key and the change stopped half way, finish it with the same 24 words (`/arca rotate resume`; desktop: \"Resume an interrupted change…\") and do not acknowledge the epoch. If another device changed the key, replace this device's key (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed it hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you recognise neither, do not trust it: the epoch is not authenticated, so anyone with the old key can forge one."
         );
     }
 
@@ -3937,7 +3937,7 @@ mod tests {
     fn a_newer_key_epoch_puts_the_resume_of_a_half_done_change_before_replacing_the_key() {
         assert_eq!(
             said(EngineError::NeedsNewKey { have: 1, found: 2 }, "merging"),
-            "merging: a newer key is announced for this vault (epoch 2; this device has 1), so this cycle did nothing. If this device started a key change that did not finish, do not replace the key and do not acknowledge the epoch: finish it with the same 24 words (`/arca rotate resume` in the CLI; \"Resume an interrupted change…\" in the desktop). If another device of yours or one you trust changed the key, replace this device's key to get the new one (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed the key hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you do not recognise it, look at the pending epochs first and only then acknowledge them: the epoch of an object is not authenticated, so anyone who holds the old key can forge one."
+            "merging: a newer key is announced for this vault (epoch 2; this device has 1), so this cycle did nothing. If this device started making a new key and the change stopped half way, do not replace the key and do not acknowledge the epoch: finish it with the same 24 words (`/arca rotate resume` in the CLI; \"Resume an interrupted change…\" in the desktop). If another device of yours or one you trust changed the key, replace this device's key to get the new one (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed the key hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you do not recognise it, look at the pending epochs first and only then acknowledge them: the epoch of an object is not authenticated, so anyone who holds the old key can forge one."
         );
     }
 
