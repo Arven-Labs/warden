@@ -10,7 +10,7 @@ Não havia como restaurar o cofre da arca só com as 24 palavras, e elas só apa
 
 1. **Primeiro, ver a frase:** `/arca phrase` na CLI, sob pedido, com aviso e confirmação. Vale para cofres novos e antigos.
 2. **Depois, restaurar** (PR 2). Sem outro aparelho não há código de ponta: a restauração **avisa e segue**.
-3. A frase só é mostrada se a chave deste aparelho é a em uso, até onde ele sabe. Recusa: sem modo arca; âncora de pareamento pendente; marca de troca ilegível ou de época posterior; manifest da época seguinte no armazenamento local; época de outro aparelho pendente; armazenamento que não se lê.
+3. A frase só é mostrada se a chave deste aparelho é a em uso, até onde ele sabe. Recusa: sem modo arca; âncora de pareamento pendente; marca de troca ilegível ou de época posterior; manifest da época seguinte no armazenamento local; época de outro aparelho pendente; armazenamento que não se lê. Também recusa quando a saída não é um terminal.
 
 Descartado: mostrar ao ligar o modo arca (não alcança quem já ligou); exigir o código de ponta na restauração (muda a cada envio, quase ninguém o teria).
 
