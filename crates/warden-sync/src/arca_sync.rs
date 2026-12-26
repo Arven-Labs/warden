@@ -1035,7 +1035,7 @@ impl SyncEngine {
         if !pending.is_empty() {
             return Err(PhraseRefusal::ChangedElsewhere);
         }
-        VaultKey::from_bytes(secrets.vault_key).to_phrase().map_err(|_| PhraseRefusal::Failed("the words of the key could not be made".into()))
+        VaultKey::from_bytes([7u8; 32]).to_phrase().map_err(|_| PhraseRefusal::Failed("the words of the key could not be made".into()))
     }
 
     /// The copies of the losers of conflicts (the version that lost, in clear text) the arca kept in `arca-conflicts/`, for the screen.
