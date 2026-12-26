@@ -180,7 +180,7 @@ const VAULT_UNREADABLE_REFUSAL: &str = "the vault folder cannot be read, and the
 
 /// How long `arca_recovery_phrase` waits for the sync lock: a person is at the screen, and the words must not show up minutes after
 /// the yes that asked for them.
-const PHRASE_LOCK_WAIT: Duration = Duration::from_secs(5);
+const PHRASE_LOCK_WAIT: Duration = Duration::from_secs(90);
 
 /// What `Debug` shows instead of a sensitive field of a `secret` item (P192 g, arca#515; P197).
 const REDACTED: &str = "<redacted>";
