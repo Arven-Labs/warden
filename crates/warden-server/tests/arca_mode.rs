@@ -28,7 +28,7 @@ use warden_sync::arca_key_swap::{head_code, run_grant_replacing, run_replace_key
 use warden_sync::arca_mode::{anchor_path_for, folder_path_for, load_mode, mode_path_for, state_path_for, store_path_for, AnchorError};
 use warden_sync::arca_pairing::{key_fingerprint, list_offers, HubAccess, PairingError, PendingOffer};
 use warden_sync::arca_pairing_flow::{Ask, PairingPrompts, Shown, Wait};
-use warden_sync::arca_rotation::{PendingRotation, Remedy, RotationFailure};
+use warden_sync::arca_rotation::{PendingRotation, Remedy, RotationError, RotationFailure};
 use warden_sync::arca_sync::{NotCleared, PendingEpoch, ORPHAN_MIN_AGE};
 use warden_sync::SyncEngine;
 
@@ -3788,11 +3788,120 @@ async fn a_swap_that_stopped_before_downloading_a_manifest_is_not_finished_by_a_
 
     assert_refused_as_a_stopped_swap(resume(&g.b, &g.a_phrase, 9).await);
     assert_eq!(disk_of(&g.b), before, "nothing was written");
+    assert!(swap_marker(&g.b).is_file(), "the swap keeps its mark until it finishes");
 
     for (path, bytes) in blobs {
         std::fs::write(path, bytes).unwrap();
     }
     g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 10).await.expect("the way out the text offers works");
+    assert!(!swap_marker(&g.b).exists(), "a swap that finished leaves no mark");
+}
+
+/// The file a swap leaves next to the manifest while it is not finished: the id of the manifest the person confirmed, a newline,
+/// and its sealed bytes.
+fn swap_marker(device: &Device) -> PathBuf {
+    device.manifest.with_file_name("arca_swap_pending")
+}
+
+async fn plant_swap_marker(device: &Device, hub: &HubStore, id: ObjectId) {
+    let mut content = format!("{id}\n").into_bytes();
+    content.extend(hub.get(&id).await.unwrap().expect("premise: the hub holds it"));
+    std::fs::write(swap_marker(device), content).unwrap();
+}
+
+/// A key change of this device that stops after the manifest of the new epoch is out and before the key is saved. Returns its words.
+async fn own_change_stopped_half_way(device: &Device, now_ms: u64) -> String {
+    let rotation = PendingRotation::generate().unwrap();
+    let phrase = rotation.phrase().unwrap();
+    let words: Vec<&str> = phrase.words().collect();
+    let typed: Vec<&str> = rotation.positions().iter().map(|position| words[position - 1]).collect();
+    let shown = words.join(" ");
+    let blocker = device.manifest.with_file_name("sync_secrets.tmp");
+    std::fs::create_dir(&blocker).unwrap();
+    let stopped = rotation.confirm(&typed, true, &device.engine, now_ms).await;
+    assert!(matches!(stopped, Err(RotationError::Failed(_))), "premise: the change stopped half way: {stopped:?}");
+    std::fs::remove_dir(blocker).unwrap();
+    shown
+}
+
+#[tokio::test]
+async fn the_mark_of_another_key_does_not_stop_the_resume_of_a_change_of_this_device() {
+    let hub = hub().await;
+    let (a, _) = synced_device(&hub, "resume-other-mark").await;
+    let epoch = secrets_of(&a).key_epoch;
+    let shown = own_change_stopped_half_way(&a, 5).await;
+    // Planted: a manifest of the SAME next epoch, sealed by an unrelated key.
+    let other = rotate_elsewhere(&hub, "resume-other-mark-s", [5u8; 32], [6u8; 32]).await;
+    plant_swap_marker(&a, &hub.store("dev-resume-other-mark-reader"), other).await;
+
+    resume(&a, &shown, 6).await.expect("the words do not open the manifest of the mark");
+
+    assert_eq!(secrets_of(&a).key_epoch, epoch + 1, "the change was finished");
+}
+
+#[tokio::test]
+async fn a_mark_left_by_a_swap_that_finished_does_not_stop_a_later_change() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "resume-old-mark").await;
+    let head = g.a.engine.arca_head_id().await.unwrap();
+    // Planted: the removal of the mark failed after the swap.
+    plant_swap_marker(&g.b, &g.b_store, head).await;
+    let shown = own_change_stopped_half_way(&g.b, 20).await;
+
+    resume(&g.b, &shown, 21).await.expect("the mark is of a key already in use, not of these words");
+
+    assert_eq!(secrets_of(&g.b).key_epoch, 2);
+}
+
+#[tokio::test]
+async fn a_damaged_mark_refuses_a_typed_resume_and_is_not_read_for_a_new_change() {
+    let hub = hub().await;
+    let (a, _) = synced_device(&hub, "damaged-mark").await;
+    let shown = own_change_stopped_half_way(&a, 5).await;
+    let other = rotate_elsewhere(&hub, "damaged-mark-s", [5u8; 32], [6u8; 32]).await;
+    // Pure junk, and a good id over bytes that are not its own.
+    for content in [b"junk".to_vec(), format!("{other}\nnot the manifest of this id").into_bytes()] {
+        std::fs::write(swap_marker(&a), &content).unwrap();
+        let before = disk_of(&a);
+        let failure = resume(&a, &shown, 6).await.expect_err("a mark that cannot be checked refuses");
+        assert_eq!(failure.remedy, Some(Remedy::NeedsRepair), "{failure:?}");
+        assert!(failure.cause().contains("arca_swap_pending"), "the file is named: {failure:?}");
+        assert_eq!(disk_of(&a), before, "nothing was written");
+    }
+
+    let (b, _) = synced_device(&hub, "damaged-mark-new-change").await;
+    std::fs::write(swap_marker(&b), b"junk").unwrap();
+    rotate(&b, 7).await.expect("a change whose phrase was generated here does not read the mark");
+}
+
+#[tokio::test]
+async fn a_swap_that_cannot_leave_its_mark_erases_nothing() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-no-mark").await;
+    let (key, epoch, seed) = handed_over(&g.a).await;
+    std::fs::create_dir(swap_marker(&g.b)).unwrap();
+    let before = disk_of(&g.b);
+
+    let result = g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 8).await;
+
+    assert!(matches!(result, Err(KeySwapError::Failed(_))), "{result:?}");
+    assert_eq!(disk_of(&g.b), before);
+}
+
+#[tokio::test]
+async fn a_swap_that_stopped_saving_the_key_keeps_its_mark() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-no-save").await;
+    let (key, epoch, seed) = handed_over(&g.a).await;
+    std::fs::create_dir(g.b.manifest.with_file_name("sync_secrets.tmp")).unwrap();
+
+    let stopped = g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 8).await;
+    assert!(matches!(stopped, Err(KeySwapError::Failed(_))), "premise: {stopped:?}");
+    std::fs::remove_dir(g.b.manifest.with_file_name("sync_secrets.tmp")).unwrap();
+    assert_eq!(secrets_of(&g.b).key_epoch, 0, "premise: the key was not saved");
+
+    assert_refused_as_a_stopped_swap(resume(&g.b, &g.a_phrase, 9).await);
+    assert!(swap_marker(&g.b).is_file());
 }
 
 #[tokio::test]
