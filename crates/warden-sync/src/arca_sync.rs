@@ -2162,6 +2162,9 @@ fn heads_failure(error: EngineError) -> anyhow::Error {
 /// this error, and there the arca's text is true (the person can remove files). It matches the arca's text at the pinned `rev`: the
 /// test makes the error with the arca's own `validate`, so a bump that changes the text breaks it.
 fn merge_failure(error: EngineError) -> anyhow::Error {
+    if matches!(error, EngineError::NeedsNewKey { .. }) {
+        return heads_failure(error);
+    }
     let error = match error {
         EngineError::Object(arca_core::Error::InvalidManifest("too many files")) => EngineError::Object(arca_core::Error::MergedManifestTooLarge),
         other => other,
