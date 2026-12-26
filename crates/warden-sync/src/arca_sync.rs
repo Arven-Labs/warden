@@ -1856,7 +1856,7 @@ async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote:
     let mut rounds = 1;
     let mut copied = report.copied;
     let mut forged = report.forged.clone();
-    while (report.byte_limit_reached || report.object_limit_reached) && report.copied > 0 && !holds_the_manifests_back(&report) && rounds < max_rounds {
+    while report.byte_limit_reached && report.copied > 0 && !holds_the_manifests_back(&report) && rounds < max_rounds {
         report = engine.pull(remote).await?;
         rounds += 1;
         copied += report.copied;
