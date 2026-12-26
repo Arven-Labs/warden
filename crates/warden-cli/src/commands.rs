@@ -105,6 +105,7 @@ pub enum Command {
     ArcaRotate,
     /// `/arca rotate resume` — finishes a rotation that stopped half way: the same 24 words are typed again, no new key is made.
     ArcaRotateResume,
+    /// `/arca phrase` — the 24 words of the vault key, on request (warden ADR 0007).
     ArcaPhrase,
     /// `/arca pair offer` — on the new device: offers itself to the hub and waits for the key (arca ADR 0016).
     ArcaPairOffer,
@@ -565,12 +566,16 @@ mod tests {
     }
 
     #[test]
-    fn arca_pair_subcommands_parse_and_take_no_arguments() {
-        assert!(matches!(assert_recognized("/arca pair offer"), Command::ArcaPairOffer));
+    fn arca_phrase_parses_and_words_typed_after_it_stay_out_of_the_history() {
         assert!(matches!(assert_recognized("/arca phrase"), Command::ArcaPhrase));
         assert!(matches!(parse_command("/arca phrase now"), ParseOutcome::Unrecognized(_)));
         let words = format!("/arca phrase {}", "legal ".repeat(24));
         assert!(may_hold_a_phrase(&words), "a phrase typed after the command stays out of the history");
+    }
+
+    #[test]
+    fn arca_pair_subcommands_parse_and_take_no_arguments() {
+        assert!(matches!(assert_recognized("/arca pair offer"), Command::ArcaPairOffer));
         assert!(matches!(assert_recognized("/arca pair grant"), Command::ArcaPairGrant));
         // The hub address and the token are asked for in the terminal, never taken from the line (it would stay in the history).
         for line in ["/arca pair", "/arca pair offer https://hub", "/arca pair grant token123", "/arca pair other"] {

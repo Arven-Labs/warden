@@ -1000,8 +1000,9 @@ impl SyncEngine {
 
     /// The 24 words of the key this device uses (warden ADR 0007, P225), refused when they are not, or may not be, the key in use.
     ///
-    /// Under the sync lock, held once for the checks and for reading the key, so no rotation or swap runs between them. It reads only:
-    /// it does not create the vault or the logins folder. **What it cannot see:** a change made on another device that no cycle has
+    /// Under the sync lock, held once for the checks and for reading the key, so no rotation or swap runs between them. It changes no
+    /// key, state or vault file and creates neither the vault nor the logins folder (the lock file and the store folders can be
+    /// created, and the permissions of the secrets file tightened). **What it cannot see:** a change made on another device that no cycle has
     /// brought the news of, and an epoch of another device that the person acknowledged (this device's key is then the one in use
     /// here).
     pub async fn arca_recovery_phrase(&self) -> Result<RecoveryPhrase, PhraseRefusal> {
@@ -1023,9 +1024,9 @@ impl SyncEngine {
             Ok(Some(Ok(_))) => return Err(PhraseRefusal::ChangedElsewhere),
             Ok(Some(Err(_))) | Err(_) => return Err(PhraseRefusal::MarkUnreadable(mark)),
         }
-        // A rotation of this device that published the new epoch and did not save the key, acknowledged or not. A store that cannot
-        // be read refuses too.
-        if !no_manifest_of_the_next_epoch(store_path_for(&self.manifest_path), secrets.key_epoch).await {
+        // A change that published the new epoch and did not save the key (a rotation of this device, or a swap that left no mark),
+        // acknowledged or not. A store that cannot be read refuses with its own cause: it is not a key change.
+        if manifest_of_the_next_epoch(store_path_for(&self.manifest_path), secrets.key_epoch).await.map_err(failed)? {
             return Err(PhraseRefusal::ChangeUnfinished);
         }
         let (engine, _roots) = self.arca_engine_open(secrets.clone(), false, false).map_err(failed)?;
@@ -2382,17 +2383,21 @@ fn a_stop_that_published_nothing_is_a_refusal(failure: crate::arca_rotation::Rot
 /// Any doubt answers `false` (a manifest that cannot be listed, read or decoded, no next epoch to publish): `false` makes the error a
 /// stop (`Failed`: resume with the same 24 words), the reading that cannot make anyone throw away a key that was already published.
 async fn no_manifest_of_the_next_epoch(store_path: std::path::PathBuf, current_epoch: u32) -> bool {
-    let Some(next_epoch) = current_epoch.checked_add(1) else { return false };
-    let Ok(store) = DiskStore::open(store_path) else { return false };
-    let Ok(ids) = store.list(ObjectKind::Manifest).await else { return false };
-    for id in ids {
-        let Ok(Some(bytes)) = store.get(&id).await else { return false };
-        let Ok((header, _)) = arca_core::envelope::Header::decode(&bytes) else { return false };
+    matches!(manifest_of_the_next_epoch(store_path, current_epoch).await, Ok(false))
+}
+
+/// Whether the store holds a manifest of the epoch after `current_epoch`; an error when it cannot be told.
+async fn manifest_of_the_next_epoch(store_path: std::path::PathBuf, current_epoch: u32) -> anyhow::Result<bool> {
+    let next_epoch = current_epoch.checked_add(1).context("there is no key epoch after this one")?;
+    let store = DiskStore::open(store_path)?;
+    for id in store.list(ObjectKind::Manifest).await? {
+        let bytes = store.get(&id).await?.context("a listed manifest is not in the local store")?;
+        let (header, _) = arca_core::envelope::Header::decode(&bytes).map_err(|_| anyhow::anyhow!("a manifest in the local store is damaged"))?;
         if header.key_epoch == next_epoch {
-            return false;
+            return Ok(true);
         }
     }
-    true
+    Ok(false)
 }
 
 /// The refusal of a first attempt whose folder of `class` has no file the snapshot would list while the head lists `had` entries of
