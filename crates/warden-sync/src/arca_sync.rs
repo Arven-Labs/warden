@@ -763,7 +763,7 @@ impl SyncEngine {
         // First the mark (P220 9b): from the wipe on, a manifest of the new epoch may be in the store, and `rotate resume` with the
         // other device's words would save its key without the head code. A swap that cannot leave the mark erases nothing.
         let mark = swap_mark_path_for(&self.manifest_path);
-        save_swap_mark(&mark, &seed, &sealed).map_err(failed)?;
+        save_swap_mark(&mark.with_extension("off"), &seed, &sealed).map_err(failed)?;
         let new = crate::manifest::SyncSecrets { vault_key, key_epoch, ..old };
         let state_path = state_path_for(&self.manifest_path);
         remove_if_there(&store_path_for(&self.manifest_path), true).map_err(failed)?;
