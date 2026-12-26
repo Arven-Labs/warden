@@ -3869,7 +3869,9 @@ async fn a_damaged_mark_refuses_a_typed_resume_and_is_not_read_for_a_new_change(
         assert_eq!(disk_of(&a), before, "nothing was written");
     }
 
-    let (b, _) = synced_device(&hub, "damaged-mark-new-change").await;
+    // Another hub: on this one the manifest of epoch 1 above would stop its first cycle.
+    let other_hub = self::hub().await;
+    let (b, _) = synced_device(&other_hub, "damaged-mark-new-change").await;
     std::fs::write(swap_marker(&b), b"junk").unwrap();
     rotate(&b, 7).await.expect("a change whose phrase was generated here does not read the mark");
 }
