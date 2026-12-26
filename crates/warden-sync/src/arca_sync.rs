@@ -1750,11 +1750,11 @@ fn remove_if_there(path: &Path, dir: bool) -> anyhow::Result<()> {
     }
 }
 
-/// `Ok` from a replication with `manifests_withheld` or `byte_limit_reached` is not a success (arca-core `ReplicateReport`): the
+/// `Ok` from a replication with `manifests_withheld`, `byte_limit_reached` or `object_limit_reached` is not a success (arca-core `ReplicateReport`): the
 /// round is incomplete. A manifest the source listed and did not hand over (arca#405) is in `missing` with no flag and also fails the
 /// round (limit: a source that lists and never serves it fails every time, and only whoever runs the hub fixes that; the sync cycle
 /// keeps that error for after the merge and the push, `deferred_incompleteness`). The manifests are held back when a blob could not be read, and also when the round hit the arca's byte
-/// limit, and the limit is said first because it is what the arca asks the caller to go on from (an object counted as `unreadable`
+/// or object limit, and the limit is said first because it is what the arca asks the caller to go on from (an object counted as `unreadable`
 /// can even be a manifest, which holds nothing back). Whether repeating goes on from where it stopped depends on the caller:
 /// `resumes` is true when the local copy is kept between tries (the sync cycle, every few minutes, while the app is open and the
 /// hub answers), false in the key change, which wipes the copy before the pull: it already repeated the pull by itself
@@ -1762,7 +1762,7 @@ fn remove_if_there(path: &Path, dir: bool) -> anyhow::Result<()> {
 /// (`MAX_SWAP_PULL_ROUNDS`), a round copied nothing, or objects are damaged), and repeating the whole swap starts from nothing again.
 /// The cycle pulls with `pull_to_the_end` too (P218), so for it the same three reasons hold, and the next cycle goes on.
 fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyhow::Result<()> {
-    if !report.manifests_withheld && !report.byte_limit_reached {
+    if !report.manifests_withheld && !report.byte_limit_reached && !report.object_limit_reached {
         // A manifest the source listed and did not hand over (arca#405) is in `missing` with no flag: it holds nothing back, so the
         // round does not look incomplete by itself, but it is one: the key change would turn the key without seeing it, and the sync
         // cycle goes on without it and says so at its end. The cause is not known here: a race between the list and the read, or a source that
@@ -1778,20 +1778,23 @@ fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyho
     // with it alone, repeating does copy more.
     let missing = report.missing.iter().filter(|id| id.kind == ObjectKind::Blob).count();
     let (corrupt, unreadable) = (report.corrupt.len(), report.unreadable.len());
-    if report.byte_limit_reached {
+    if report.byte_limit_reached || report.object_limit_reached {
         // A damaged object stays damaged: with one, repeating may never complete. It may also copy nothing more: a corrupt blob larger than
-        // the limit (or corrupt blobs that add up to more) ends every round at the same place (arca#392; the test
+        // the byte limit (or corrupt blobs that add up to more) ends every round at the same place (arca#392; the test
         // `a_corrupt_blob_over_the_limit_...`). A missing object, an unreadable one and a corrupt manifest do not end the round. In the key change the limit may
         // come from the read budget of the classification (which only runs with a damaged blob), not from the size of the hub.
+        // With both limits the byte one is named.
+        let limit = if report.byte_limit_reached { "byte" } else { "object" };
         let damaged = corrupt + missing + unreadable > 0;
         let then = match (damaged, resumes) {
-            (true, true) => "repeating it may copy nothing more (a corrupt blob larger than the round's limit ends every round at the same place), and the damaged objects counted next may keep holding the manifests back",
+            (true, true) if report.byte_limit_reached => "repeating it may copy nothing more (a corrupt blob larger than the round's limit ends every round at the same place), and the damaged objects counted next may keep holding the manifests back",
+            (true, true) => "repeating it may copy nothing more, and the damaged objects counted next may keep holding the manifests back",
             (true, false) => "the local copy is rebuilt from nothing every time, and the damaged objects counted next may hold the manifests back",
             (false, true) => "nothing was lost, and repeating it goes on from where it stopped (a sync cycle repeats it by itself)",
             (false, false) => "the local copy is rebuilt from nothing every time, so repeating it does not go on from where it stopped: the hub holds more than this key change can copy",
         };
         let also = if damaged { format!(" (found: {corrupt} corrupt, {missing} missing and {unreadable} unreadable objects)") } else { String::new() };
-        anyhow::bail!("the {what} stopped at the arca's per-round byte limit before it was complete: {then}{also}");
+        anyhow::bail!("the {what} stopped at the arca's per-round {limit} limit before it was complete: {then}{also}");
     }
     anyhow::bail!("the {what} was incomplete: {corrupt} corrupt, {missing} missing and {unreadable} unreadable objects held the manifests back");
 }
@@ -1808,17 +1811,18 @@ const HISTORY_DAMAGED: &str = "manifests on the hub are damaged or could not be 
 fn deferred_incompleteness(pulled: &ReplicateReport) -> anyhow::Result<Option<anyhow::Error>> {
     match ensure_complete(pulled, "pull", true) {
         Ok(()) => Ok(None),
-        Err(error) if !pulled.manifests_withheld && !pulled.byte_limit_reached => Ok(Some(error)),
+        Err(error) if !pulled.manifests_withheld && !pulled.byte_limit_reached && !pulled.object_limit_reached => Ok(Some(error)),
         Err(error) => Err(error),
     }
 }
 
 /// The most rounds the cycle pulls, the same bound as the key change. What it costs here: all of them run under the `sync_lock`, so
-/// on a very big or a hostile hub one cycle can copy up to about 64 GiB and keep other commands waiting until they give up. Before,
+/// on a very big or a hostile hub one cycle can copy up to about 64 GiB (or 6.4 million objects) and keep other commands waiting until they give up. Before,
 /// a cycle copied about 1 GiB and the next one went on; the disk it ends up filling is the same, since the replica is kept.
 const MAX_PULL_ROUNDS: usize = MAX_SWAP_PULL_ROUNDS;
 
-/// The most rounds the key change pulls (64 GiB at the arca's default limit of 1 GiB a round). A guess, not measured: without a bound a
+/// The most rounds the key change pulls (64 GiB at the arca's default limit of 1 GiB a round, or 6.4 million objects at its limit of
+/// 100 000 a round). A guess, not measured: without a bound a
 /// hub that lists blobs without end would keep an interactive call running and fill the disk.
 ///
 /// What it costs: the worst case of the key change goes from about 1 GiB to about 64 GiB of disk (objects read and thrown away, like
@@ -1827,12 +1831,12 @@ const MAX_PULL_ROUNDS: usize = MAX_SWAP_PULL_ROUNDS;
 /// round N throws away what the earlier rounds copied: the swap starts by wiping the copy, so it cannot be resumed.
 const MAX_SWAP_PULL_ROUNDS: usize = 64;
 
-/// Pulls again on the same `Engine` while the round stopped at the arca's byte limit and still copied something, at most
+/// Pulls again on the same `Engine` while the round stopped at the arca's byte or object limit and still copied something, at most
 /// `max_rounds` rounds (and always the first one), and returns the report of the last one (the caller still runs `ensure_complete`
 /// on it). The arca documents that repeating the `pull` on the same `Engine` goes on from where the round stopped: it writes only
 /// what the destination lacks.
 ///
-/// It stops without going on when a round copied nothing: `byte_limit_reached` with `copied == 0` is not a size problem that one more
+/// It stops without going on when a round copied nothing: a limit with `copied == 0` is not a size problem that one more
 /// round cures (the limit is below the next object, or the round was spent classifying epochs because a blob is damaged), and
 /// repeating would only burn rounds. It also stops when a round found a missing or a corrupt BLOB (the hub lists a blob and
 /// does not have it, or hands out bytes that do not match its id): either holds every manifest back, so the swap cannot finish and
@@ -1852,7 +1856,7 @@ async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote:
     let mut rounds = 1;
     let mut copied = report.copied;
     let mut forged = report.forged.clone();
-    while report.byte_limit_reached && report.copied > 0 && !holds_the_manifests_back(&report) && rounds < max_rounds {
+    while (report.byte_limit_reached || report.object_limit_reached) && report.copied > 0 && !holds_the_manifests_back(&report) && rounds < max_rounds {
         report = engine.pull(remote).await?;
         rounds += 1;
         copied += report.copied;
