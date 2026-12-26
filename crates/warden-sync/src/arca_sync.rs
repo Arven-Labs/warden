@@ -806,7 +806,6 @@ impl SyncEngine {
         // failure here is not one: an anchor of the old key is removed by the next cycle. A mark left behind is of a key that is
         // now in use: no later change can type its words at a new epoch.
         let _ = remove_if_there(&anchor_path_for(&self.manifest_path), false);
-        let _ = remove_if_there(&mark, false);
         Ok(())
     }
 
