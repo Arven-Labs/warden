@@ -29,7 +29,7 @@ use warden_sync::arca_mode::{anchor_path_for, folder_path_for, load_mode, mode_p
 use warden_sync::arca_pairing::{key_fingerprint, list_offers, HubAccess, PairingError, PendingOffer};
 use warden_sync::arca_pairing_flow::{Ask, PairingPrompts, Shown, Wait};
 use warden_sync::arca_rotation::{PendingRotation, Remedy, RotationError, RotationFailure};
-use warden_sync::arca_sync::{NotCleared, PendingEpoch, ORPHAN_MIN_AGE};
+use warden_sync::arca_sync::{NotCleared, PendingEpoch, PhraseRefusal, ORPHAN_MIN_AGE};
 use warden_sync::SyncEngine;
 
 struct Hub {
@@ -3927,6 +3927,116 @@ async fn a_swap_that_stopped_on_a_gap_in_the_history_is_not_finished_by_a_resume
 
     assert_refused_as_a_stopped_swap(resume(&g.b, &g.a_phrase, 21).await);
     assert_eq!(disk_of(&g.b), before, "nothing was written");
+}
+
+// ---- the 24 words of the key in use, on request (P225, warden ADR 0007) ----
+
+async fn words_of(device: &Device) -> Result<String, PhraseRefusal> {
+    device.engine.arca_recovery_phrase().await.map(|phrase| phrase.words().collect::<Vec<_>>().join(" "))
+}
+
+fn words_of_the_saved_key(device: &Device) -> String {
+    VaultKey::from_bytes(secrets_of(device).vault_key).to_phrase().unwrap().words().collect::<Vec<_>>().join(" ")
+}
+
+#[tokio::test]
+async fn a_vault_that_never_changed_its_key_gives_the_words_of_the_saved_key_and_writes_nothing() {
+    let hub = hub().await;
+    let (a, _) = synced_device(&hub, "phrase-first").await;
+    let before = disk_of(&a);
+
+    assert_eq!(words_of(&a).await, Ok(words_of_the_saved_key(&a)));
+
+    assert_eq!(disk_of(&a), before);
+}
+
+#[tokio::test]
+async fn asking_for_the_words_does_not_create_the_vault_folder_again() {
+    let hub = hub().await;
+    let (a, _) = synced_device(&hub, "phrase-no-folder").await;
+    std::fs::remove_dir_all(&a.vault).unwrap();
+
+    assert_eq!(words_of(&a).await, Ok(words_of_the_saved_key(&a)));
+
+    assert!(!a.vault.exists(), "the command only reads");
+}
+
+#[tokio::test]
+async fn after_a_key_change_the_words_are_those_of_the_new_key() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "phrase-new-key").await;
+    assert_eq!(words_of(&g.a).await, Ok(g.a_phrase.clone()));
+}
+
+#[tokio::test]
+async fn a_vault_without_the_arca_mode_gives_no_words() {
+    let (a, _) = first_device("phrase-mode-off");
+    assert_eq!(words_of(&a).await, Err(PhraseRefusal::NotInArcaMode));
+}
+
+#[tokio::test]
+async fn a_device_whose_pairing_head_has_not_arrived_gives_no_words() {
+    let hub = hub().await;
+    let (a, _) = synced_device(&hub, "phrase-anchor").await;
+    anchor_at(&a, 0, &a.engine.arca_head_id().await.unwrap());
+    assert_eq!(words_of(&a).await, Err(PhraseRefusal::PairingPending));
+}
+
+#[tokio::test]
+async fn a_key_another_device_changed_is_not_shown() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "phrase-elsewhere").await;
+    assert_eq!(words_of(&g.b).await, Err(PhraseRefusal::ChangedElsewhere));
+}
+
+#[tokio::test]
+async fn a_swap_between_devices_that_stopped_shows_no_words() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "phrase-stopped-swap").await;
+    let (key, epoch, seed) = handed_over(&g.a).await;
+    let blocker = g.b.manifest.with_file_name("sync_secrets.tmp");
+    std::fs::create_dir(&blocker).unwrap();
+    g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 8).await.expect_err("premise: the swap stopped saving the key");
+    std::fs::remove_dir(blocker).unwrap();
+    assert!(swap_marker(&g.b).exists(), "premise: the mark is there");
+
+    assert_eq!(words_of(&g.b).await, Err(PhraseRefusal::ChangedElsewhere));
+}
+
+#[tokio::test]
+async fn a_key_change_of_this_device_that_stopped_shows_no_words_even_once_acknowledged() {
+    let hub = hub().await;
+    let (a, _) = synced_device(&hub, "phrase-own-change").await;
+    own_change_stopped_half_way(&a, 5).await;
+    assert_eq!(words_of(&a).await, Err(PhraseRefusal::ChangeUnfinished));
+
+    let pending = a.engine.arca_pending_epochs().await.unwrap();
+    assert!(!pending.is_empty(), "premise: the new epoch is pending");
+    a.engine.arca_acknowledge_epochs(&pending).await.unwrap();
+
+    assert_eq!(words_of(&a).await, Err(PhraseRefusal::ChangeUnfinished));
+}
+
+#[tokio::test]
+async fn a_mark_left_by_a_swap_that_finished_does_not_hide_the_words_even_after_another_change() {
+    let hub = hub().await;
+    let g = swapped_group(&hub, "phrase-old-mark").await;
+    let head = g.a.engine.arca_head_id().await.unwrap();
+    // Planted: the removal of the mark failed after the swap.
+    plant_swap_marker(&g.b, &g.b_store, head).await;
+    assert_eq!(words_of(&g.b).await, Ok(words_of_the_saved_key(&g.b)));
+
+    rotate(&g.b, 20).await.unwrap();
+
+    assert_eq!(words_of(&g.b).await, Ok(words_of_the_saved_key(&g.b)));
+}
+
+#[tokio::test]
+async fn a_damaged_mark_shows_no_words() {
+    let hub = hub().await;
+    let (a, _) = synced_device(&hub, "phrase-damaged-mark").await;
+    std::fs::write(swap_marker(&a), "junk").unwrap();
+    assert_eq!(words_of(&a).await, Err(PhraseRefusal::MarkUnreadable(swap_marker(&a))));
 }
 
 // ---- the ordinary cycle and a manifest without its parents (P218) ----

@@ -22,6 +22,7 @@ use arca_core::kept::KeptOriginal;
 use arca_core::losers::{ClearReport, LoserCopy, Skip};
 use arca_core::manifest::{FileEntry, Hash32, Manifest};
 use arca_core::object::{ObjectId, ObjectKind};
+pub use arca_core::recovery::RecoveryPhrase;
 use arca_core::state::DeviceState;
 use arca_core::store::{verified_get, BlobStore, StoreError};
 // What a caller needs to name the hub it syncs with, and the class it may let be emptied, so it does not need `arca-core` of its own.
@@ -179,6 +180,22 @@ const VAULT_UNREADABLE_REFUSAL: &str = "the vault folder cannot be read, and the
 
 /// What `Debug` shows instead of a sensitive field of a `secret` item (P192 g, arca#515; P197).
 const REDACTED: &str = "<redacted>";
+
+/// Why `SyncEngine::arca_recovery_phrase` did not hand out the words (warden ADR 0007). Each screen says it in its own words;
+/// none of these carries a word of a key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhraseRefusal {
+    NotInArcaMode,
+    /// A pairing whose head was not received yet: the key may already be old.
+    PairingPending,
+    /// The mark of a key swap (at this path) cannot be read or checked.
+    MarkUnreadable(std::path::PathBuf),
+    /// Another device seems to have changed the key.
+    ChangedElsewhere,
+    /// A key change of this device did not finish.
+    ChangeUnfinished,
+    Failed(String),
+}
 
 /// A file of the logins folder that the snapshot left out, and why (the arca's own reason text). The `Debug` hides `path`
 /// (a login's file name or folder; P197) and keeps the reason.
@@ -975,6 +992,11 @@ impl SyncEngine {
         };
         let (engine, _roots) = self.arca_engine(mode.secret_accepted, false)?;
         engine.acknowledge_foreign(seen).await.map_err(|e| engine_failure(e, "acknowledging the newer key epochs"))
+    }
+
+    /// The 24 words of the key this device uses (warden ADR 0007, P225), refused when they are not, or may not be, the key in use.
+    pub async fn arca_recovery_phrase(&self) -> Result<RecoveryPhrase, PhraseRefusal> {
+        Err(PhraseRefusal::Failed("not done yet".into()))
     }
 
     /// The copies of the losers of conflicts (the version that lost, in clear text) the arca kept in `arca-conflicts/`, for the screen.

@@ -105,6 +105,7 @@ pub enum Command {
     ArcaRotate,
     /// `/arca rotate resume` — finishes a rotation that stopped half way: the same 24 words are typed again, no new key is made.
     ArcaRotateResume,
+    ArcaPhrase,
     /// `/arca pair offer` — on the new device: offers itself to the hub and waits for the key (arca ADR 0016).
     ArcaPairOffer,
     /// `/arca pair grant` — on the device that has the key: hands it to a waiting offer.
@@ -214,6 +215,7 @@ pub fn parse_command(input: &str) -> ParseOutcome {
         ("arca", ["swap", "offer"]) => Command::ArcaSwapOffer,
         ("arca", ["rotate"]) => Command::ArcaRotate,
         ("arca", ["rotate", "resume"]) => Command::ArcaRotateResume,
+        ("arca", ["phrase"]) => Command::ArcaPhrase,
         ("arca", ["pair", "offer"]) => Command::ArcaPairOffer,
         ("arca", ["pair", "grant"]) => Command::ArcaPairGrant,
         _ => return ParseOutcome::Unrecognized(trimmed.to_string()),
@@ -341,7 +343,7 @@ const AGENTS_SUBCOMMANDS: &[&str] = &["use", "tree", "create", "edit", "remove"]
 const SKILLS_SUBCOMMANDS: &[&str] = &["show", "create", "edit", "remove", "path", "file", "attach", "detach"];
 const SSH_SUBCOMMANDS: &[&str] = &["add", "edit", "remove", "on", "off", "test"];
 const SYNC_SUBCOMMANDS: &[&str] = &["push", "pull", "pair", "git"];
-const ARCA_SUBCOMMANDS: &[&str] = &["on", "sync", "ack", "swap", "rotate", "pair"];
+const ARCA_SUBCOMMANDS: &[&str] = &["on", "sync", "ack", "swap", "rotate", "phrase", "pair"];
 
 /// Parses the word currently being typed (the last whitespace-separated token) out of a
 /// `/`-prefixed `input`, along with its candidate completions from the fixed part of the grammar
@@ -565,6 +567,10 @@ mod tests {
     #[test]
     fn arca_pair_subcommands_parse_and_take_no_arguments() {
         assert!(matches!(assert_recognized("/arca pair offer"), Command::ArcaPairOffer));
+        assert!(matches!(assert_recognized("/arca phrase"), Command::ArcaPhrase));
+        assert!(matches!(parse_command("/arca phrase now"), ParseOutcome::Unrecognized(_)));
+        let words = format!("/arca phrase {}", "legal ".repeat(24));
+        assert!(may_hold_a_phrase(&words), "a phrase typed after the command stays out of the history");
         assert!(matches!(assert_recognized("/arca pair grant"), Command::ArcaPairGrant));
         // The hub address and the token are asked for in the terminal, never taken from the line (it would stay in the history).
         for line in ["/arca pair", "/arca pair offer https://hub", "/arca pair grant token123", "/arca pair other"] {

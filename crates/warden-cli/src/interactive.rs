@@ -78,7 +78,7 @@ use warden_bootstrap::remote_identities::RemoteIdentity;
 use warden_bootstrap::saved_hubs::SavedHub;
 use warden_sync::arca_mode::ArcaMode;
 use warden_sync::arca_pairing::{HubAccess, PendingOffer};
-use warden_sync::arca_sync::{is_auth_rejected, ArcaSyncReport, PendingEpoch};
+use warden_sync::arca_sync::{is_auth_rejected, ArcaSyncReport, PendingEpoch, PhraseRefusal, RecoveryPhrase};
 use warden_sync::arca_key_swap::{run_grant_replacing, run_replace_key, KeySwapError};
 use warden_sync::arca_pairing_flow::{run_grant, run_offer, Ask, FlowError, PairingPrompts, Shown, Wait};
 use warden_sync::arca_rotation::{PendingRotation, Remedy, RotationError};
@@ -1744,6 +1744,7 @@ async fn cmd_help(terminal: &mut CliTerminal) -> anyhow::Result<()> {
         ("/arca swap offer", "help.arca_swap_offer"),
         ("/arca rotate", "help.arca_rotate"),
         ("/arca rotate resume", "help.arca_rotate_resume"),
+        ("/arca phrase", "help.arca_phrase"),
         ("/arca pair offer", "help.arca_pair_offer"),
         ("/arca pair grant", "help.arca_pair_grant"),
     ]
@@ -4493,6 +4494,27 @@ async fn cmd_arca_rotate_resume(terminal: &mut CliTerminal, session: &CliSession
     finish_arca_rotate(terminal, &engine, outcome, true).await
 }
 
+/// What `/arca phrase` came to before anything is drawn.
+#[allow(dead_code)]
+enum PhraseAsk {
+    /// The output is not a terminal: the words would be written somewhere else.
+    NotATerminal,
+    Refused(PhraseRefusal),
+    Declined,
+    Confirmed(RecoveryPhrase),
+}
+
+/// The checks and the question of `/arca phrase`, apart from the screen so it is tested without one.
+async fn arca_phrase_run(_engine: &warden_sync::SyncEngine, _asker: &mut impl FieldAsker, _stdout_is_terminal: bool) -> anyhow::Result<PhraseAsk> {
+    Ok(PhraseAsk::Declined)
+}
+
+/// `/arca phrase` — the 24 words of the vault key, on request (warden ADR 0007).
+async fn cmd_arca_phrase(terminal: &mut CliTerminal, session: &CliSession) -> anyhow::Result<()> {
+    let engine = make_sync_engine(session)?;
+    arca_phrase_run(&engine, &mut TerminalAsker { terminal }, true).await.map(|_| ())
+}
+
 /// How long the new device waits for a grant: the same 10 minutes an offer lives on the hub.
 const ARCA_OFFER_TIMEOUT: Duration = Duration::from_secs(600);
 const ARCA_OFFER_POLL: Duration = Duration::from_secs(2);
@@ -4660,6 +4682,7 @@ async fn handle_command(command: Command, terminal: &mut CliTerminal, session: &
         Command::ArcaSwapOffer => cmd_arca_swap_offer(terminal, session).await,
         Command::ArcaRotate => cmd_arca_rotate(terminal, session).await,
         Command::ArcaRotateResume => cmd_arca_rotate_resume(terminal, session).await,
+        Command::ArcaPhrase => cmd_arca_phrase(terminal, session).await,
         Command::ArcaPairOffer => cmd_arca_pair_offer(terminal, session).await,
         Command::ArcaPairGrant => cmd_arca_pair_grant(terminal, session).await,
         Command::SyncGitPush => cmd_sync_git_push(terminal, session).await,
@@ -7815,6 +7838,65 @@ mod tests {
 
     fn arca_is_on(device: &Device) -> bool {
         device.engine.arca_mode().unwrap().is_some()
+    }
+
+    async fn device_with_the_arca_on(name: &str) -> Device {
+        let device = arca_device(name, true, false);
+        device.engine.arca_enable(false, 1).await.unwrap();
+        device
+    }
+
+    fn words_in(phrase: &RecoveryPhrase) -> Vec<String> {
+        phrase.words().map(str::to_string).collect()
+    }
+
+    #[tokio::test]
+    async fn the_words_are_given_only_after_a_yes() {
+        speak(i18n::Locale::En);
+        let device = device_with_the_arca_on("phrase-yes").await;
+        let mut asker = ScriptedAsker::new(vec![Some("y")]);
+
+        let PhraseAsk::Confirmed(phrase) = arca_phrase_run(&device.engine, &mut asker, true).await.unwrap() else { panic!("a yes gives the words") };
+
+        assert_eq!(words_in(&phrase), words_in(&device.engine.arca_recovery_phrase().await.unwrap()));
+        assert_eq!(words_in(&phrase).len(), 24);
+        assert_eq!(asker.asked, vec![tr!("arca.phrase_confirm")]);
+    }
+
+    #[tokio::test]
+    async fn anything_but_a_yes_shows_no_word() {
+        let device = device_with_the_arca_on("phrase-no").await;
+        for answer in [Some("n"), Some(""), Some("ok"), None] {
+            let mut asker = ScriptedAsker::new(vec![answer]);
+            assert!(matches!(arca_phrase_run(&device.engine, &mut asker, true).await.unwrap(), PhraseAsk::Declined), "{answer:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_output_that_is_not_a_terminal_is_refused_before_anything_is_asked() {
+        let device = device_with_the_arca_on("phrase-pipe").await;
+        let mut asker = ScriptedAsker::new(vec![]);
+        assert!(matches!(arca_phrase_run(&device.engine, &mut asker, false).await.unwrap(), PhraseAsk::NotATerminal));
+    }
+
+    #[tokio::test]
+    async fn a_refusal_of_the_core_is_said_before_anything_is_asked() {
+        let device = arca_device("phrase-off", true, false);
+        let mut asker = ScriptedAsker::new(vec![]);
+        assert!(matches!(
+            arca_phrase_run(&device.engine, &mut asker, true).await.unwrap(),
+            PhraseAsk::Refused(PhraseRefusal::NotInArcaMode)
+        ));
+    }
+
+    /// The question is the title of a one-line field, cut at the width of the terminal: 29 columns less the 2 of the border.
+    #[test]
+    fn the_question_fits_the_narrowest_terminal_of_the_phrase() {
+        for locale in [i18n::Locale::En, i18n::Locale::PtBr] {
+            speak(locale);
+            let question = tr!("arca.phrase_confirm");
+            assert!(UnicodeWidthStr::width(question.as_str()) <= PHRASE_MIN_WIDTH - 2, "{question:?}");
+        }
     }
 
     #[test]
