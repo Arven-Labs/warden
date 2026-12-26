@@ -3865,7 +3865,7 @@ async fn a_damaged_mark_refuses_a_typed_resume_and_is_not_read_for_a_new_change(
         let failure = resume(&a, &shown, 6).await.expect_err("a mark that cannot be checked refuses");
         assert_eq!(failure.remedy, Some(Remedy::NeedsRepair), "{failure:?}");
         let expected = format!(
-            "the mark of a key swap is damaged: {}. If the 24 words are of a key change you started on this device, delete only that file and try again",
+            "the mark of a key swap is damaged: {}. If you started making a new key on this device and these are its 24 words, delete only that file and try again",
             swap_marker(&a).display()
         );
         assert_eq!(failure.cause(), expected, "the file is named, and when to delete it: {failure:?}");

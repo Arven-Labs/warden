@@ -1769,7 +1769,7 @@ fn save_swap_mark(path: &Path, seed: &ObjectId, sealed: &[u8]) -> anyhow::Result
 }
 
 /// When a mark that cannot be used may be deleted: it is the only way out for a key change of this device that stopped half way.
-const DELETE_THE_MARK_WHEN: &str = "If the 24 words are of a key change you started on this device, delete only that file and try again";
+const DELETE_THE_MARK_WHEN: &str = "If you started making a new key on this device and these are its 24 words, delete only that file and try again";
 
 /// The sealed manifest of a swap that did not finish, if there is a mark. A mark that cannot be read, or whose bytes are not the
 /// ones of its id, is an error: it cannot be told apart from the mark of the words being typed.
