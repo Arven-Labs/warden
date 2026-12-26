@@ -6,6 +6,18 @@
 
 ---
 
+### 2026-12-26 — P220 (9b): `rotate resume` não conclui uma troca entre aparelhos parada (warden#942, este PR)
+
+- **Pedido**: o dono aprovou o plano (marca da troca; reusar o texto de "nada a retomar"; causa em inglês nomeando "outro aparelho").
+- **Reproduzido no CI** (`dcf53f82`, run `51956470145`): a retomada com as palavras do outro aparelho devolvia `Ok` depois de a troca parar no download; na lacuna do histórico saía "sincronize primeiro", como previsto.
+- **Feito**: `arca_replace_key` grava `arca_swap_pending` antes de apagar e o remove depois de salvar a chave; `arca_rotate_to` recusa a frase digitada que abre a marca na época atual + 1. Comentários na CLI, no desktop e no núcleo. 7 testes novos em `arca_mode.rs`. `main` trazida com o warden#927 (merge sem conflito; `begin_epoch`, `manifest` e `state` relidos pelos revisores em `82799ab`).
+- **Rodada vermelha** (`850f41ce`, run `51958508898`): 5 caíram por asserção; os 2 de caracterização passaram. A versão final de dois testes (marca danificada; marca que sobrou, agora digitando a chave em uso) **não teve rodada vermelha medida**.
+- **Decisões do dono depois das revisões**: aceitar e registrar que, com a troca parada e sem nenhum aparelho com a chave nova, não há saída no app; a causa da marca danificada diz quando apagar o arquivo, com a frase "If you started making a new key on this device and these are its 24 words, delete only that file and try again" (a 1ª redação aprovada descrevia também a troca entre aparelhos).
+- **Revisões**: `security-auditor` (plano, diff, delta) e `adversarial-reviewer` (diff e dois deltas), sem crítico nem, no código, importante em aberto.
+- **Mutações** (#949 a #958, base `7f747375`, fechadas): 10 de 10 derrubaram os testes previstos (sem a checagem; marca gravada noutro nome; gravada depois da limpeza; checagem também para palavras que não abrem a marca; removida antes de salvar a chave; nunca removida; checagem também na chave gerada; erro de leitura como ausente; sem conferir o hash; época atual no lugar da seguinte).
+- **Não verificado**: telas reais; Windows; o ramo do erro de leitura da marca (sem teste); limites no P220 (9b).
+- **Produto da vez**: não conta para o anchor.
+
 ### 2026-12-26 — Subida do `rev` do `arca-core` para `82799ab` e o teto de objetos por rodada (warden#927, este PR)
 
 - **Pedido**: sessão aberta na arca; o dono aprovou o plano (subir o `rev` para a `main` da arca e tratar `object_limit_reached`), com o texto do erro nomeando o teto de objetos e sem repetir o `push` no ciclo.

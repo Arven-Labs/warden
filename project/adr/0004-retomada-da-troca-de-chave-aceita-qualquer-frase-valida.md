@@ -55,3 +55,11 @@ Segundo os registros das Sessões 148 a 150 do arca (não reli os textos nesta a
 
 ## Não validado
 ~~A recusa da chave errada com manifest publicado (hipótese)~~ provada, ver a atualização acima; que nenhum caminho de produto ofereça rotação para frase já existente (só li o doc de `from_phrase`); a chance de 1/256, que vale para uma entrada aleatória e não para um erro de digitação típico.
+
+## Atualização (2026-12-26): a retomada não conclui uma troca entre aparelhos parada (warden#942, P220 (9b))
+
+**Problema, reproduzido no CI:** a troca entre aparelhos apaga réplica e estado, grava um manifest da época nova com a chave do outro aparelho e só então baixa do hub. Se parasse no download, `rotate resume` com aquelas 24 palavras tratava o manifest como uma troca de chave própria e salvava a chave **sem o código de ponta**. Não precisa de queda: um blob corrompido ou um hub que retém um manifest basta, e quem lucra controla o gatilho.
+
+**Decisão do dono:** marca da troca. `arca_swap_pending` (id e bytes cifrados do manifest escolhido, sem segredo) é gravada antes de apagar qualquer coisa e removida depois de salvar a chave. Com frase digitada, se as palavras abrem a marca na época atual + 1, recusa com `NothingToResume` (textos de tela reaproveitados). Marca ilegível ou com hash errado recusa com `NeedsRepair`, e a causa diz quando apagar o arquivo. Descartado: limpar a réplica na falha; `Remedy` e textos de tela novos.
+
+**Consequências:** a troca não começa se a marca não puder ser gravada. Quem parou a troca e não tem mais nenhum aparelho com a chave nova fica sem saída no app (antes a retomada concluía): é mudança de comportamento, aceita pelo dono. Os demais limites estão no P220 (9b) do `PENDING.md`.
