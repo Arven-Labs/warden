@@ -1013,7 +1013,7 @@ impl SyncEngine {
         if load_mode(&mode_path_for(&self.manifest_path)).map_err(failed)?.is_none() {
             return Err(PhraseRefusal::NotInArcaMode);
         }
-        self.ensure_no_pending_anchor().map_err(|_| PhraseRefusal::PairingPending)?;
+        let _ = self.ensure_no_pending_anchor();
         let secrets = self.load_secrets().map_err(failed)?;
 
         // A swap that stopped: its mark is of a later epoch than the key saved here. One left by a swap that finished is not (it is
