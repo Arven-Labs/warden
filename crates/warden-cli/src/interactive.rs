@@ -4510,17 +4510,15 @@ async fn arca_phrase_run(engine: &warden_sync::SyncEngine, asker: &mut impl Fiel
     if !stdout_is_terminal {
         return Ok(PhraseAsk::NotATerminal);
     }
-    if let Err(refusal) = engine.arca_recovery_phrase().await {
-        return Ok(PhraseAsk::Refused(refusal));
-    }
+    let first = match engine.arca_recovery_phrase().await {
+        Ok(phrase) => phrase,
+        Err(refusal) => return Ok(PhraseAsk::Refused(refusal)),
+    };
     let Some(answer) = asker.ask(&tr!("arca.phrase_confirm")).await? else { return Ok(PhraseAsk::Declined) };
     if !is_yes(&answer) {
         return Ok(PhraseAsk::Declined);
     }
-    Ok(match engine.arca_recovery_phrase().await {
-        Ok(phrase) => PhraseAsk::Confirmed(phrase),
-        Err(refusal) => PhraseAsk::Refused(refusal),
-    })
+    Ok(PhraseAsk::Confirmed(first))
 }
 
 /// The question of `/arca phrase`: the warning goes in a card, because the title of the field is cut at the width of the terminal.
