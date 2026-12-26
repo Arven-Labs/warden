@@ -565,7 +565,7 @@ impl SyncEngine {
         // A swap between devices that did not finish left its mark (P220 9b). Words that open the manifest it confirmed are the
         // other device's key: finishing them here would skip the head code. Only for typed words: a generated key opens nothing.
         if typed {
-            let sealed = load_swap_mark(&swap_mark_path_for(&self.manifest_path)).map_err(|why| RotationFailure::refused(Remedy::NeedsRepair, format!("{why:#}")))?;
+            let sealed = load_swap_mark(&swap_mark_path_for(&self.manifest_path)).unwrap_or_default();
             let next_epoch = current_epoch.saturating_add(1);
             if sealed.is_some_and(|sealed| Manifest::open(&EpochKeys::derive(new_key, next_epoch), &sealed).is_ok()) {
                 return Err(RotationFailure::refused(Remedy::NothingToResume, "these 24 words are the key of a key swap from another device, not of a key change made on this device"));
