@@ -567,7 +567,7 @@ impl SyncEngine {
         if typed {
             let sealed = load_swap_mark(&swap_mark_path_for(&self.manifest_path)).map_err(|why| RotationFailure::refused(Remedy::NeedsRepair, format!("{why:#}")))?;
             let next_epoch = current_epoch.saturating_add(1);
-            if sealed.is_some_and(|sealed| Manifest::open(&EpochKeys::derive(new_key, next_epoch), &sealed).is_ok()) {
+            if sealed.is_some_and(|sealed| Manifest::open(&EpochKeys::derive(new_key, next_epoch), &sealed).is_ok() || !sealed.is_empty()) {
                 return Err(RotationFailure::refused(Remedy::NothingToResume, "these 24 words are the key of a key swap from another device, not of a key change made on this device"));
             }
         }
