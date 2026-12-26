@@ -1,5 +1,5 @@
-// The hint above the list of pending key epochs ("Newer key found") is the same for every cause: this device's own change stopped half way,
-// another device's change, or a forged object. A person whose own change stopped must not replace the key or acknowledge the epoch (that
+// The hint above the list of pending key epochs ("Newer key found") is the same for every cause (this device's own new key or swap stopped half
+// way, another device's change, or a forged object). A person whose own new key stopped must not replace the key or acknowledge the epoch (that
 // throws the change away), so their sentence comes FIRST, and the hint does not open by saying another device did it. The button labels are
 // read from the catalog, so the text cannot drift from the buttons. Run with `npm test`.
 
