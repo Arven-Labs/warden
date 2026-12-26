@@ -1762,7 +1762,7 @@ fn remove_if_there(path: &Path, dir: bool) -> anyhow::Result<()> {
 /// (`MAX_SWAP_PULL_ROUNDS`), a round copied nothing, or objects are damaged), and repeating the whole swap starts from nothing again.
 /// The cycle pulls with `pull_to_the_end` too (P218), so for it the same three reasons hold, and the next cycle goes on.
 fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyhow::Result<()> {
-    if !report.manifests_withheld && !report.byte_limit_reached && !report.object_limit_reached {
+    if !report.manifests_withheld && !report.byte_limit_reached {
         // A manifest the source listed and did not hand over (arca#405) is in `missing` with no flag: it holds nothing back, so the
         // round does not look incomplete by itself, but it is one: the key change would turn the key without seeing it, and the sync
         // cycle goes on without it and says so at its end. The cause is not known here: a race between the list and the read, or a source that
