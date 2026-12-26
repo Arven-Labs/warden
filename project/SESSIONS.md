@@ -6,6 +6,19 @@
 
 ---
 
+### 2026-12-26 — P224 (11): o aviso de chave nova põe a retomada antes de trocar a chave (warden#928, este PR)
+
+- **Pedido**: "sim" à recomendação da abertura (P224 (11)). Decisões do dono no plano: retomada primeiro; abertura neutra ("há um aviso"); CLI incluída. Depois da revisão: dizer "criar uma chave nova", prender o `/arca ack` ao aviso não reconhecido e incluir os dois textos vizinhos.
+- **Feito**: `engine_failure` e `heads_failure` (`crates/warden-sync/src/arca_sync.rs`, só em inglês), `arca.epochsHint` (desktop, en e pt-BR), `arca.epochs_notice`, `arca.epochs_hint` e `arca.rotate_newer_epoch` (CLI, en e pt-BR). Nenhuma lógica mudou. Os testes comparam o texto inteiro.
+- **Rodadas vermelhas**: `afba2062` (run `51888843861`): 3 testes Rust e 2 do desktop. `c56fb205` (run `51891138119`), textos revisados: 4 Rust e 2 do desktop. Os 2 testes de servidor passaram nesta segunda (reforço de asserção; a prova é a mutação m09).
+- **Erro meu, achado pelos dois revisores**: procurei a frase antiga com "another device" na frente e sobrou `arca_mode.rs:4005` preso a ela; corrigido em `3672a667`.
+- **Revisão**: `adversarial-reviewer` e `security-auditor` em `fa46f00f` e no delta até `bde23042`. O importante do revisor (um `swap offer` parado caía na 1ª condição) foi corrigido; no delta, nenhum crítico nem importante.
+- **CI**: `bde23042` verde (`CI` `51895647529`, `CI Private Files` `51895647481`, `Desktop E2E` `51895647528`, `Web E2E` `51895647514`). O commit do registro é o head final, com o CI lido no PR.
+- **Mutações** (13, PRs `#929`–`#941`, fechados; base `bde23042`; todas nos testes previstos, sem nome extra): m01 ordem do erro do ciclo → teste exato do `engine_failure`; m02 abertura antiga do erro → o mesmo e os 2 de servidor; m03/m04 ordem da dica en/pt → o teste do desktop da língua; m05/m06 ordem do aviso da CLI, m07/m08 abertura antiga, m13 ack sem "In that case" → o teste do aviso; m09 a fusão usa `heads_failure` → os 2 de servidor; m10 `heads_failure` antigo → o teste dele; m11/m12 ordem do `rotate_newer_epoch` → o teste dele.
+- **Não verificado**: nada compilado nem rodado na VM; tela e terminal reais; o efeito de `rotate resume` depois de um swap parado (lido). Limites em P224 (18)–(23) e P220 (9b).
+- **Produto da vez**: não conta para o marco (anchor).
+- **Próximo**: P224 (2)–(7), (12), (13), (17), P220 (9b), P227 (4) e P225 (fontes: `PENDING.md`; não reli as linhas depois deste PR).
+
 ### 2026-12-24 (8) — P212 (10): a linha da integridade não diz "ainda não conferida" depois de uma conferência recusada (warden#920, este PR)
 
 - **Pedido**: "bora continuar" depois do #913; a próxima da lista (P212 (10)) era decisão de texto do dono: apresentei 3 opções e ele escolheu a **opção A** (esconder a linha quando `atMs === 0` e `error` não nulo; os banners dizem o motivo). Premissa lida em `desktop/src/lib/arcaMode.ts:129,138-141`, `desktop/src-tauri/src/arca_mode_cmds.rs:893-905` (`VerifyStatus::of`) e `desktop/src/components/ArcaModeSection.tsx:629,754`. Fora do §4; sem texto novo de i18n.

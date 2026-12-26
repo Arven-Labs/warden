@@ -252,7 +252,7 @@ mod tests {
         assert!(text.contains("do not acknowledge"), "{text}");
         assert!(text.contains("not authenticated"), "{text}");
         assert!(text.contains("anyone who holds the old key can forge one"), "{text}");
-        // The ORDER is the advice (the same as `engine_failure`): if it was you or a device you trust, REPLACE the key; only if you do
+        // The ORDER is the advice: if it was you or a device you trust, REPLACE the key; only if you do
         // not recognise the change, look at the pending epochs and only then acknowledge. Acknowledging a legitimate epoch hides the
         // real rotation, and the swap would then find nothing newer (`NothingNewer`).
         let at = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("missing {needle:?}: {text}"));

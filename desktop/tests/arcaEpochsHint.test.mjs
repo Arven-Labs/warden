@@ -1,34 +1,25 @@
-// The hint above the list of pending key epochs ("Newer key found") tells a device that sees a newer epoch to replace its key. That is wrong
-// for a person whose OWN key change stopped half way: the newer epoch is the one this device published, the 24 words they wrote down
-// finish it, and replacing the key or acknowledging the epoch would throw the change away. So the same hint, for everyone, ends with one
-// conditional sentence that sends that person to the resume of the key change block (the label is read from `arca.rotationResume`, so
-// the text cannot drift from the button). Run with `npm test`.
+// The hint above the list of pending key epochs ("Newer key found") is the same for every cause (this device's own new key or swap stopped half
+// way, another device's change, or a forged object). A person whose own new key stopped must not replace the key or acknowledge the epoch (that
+// throws the change away), so their sentence comes FIRST, and the hint does not open by saying another device did it. The button labels are
+// read from the catalog, so the text cannot drift from the buttons. Run with `npm test`.
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { en } from "../src/i18n/en.ts";
 import { ptBR } from "../src/i18n/pt-BR.ts";
 
-describe("arca.epochsHint: the sentence for a key change that stopped half way", () => {
-  test("in English, it comes after the advice to replace the key and names the resume button by its real label", () => {
-    const hint = en["arca.epochsHint"];
-    const sentence = `If this device started a key change that did not finish, do not replace the key and do not acknowledge the epoch: finish it with the same 24 words, in the key change block (open "${en["arca.rotationResume"]}" if it is not open yet).`;
-    const advice = `use “${en["arcaPair.swapReplaceStart"]}” to get the new key, and on the device that changed the key choose “${en["arcaPair.swapGrantStart"]}”.`;
-    assert.ok(hint.includes(sentence), hint);
-    assert.ok(hint.endsWith(sentence), hint);
-    assert.ok(hint.includes(advice), hint);
-    assert.ok(hint.indexOf(advice) < hint.indexOf(sentence), hint);
-    assert.ok(!hint.includes("pair this device again"), hint);
+describe("arca.epochsHint: the resume of a half-done key change comes before replacing the key", () => {
+  test("in English, the whole hint, with the real labels of the buttons", () => {
+    assert.equal(
+      en["arca.epochsHint"],
+      `There is a notice of a newer key for this vault. Syncing is stopped until you decide. If this device started making a new key and the change stopped half way, do not replace the key and do not acknowledge the epoch: finish it with the same 24 words, in the key change block (open "${en["arca.rotationResume"]}" if it is not open yet). If another device of yours or one you trust changed the key, use “${en["arcaPair.swapReplaceStart"]}” to get the new key, and on the device that changed the key choose “${en["arcaPair.swapGrantStart"]}”. If you do not recognise it, do not trust the notice: the epoch of an object is not authenticated, so anyone who holds the old key can forge one.`,
+    );
   });
 
   test("in Portuguese, the same, with the labels of the Portuguese buttons", () => {
-    const hint = ptBR["arca.epochsHint"];
-    const sentence = `Se este dispositivo começou uma troca de chave que não terminou, não troque a chave e não reconheça a época: termine-a com as mesmas 24 palavras, no bloco da troca de chave (abra "${ptBR["arca.rotationResume"]}", se ainda não estiver aberto).`;
-    const advice = `use “${ptBR["arcaPair.swapReplaceStart"]}” para receber a chave nova e, no dispositivo que trocou a chave, escolha “${ptBR["arcaPair.swapGrantStart"]}”.`;
-    assert.ok(hint.includes(sentence), hint);
-    assert.ok(hint.endsWith(sentence), hint);
-    assert.ok(hint.includes(advice), hint);
-    assert.ok(hint.indexOf(advice) < hint.indexOf(sentence), hint);
-    assert.ok(!hint.includes("pareie este dispositivo de novo"), hint);
+    assert.equal(
+      ptBR["arca.epochsHint"],
+      `Há um aviso de chave mais nova para este cofre. A sincronização está parada até você decidir. Se este dispositivo começou a criar uma chave nova e a troca parou no meio, não troque a chave e não reconheça a época: termine-a com as mesmas 24 palavras, no bloco da troca de chave (abra "${ptBR["arca.rotationResume"]}", se ainda não estiver aberto). Se quem trocou foi outro dispositivo seu ou de confiança, use “${ptBR["arcaPair.swapReplaceStart"]}” para receber a chave nova e, no dispositivo que trocou a chave, escolha “${ptBR["arcaPair.swapGrantStart"]}”. Se você não reconhece, não confie no aviso: a época de um objeto não é autenticada, então qualquer um que tenha a chave antiga pode forjar um.`,
+    );
   });
 });
