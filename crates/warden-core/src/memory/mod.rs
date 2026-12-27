@@ -611,6 +611,29 @@ mod tests {
         Vault::new(dir)
     }
 
+    /// A folder that starts with a dot is the machine's, not the person's: the search index lives in `.warden/`, and the copy a
+    /// sync conflict leaves of it ends in `.md` and holds excerpts of every note. It is neither listed nor searched.
+    #[test]
+    fn a_hidden_folder_is_neither_listed_nor_searched() {
+        let vault = temp_vault();
+        vault.write("a.md", "dentist").unwrap();
+        vault.write("notes/.todo.md", "dentist").unwrap();
+        vault.write(".warden/semantic_index.json.conflito-pc-2026.md", "dentist").unwrap();
+        vault.write("notes/.trash/old.md", "dentist").unwrap();
+
+        // A hidden FILE stays: only folders are skipped.
+        let kept = vec!["a.md".to_string(), "notes/.todo.md".to_string()];
+        let sorted = |mut found: Vec<String>| {
+            found.sort();
+            found
+        };
+        let listed = vault.list_files().unwrap().iter().map(|p| p.to_string_lossy().to_string()).collect();
+        assert_eq!(sorted(listed), kept);
+        for hits in [vault.search("dentist", 10).unwrap(), vault.search_everywhere("dentist", 10).unwrap()] {
+            assert_eq!(sorted(hits.into_iter().map(|h| h.path).collect()), kept);
+        }
+    }
+
     /// P84: a member's vault with the owner's `casa` folder read-only and `trip` writable.
     fn mounted() -> (Vault, Arc<Vault>, Arc<Vault>) {
         let owner = temp_vault();
