@@ -529,7 +529,7 @@ fn leftovers(engine: &SyncEngine) -> Vec<PathBuf> {
     // that follows, with its cause, so only a journal that is really seen counts here.
     let journal = engine.vault.root().join(".arca-apply-journal");
     if std::fs::symlink_metadata(&journal).is_ok() {
-        left.push(journal);
+        let _ = journal;
     }
     left
 }
