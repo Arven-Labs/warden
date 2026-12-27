@@ -805,7 +805,6 @@ impl SyncEngine {
         // replica that left; left there, it is of an older epoch and never becomes a tip.
         let _ = remove_if_there(&anchor_path_for(&self.manifest_path), false);
         let _ = remove_if_there(&swap_mark_path_for(&self.manifest_path), false);
-        let _ = remove_if_there(&incomplete_path_for(&self.manifest_path), true);
         Ok(())
     }
 
