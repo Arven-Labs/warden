@@ -2768,11 +2768,24 @@ mod tests {
     }
 
     #[test]
-    fn an_undo_that_cannot_move_the_new_replica_out_keeps_the_mark() {
+    fn an_undo_that_cannot_bring_the_old_replica_back_keeps_the_mark() {
         let (store, built, old, mark) = half_swapped("stuck");
-        // A file where the new replica would go back to: a folder cannot be renamed onto it.
+        // Something already where the new replica was built reads as "never moved in", and the old one cannot take the place of a
+        // folder with content.
         std::fs::write(&built, "in the way").unwrap();
-        // `built` existing reads as "never moved in", and the old one cannot take the place of a folder with content.
+
+        undo_swap(&store, &built, &old, &[], &mark);
+
+        assert_eq!(which(&store), "new");
+        assert!(mark.0.exists(), "the new replica is in place, so its mark stays");
+    }
+
+    #[test]
+    fn an_undo_that_cannot_move_the_new_replica_out_keeps_the_mark() {
+        let (store, built, old, mark) = half_swapped("no-way-out");
+        // The folder it would go back to is gone, so the rename fails.
+        let built = built.join("gone").join("built");
+
         undo_swap(&store, &built, &old, &[], &mark);
 
         assert_eq!(which(&store), "new");
