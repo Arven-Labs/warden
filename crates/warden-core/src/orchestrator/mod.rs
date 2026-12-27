@@ -665,7 +665,7 @@ impl Orchestrator {
     /// The turn's search of the vault by words. A search that fails as a whole (a folder that can't be listed, a locked vault)
     /// leaves the turn without notes, and says so only in the log.
     fn recall_by_words(&self, query: &str) -> Recall {
-        self.vault.recall(query, 8).unwrap_or_else(|err| {
+        self.vault.search(query, 8).map(|hits| Recall { hits, unread: Vec::new() }).unwrap_or_else(|err| {
             tracing::warn!("could not search the vault: {err:#}");
             Recall::default()
         })
