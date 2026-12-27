@@ -224,9 +224,10 @@ impl Vault {
         Ok(std::fs::write(path, self.encode(content))?)
     }
 
-    /// A markdown file of this vault, read as text.
-    fn read_own_text(&self, relative: &Path) -> anyhow::Result<String> {
-        Ok(String::from_utf8(self.read_file(&self.physical(relative)?)?)?)
+    /// A markdown file of this vault, read as text for a search. `None` when it is not text: one such file must not silence
+    /// every other note. A file that cannot be read at all is still an error.
+    fn read_own_text(&self, relative: &Path) -> anyhow::Result<Option<String>> {
+        Ok(String::from_utf8(self.read_file(&self.physical(relative)?)?).ok())
     }
 
     pub fn read(&self, relative_path: &str) -> anyhow::Result<String> {
@@ -348,7 +349,7 @@ impl Vault {
 
     /// Walks `dir` (on disk; `readable_dir` is the same folder as this vault names it) and pushes
     /// the files under it by their readable path. `markdown_only` is `list_files`' walk: `.md`
-    /// files, without `skills/` (nor the root `projects/`, with `skip_projects`). Otherwise it's `list_all_files`':
+    /// files, without hidden folders or `skills/` (nor the root `projects/`, with `skip_projects`). Otherwise it's `list_all_files`':
     /// everything but dotfiles. Symlinks are never followed: one pointing out of the vault would put outside
     /// files in search results and sync, and one pointing at an ancestor would recurse until the
     /// OS path limit.
@@ -363,11 +364,13 @@ impl Vault {
             }
             let path = entry.path();
             if path.is_dir() {
-                if markdown_only && (readable == Path::new(SKILLS_DIR) || (skip_projects && readable == Path::new(PROJECTS_DIR))) {
+                // Hidden folders are skipped: `.warden/` holds the search index, and a sync conflict leaves a `.md` copy of it
+                // there, full of excerpts.
+                if markdown_only && (name.starts_with('.') || readable == Path::new(SKILLS_DIR) || (skip_projects && readable == Path::new(PROJECTS_DIR))) {
                     continue;
                 }
                 self.collect_files(&path, &readable, markdown_only, skip_projects, out)?;
-            } else if !markdown_only || (readable.extension().and_then(|e| e.to_str()) == Some("md")) {
+            } else if !markdown_only || (readable.extension().and_then(|e| e.to_str()) == Some("md") && !is_copy_of_a_non_note(&name)) {
                 out.push(readable);
             }
         }
@@ -403,7 +406,7 @@ impl Vault {
             if hits.len() >= max_hits {
                 break;
             }
-            let content = self.read_own_text(&relative)?;
+            let Some(content) = self.read_own_text(&relative)? else { continue };
             for (i, line) in content.lines().enumerate() {
                 if hits.len() >= max_hits {
                     break;
@@ -479,7 +482,7 @@ impl Vault {
         let mut wanted: Vec<(String, usize, String, String)> = Vec::new();
         for relative in self.own_markdown_files(false)? {
             let path = relative.to_string_lossy().to_string();
-            let content = self.read_own_text(&relative)?;
+            let Some(content) = self.read_own_text(&relative)? else { continue };
             for (start_line, text) in semantic::chunk_file(&content, semantic::CHUNK_WINDOW_LINES) {
                 let hash = semantic::hash_chunk(&text);
                 wanted.push((path.clone(), start_line, hash, text));
@@ -592,6 +595,30 @@ impl Vault {
 #[cfg(feature = "semantic-search")]
 const VAULT_EMBED_BATCH: usize = 16;
 
+/// Whether `name` is the copy the arca sync leaves of a conflict over a file that was not a note: it gives every losing side a
+/// `.md` ending, so a `.env` would come back as one. A name too long for the sync loses its own `.md` to the cut, and its copy is
+/// left out too; the winner is still there.
+fn is_copy_of_a_non_note(name: &str) -> bool {
+    let mut original = name;
+    while let Some(before) = strip_conflict_tail(original) {
+        original = before;
+    }
+    original != name && !original.ends_with(".md")
+}
+
+/// `x` for `x.conflito-<device>-<stamp>[-n].md`.
+fn strip_conflict_tail(name: &str) -> Option<&str> {
+    let (before, tail) = name.strip_suffix(".md")?.rsplit_once(".conflito-")?;
+    let mut parts = tail.rsplit('-');
+    let mut last = parts.next()?;
+    if !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) {
+        last = parts.next()?;
+    }
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let (date, time) = last.strip_suffix('Z')?.split_once('T')?;
+    (digits(date) && digits(time) && parts.next().is_some()).then_some(before)
+}
+
 /// Where the (shared, not per-vault) ONNX model file lives once downloaded — not vault content,
 /// so it must not live inside a vault directory or get duplicated per vault.
 #[cfg(feature = "semantic-search")]
@@ -609,6 +636,86 @@ mod tests {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ));
         Vault::new(dir)
+    }
+
+    /// A folder that starts with a dot is neither listed nor searched: the search index lives in `.warden/`, and the copy a
+    /// sync conflict leaves of it ends in `.md` and holds excerpts of every note.
+    #[test]
+    fn a_hidden_folder_is_neither_listed_nor_searched() {
+        let vault = temp_vault();
+        vault.write("a.md", "dentist").unwrap();
+        vault.write("notes/.todo.md", "dentist").unwrap();
+        vault.write(".warden/semantic_index.json.conflito-pc-2026.md", "dentist").unwrap();
+        vault.write("notes/.trash/old.md", "dentist").unwrap();
+
+        // A hidden FILE stays: only folders are skipped.
+        let kept = vec!["a.md".to_string(), "notes/.todo.md".to_string()];
+        let sorted = |mut found: Vec<String>| {
+            found.sort();
+            found
+        };
+        let listed = vault.list_files().unwrap().iter().map(|p| p.to_string_lossy().to_string()).collect();
+        assert_eq!(sorted(listed), kept);
+        for hits in [vault.search("dentist", 10).unwrap(), vault.search_everywhere("dentist", 10).unwrap()] {
+            assert_eq!(sorted(hits.into_iter().map(|h| h.path).collect()), kept);
+        }
+    }
+
+    /// Only what is inside the vault counts: a member's vault lives under `~/.config`, itself hidden. And it is the readable
+    /// name that decides, not the one on disk.
+    #[test]
+    fn only_folders_inside_the_vault_are_hidden() {
+        let under_a_hidden_folder = Vault::new(temp_vault().root().join(".config/vault"));
+        let (encrypted, _) = encrypted_vault();
+        for vault in [under_a_hidden_folder, encrypted] {
+            vault.write("a.md", "dentist").unwrap();
+            vault.write(".warden/copy.md", "dentist").unwrap();
+
+            assert_eq!(vault.list_files().unwrap(), vec![PathBuf::from("a.md")]);
+        }
+    }
+
+    /// The arca sync names the losing side of a conflict `<file>.conflito-<device>-<stamp>[-n].md`, whatever the file was. The
+    /// copy of a `.env` is not a note; the copy of a note still is.
+    #[test]
+    fn a_conflict_copy_of_what_was_never_a_note_is_neither_listed_nor_searched() {
+        let vault = temp_vault();
+        let kept = [
+            "a.md",
+            "a.md.conflito-a-19700101T000010Z.md.conflito-b-19700101T000010Z.md",
+            "a.md.conflito-pc-b-19700101T000140Z-2.md",
+            "a.md.conflito-pc-b-19700101T000140Z.md",
+            // Not the sync's name: no stamp at the end.
+            "reuniao.conflito-de-interesses.md",
+        ];
+        for path in kept {
+            vault.write(path, "dentist").unwrap();
+        }
+        // A device name may hold a hyphen.
+        vault.write(".env.conflito-pc-b-20261031T140211Z.md", "dentist").unwrap();
+        // A name the sync had to cut lost its `.md`: left out, note or not.
+        vault.write("long~1a2b3c4d.conflito-pc-20261031T140211Z.md", "dentist").unwrap();
+        vault.write("notes/dados.json.conflito-pc-20261031T140211Z-2.md", "dentist").unwrap();
+        // A copy of a copy is still a copy of what it came from.
+        vault.write(".env.conflito-a-19700101T000010Z.md.conflito-b-19700101T000010Z.md", "dentist").unwrap();
+
+        let mut found: Vec<String> = vault.search("dentist", 10).unwrap().into_iter().map(|h| h.path).collect();
+        found.sort();
+        assert_eq!(found, kept);
+        let mut listed: Vec<String> = vault.list_files().unwrap().iter().map(|p| p.to_string_lossy().to_string()).collect();
+        listed.sort();
+        assert_eq!(listed, kept);
+    }
+
+    /// One `.md` that is not UTF-8 (a photo renamed, a note saved as latin-1) used to fail the whole search.
+    #[test]
+    fn a_file_that_is_not_text_does_not_silence_the_search() {
+        let vault = temp_vault();
+        vault.write("a.md", "dentist").unwrap();
+        std::fs::write(vault.root().join("photo.md"), [0xff, 0xfe, 0x00]).unwrap();
+
+        let hits = vault.search("dentist", 10).unwrap();
+        assert_eq!(hits.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(), ["a.md"]);
     }
 
     /// P84: a member's vault with the owner's `casa` folder read-only and `trip` writable.
@@ -954,6 +1061,10 @@ mod tests {
         let vault = temp_vault();
         assert!(vault.search_semantic("anything", 8).unwrap().is_empty());
         vault.write("blank.md", "").unwrap();
+        // A copy the sync leaves in a hidden folder is not text to rank either.
+        vault.write(".warden/semantic_index.json.conflito-pc-2026.md", "dentist").unwrap();
+        assert!(vault.search_semantic("anything", 8).unwrap().is_empty());
+        std::fs::write(vault.root().join("photo.md"), [0xff, 0xfe, 0x00]).unwrap();
         assert!(vault.search_semantic("anything", 8).unwrap().is_empty());
         assert!(!embed::vault_model_loaded(), "nothing to rank, so the model was never needed");
     }
