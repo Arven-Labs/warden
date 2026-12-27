@@ -77,8 +77,8 @@ use warden_bootstrap::arca_hub;
 use warden_bootstrap::remote_identities::RemoteIdentity;
 use warden_bootstrap::saved_hubs::SavedHub;
 use warden_sync::arca_mode::{AnchorError, ArcaMode};
-use warden_sync::arca_pairing::{HubAccess, PendingOffer};
-use warden_sync::arca_sync::{is_auth_rejected, ArcaSyncReport, PendingEpoch, PhraseRefusal, RecoveryPhrase};
+use warden_sync::arca_pairing::{HubAccess, PendingOffer, RestoreRefusal};
+use warden_sync::arca_sync::{is_auth_rejected, ArcaSyncReport, BlobStore, PendingEpoch, PhraseRefusal, RecoveryPhrase};
 use warden_sync::arca_key_swap::{run_grant_replacing, run_replace_key, KeySwapError};
 use warden_sync::arca_pairing_flow::{run_grant, run_offer, Ask, FlowError, PairingPrompts, Shown, Wait};
 use warden_sync::arca_rotation::{PendingRotation, Remedy, RotationError};
@@ -4571,6 +4571,42 @@ async fn cmd_arca_phrase(terminal: &mut CliTerminal, session: &CliSession) -> an
     }
 }
 
+/// The person at the terminal, for `/arca restore`: a seam, like `FieldAsker`.
+trait RestoreAsker {
+    /// Shows `warning` and returns the answer to "continue?".
+    async fn confirm(&mut self, warning: String) -> anyhow::Result<Option<String>>;
+    /// The 24 words, from a hidden field.
+    async fn phrase(&mut self) -> anyhow::Result<Option<String>>;
+    /// The hub address and this device's token.
+    async fn hub(&mut self) -> anyhow::Result<Option<(String, String)>>;
+}
+
+/// What `/arca restore` came to.
+#[derive(Debug)]
+enum RestoreOutcome {
+    Cancelled,
+    Refused(RestoreRefusal),
+    BadHub(String),
+    Restored,
+}
+
+/// `/arca restore` apart from the screen. `connect` makes the hub from what was typed.
+async fn arca_restore_run<S: BlobStore>(
+    _engine: &warden_sync::SyncEngine,
+    _asker: &mut impl RestoreAsker,
+    _connect: impl FnOnce(&str, &str) -> Result<S, String>,
+) -> anyhow::Result<RestoreOutcome> {
+    Ok(RestoreOutcome::Cancelled)
+}
+
+fn arca_restore_lines(_outcome: &RestoreOutcome) -> Vec<String> {
+    Vec::new()
+}
+
+async fn cmd_arca_restore(terminal: &mut CliTerminal, _session: &CliSession) -> anyhow::Result<()> {
+    cancelled_card(terminal)
+}
+
 /// How long the new device waits for a grant: the same 10 minutes an offer lives on the hub.
 const ARCA_OFFER_TIMEOUT: Duration = Duration::from_secs(600);
 const ARCA_OFFER_POLL: Duration = Duration::from_secs(2);
@@ -4739,6 +4775,7 @@ async fn handle_command(command: Command, terminal: &mut CliTerminal, session: &
         Command::ArcaRotate => cmd_arca_rotate(terminal, session).await,
         Command::ArcaRotateResume => cmd_arca_rotate_resume(terminal, session).await,
         Command::ArcaPhrase => cmd_arca_phrase(terminal, session).await,
+        Command::ArcaRestore => cmd_arca_restore(terminal, session).await,
         Command::ArcaPairOffer => cmd_arca_pair_offer(terminal, session).await,
         Command::ArcaPairGrant => cmd_arca_pair_grant(terminal, session).await,
         Command::SyncGitPush => cmd_sync_git_push(terminal, session).await,
@@ -7904,6 +7941,194 @@ mod tests {
 
     fn words_in(phrase: &RecoveryPhrase) -> Vec<String> {
         phrase.words().map(str::to_string).collect()
+    }
+
+    // ---------- `/arca restore` ----------
+
+    use warden_sync::arca_mode::store_path_for;
+    use warden_sync::arca_sync::DiskStore;
+
+    /// The person, from a script. `asked` records every question, in order.
+    #[derive(Default)]
+    struct RestoreScript {
+        confirms: std::collections::VecDeque<Option<String>>,
+        phrase: Option<String>,
+        hub: Option<(String, String)>,
+        asked: Vec<String>,
+    }
+
+    impl RestoreScript {
+        fn saying(confirms: &[&str], phrase: &str) -> Self {
+            Self {
+                confirms: confirms.iter().map(|answer| Some(answer.to_string())).collect(),
+                phrase: Some(phrase.to_string()),
+                hub: Some(("https://hub.example:1".to_string(), "token".to_string())),
+                asked: Vec::new(),
+            }
+        }
+    }
+
+    impl RestoreAsker for RestoreScript {
+        async fn confirm(&mut self, warning: String) -> anyhow::Result<Option<String>> {
+            self.asked.push(warning);
+            Ok(self.confirms.pop_front().expect("the command asked more than the script has"))
+        }
+        async fn phrase(&mut self) -> anyhow::Result<Option<String>> {
+            self.asked.push("phrase".to_string());
+            Ok(self.phrase.clone())
+        }
+        async fn hub(&mut self) -> anyhow::Result<Option<(String, String)>> {
+            self.asked.push("hub".to_string());
+            Ok(self.hub.clone())
+        }
+    }
+
+    async fn words_of(device: &Device) -> String {
+        words_in(&device.engine.arca_recovery_phrase().await.unwrap()).join(" ")
+    }
+
+    /// The local store of a device that has the mode on stands for the hub.
+    async fn restore_from(old: &Device, new: &Device, script: &mut RestoreScript) -> RestoreOutcome {
+        let store = store_path_for(&old.base.join("sync_manifest.json"));
+        arca_restore_run(&new.engine, script, |_, _| DiskStore::open(store).map_err(|e| e.to_string())).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_yes_and_the_words_save_the_key() {
+        speak(i18n::Locale::En);
+        let old = device_with_the_arca_on("restore-old").await;
+        let new = arca_device("restore-new", false, false);
+        let mut script = RestoreScript::saying(&["y"], &words_of(&old).await);
+
+        let outcome = restore_from(&old, &new, &mut script).await;
+
+        assert!(matches!(outcome, RestoreOutcome::Restored), "{outcome:?}");
+        assert_eq!(new.engine.export_vault_key().unwrap(), old.engine.export_vault_key().unwrap());
+        assert_eq!(script.asked, vec![tr!("arca.restore_warning"), "phrase".to_string(), "hub".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn anything_but_a_yes_to_the_warning_asks_nothing_more() {
+        speak(i18n::Locale::En);
+        let old = device_with_the_arca_on("restore-no-old").await;
+        for answer in ["n", "", "yess"] {
+            let new = arca_device("restore-no-new", false, false);
+            let mut script = RestoreScript::saying(&[answer], &words_of(&old).await);
+            let outcome = restore_from(&old, &new, &mut script).await;
+            assert!(matches!(outcome, RestoreOutcome::Cancelled), "{answer:?}: {outcome:?}");
+            assert_eq!(script.asked, vec![tr!("arca.restore_warning")], "{answer:?}");
+            assert!(!new.engine.is_initialized());
+        }
+    }
+
+    #[tokio::test]
+    async fn giving_up_on_a_field_saves_nothing() {
+        speak(i18n::Locale::En);
+        let old = device_with_the_arca_on("restore-quit-old").await;
+        let words = words_of(&old).await;
+        for (phrase, hub) in [(None, true), (Some("   "), true), (Some(words.as_str()), false)] {
+            let new = arca_device("restore-quit-new", false, false);
+            let mut script = RestoreScript::saying(&["y"], "");
+            script.phrase = phrase.map(str::to_string);
+            if !hub {
+                script.hub = None;
+            }
+            let outcome = restore_from(&old, &new, &mut script).await;
+            assert!(matches!(outcome, RestoreOutcome::Cancelled), "{outcome:?}");
+            assert!(!new.engine.is_initialized());
+        }
+    }
+
+    #[tokio::test]
+    async fn words_that_are_not_a_phrase_never_reach_the_hub_question() {
+        speak(i18n::Locale::En);
+        let old = device_with_the_arca_on("restore-bad-old").await;
+        let new = arca_device("restore-bad-new", false, false);
+        let mut script = RestoreScript::saying(&["y"], "one two three");
+        let outcome = restore_from(&old, &new, &mut script).await;
+        assert!(matches!(outcome, RestoreOutcome::Refused(RestoreRefusal::BadPhrase(_))), "{outcome:?}");
+        assert!(!script.asked.contains(&"hub".to_string()), "{:?}", script.asked);
+    }
+
+    #[tokio::test]
+    async fn a_device_that_has_a_key_is_refused_before_any_question() {
+        speak(i18n::Locale::En);
+        let old = device_with_the_arca_on("restore-keyed").await;
+        let mut script = RestoreScript::default();
+        let outcome = restore_from(&old, &old, &mut script).await;
+        assert!(matches!(outcome, RestoreOutcome::Refused(RestoreRefusal::HasKey)), "{outcome:?}");
+        assert!(script.asked.is_empty(), "{:?}", script.asked);
+    }
+
+    #[tokio::test]
+    async fn words_from_before_a_key_change_need_a_second_yes() {
+        speak(i18n::Locale::En);
+        let old = device_with_the_arca_on("restore-rotated").await;
+        let before = words_of(&old).await;
+        let rotation = PendingRotation::generate().unwrap();
+        let typed = words_asked(&rotation);
+        let typed: Vec<&str> = typed.iter().map(String::as_str).collect();
+        rotation.confirm(&typed, true, &old.engine, 2).await.unwrap();
+
+        let refused = arca_device("restore-rotated-no", false, false);
+        let mut script = RestoreScript::saying(&["y", "n"], &before);
+        let outcome = restore_from(&old, &refused, &mut script).await;
+        assert!(matches!(outcome, RestoreOutcome::Cancelled), "{outcome:?}");
+        assert_eq!(script.asked.last(), Some(&tr!("arca.restore_newer")));
+        assert!(!refused.engine.is_initialized());
+
+        let accepted = arca_device("restore-rotated-yes", false, false);
+        let mut script = RestoreScript::saying(&["y", "y"], &before);
+        let outcome = restore_from(&old, &accepted, &mut script).await;
+        assert!(matches!(outcome, RestoreOutcome::Restored), "{outcome:?}");
+    }
+
+    #[test]
+    fn every_refusal_and_the_end_are_said_in_the_approved_words() {
+        speak(i18n::Locale::PtBr);
+        let said = |outcome: RestoreOutcome| arca_restore_lines(&outcome).join("\n");
+        let refused = |refusal: RestoreRefusal| said(RestoreOutcome::Refused(refusal));
+
+        assert_eq!(tr!("arca.restore_warning"), "Sem outro aparelho, não dá para conferir se o hub mostra a versão mais recente do seu cofre. O que volta é o que o hub entregar, e pode estar desatualizado.");
+        assert_eq!(tr!("arca.restore_continue"), "Continuar? (s/N)");
+        assert_eq!(tr!("arca.restore_newer"), "O hub tem dados marcados como mais novos, que estas palavras não abrem. Se você trocou a chave, use as 24 palavras novas. Seguindo, a sincronização para até você rodar /arca ack, e o que volta é o anterior à troca.");
+        assert_eq!(refused(RestoreRefusal::VaultHasFiles), "A pasta do cofre já tem arquivos. Nada foi gravado. Mova-os para outro lugar e rode /arca restore de novo.");
+        assert_eq!(refused(RestoreRefusal::EmptyHub), "Este hub não mostrou nenhum cofre para este token. Nada foi gravado. Confira o endereço e o token.");
+        assert_eq!(refused(RestoreRefusal::NoneOpens), "Estas palavras não abrem nada do que este hub mostrou. Nada foi gravado. Confira o hub e o token; se trocou a chave, tente as outras 24 palavras.");
+        assert_eq!(refused(RestoreRefusal::Leftovers(vec!["/a/arca_mode.json".into(), "/a/arca-store".into()])), "Há restos de um cofre aqui: /a/arca_mode.json, /a/arca-store. Nada foi gravado. Mova-os (não apague) e rode de novo.");
+        assert_eq!(refused(RestoreRefusal::KeyUnreadable("/a/sync_secrets.json".into())), "O arquivo da chave /a/sync_secrets.json existe e não pôde ser lido. Mova-o e rode de novo.");
+        assert_eq!(refused(RestoreRefusal::HasKey), "Este dispositivo já tem a chave do cofre. Nada foi gravado.");
+        assert_eq!(
+            said(RestoreOutcome::Restored),
+            "Chave guardada neste dispositivo. Agora rode /arca on e /arca sync para buscar o que o hub tiver. Se o aparelho antigo foi roubado, revogue o token dele no hub e depois rode /arca rotate."
+        );
+        assert_eq!(said(RestoreOutcome::Cancelled), tr!("arca.cancelled"));
+        assert!(tr!("help.arca_restore") == "recuperar o cofre pelas 24 palavras, num dispositivo sem chave");
+        assert!(tr!("arca.phrase_intro").ends_with("Num dispositivo sem a chave, /arca restore as aceita."));
+        assert!(tr!("arca.status_no_key").ends_with("Se só restam as 24 palavras, use /arca restore."));
+        assert!(tr!("arca.phrase_in_chat").contains("/arca restore"));
+    }
+
+    #[test]
+    fn a_refused_token_and_another_failure_are_said_apart() {
+        speak(i18n::Locale::En);
+        let refused = anyhow::Error::new(warden_sync::arca_sync::StoreError::Unavailable(std::io::ErrorKind::PermissionDenied)).context("reading the hub");
+        assert_eq!(arca_restore_lines(&RestoreOutcome::Refused(RestoreRefusal::Failed(refused))), vec![tr!("arca.hub_refused")]);
+        let other = arca_restore_lines(&RestoreOutcome::Refused(RestoreRefusal::Failed(anyhow::anyhow!("the hub is down"))));
+        assert_eq!(other, vec!["the hub is down".to_string()]);
+    }
+
+    #[test]
+    fn restore_is_a_command_and_what_is_typed_after_it_is_never_kept() {
+        speak(i18n::Locale::En);
+        assert!(matches!(commands::parse_command("/arca restore"), commands::ParseOutcome::Recognized(commands::Command::ArcaRestore)));
+        for line in ["/arca restore abandon", "/arca restore a b c d e f g h i j k", "/ARCA Restore abandon ability"] {
+            assert!(!keep_in_history(line), "{line}");
+            let said = unknown_command_lines(line);
+            assert!(!said.contains("abandon") && !said.contains("a b c"), "{line}: {said}");
+            assert_eq!(said, tr!("arca.restore_no_arguments"), "{line}");
+        }
+        assert!(keep_in_history("/arca restore"), "the command alone is an ordinary line");
     }
 
     #[tokio::test]

@@ -14,8 +14,12 @@
 //! environment: the device token would go with them. What comes back is read up to a cap, so a hub cannot make a device hold
 //! more than it documents.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
+use arca_core::crypto::VaultKey;
+use arca_core::recovery::PhraseError;
+use arca_core::store::BlobStore;
 use reqwest::{Client, Method, StatusCode, Url};
 use warden_truthid::crypto::{canonical_public_key, ecies_decrypt, ecies_encrypt, generate_ecies_keypair, EciesKeyPair};
 
@@ -452,5 +456,80 @@ impl Received {
 impl std::fmt::Debug for Received {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Received(<redacted>)")
+    }
+}
+
+// ---------- restoring from the 24 words (warden ADR 0007, P225) ----------
+
+/// Why the 24 words were not adopted. Each screen says it in its own words. Nothing is written when one of these is returned,
+/// except by `FoundKey::adopt`'s `Failed`, which may come after the key was saved.
+#[derive(Debug)]
+pub enum RestoreRefusal {
+    /// This device already has a key.
+    HasKey,
+    /// A key file is there and cannot be read (or the path is a link that leads nowhere).
+    KeyUnreadable(PathBuf),
+    /// Files of an earlier arca vault are still here, without a key.
+    Leftovers(Vec<PathBuf>),
+    /// The vault folder has files the first snapshot would take, which would win over the hub's in a conflict.
+    VaultHasFiles,
+    BadPhrase(PhraseError),
+    /// The hub showed no manifest at all.
+    EmptyHub,
+    /// The hub showed manifests and the words open none.
+    NoneOpens,
+    Failed(anyhow::Error),
+}
+
+/// Whether this device may take a key from the 24 words.
+pub async fn restore_precheck(_engine: &SyncEngine) -> Result<(), RestoreRefusal> {
+    Ok(())
+}
+
+/// The key the typed words stand for, not yet looked for on any hub.
+pub struct TypedKey(#[allow(dead_code)] Option<VaultKey>);
+
+impl TypedKey {
+    pub fn from_phrase(_phrase: &str) -> Result<TypedKey, RestoreRefusal> {
+        Ok(TypedKey(None))
+    }
+
+    /// Finds the key epoch in `store` (the hub). Nothing is written.
+    pub async fn find<S: BlobStore>(self, _store: &S) -> Result<FoundKey, RestoreRefusal> {
+        Err(RestoreRefusal::Failed(anyhow::anyhow!("not written yet")))
+    }
+}
+
+/// A key that opens what a hub showed, not yet saved.
+pub struct FoundKey {
+    epoch: u32,
+    newer: bool,
+}
+
+impl FoundKey {
+    pub fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
+    /// Whether the hub has manifests marked as newer than `epoch` that the words do not open. The mark is not authenticated.
+    pub fn has_newer(&self) -> bool {
+        self.newer
+    }
+
+    /// Saves the key on this device.
+    pub async fn adopt(self, _engine: &SyncEngine) -> Result<(), RestoreRefusal> {
+        Err(RestoreRefusal::Failed(anyhow::anyhow!("not written yet")))
+    }
+}
+
+impl std::fmt::Debug for TypedKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TypedKey(<redacted>)")
+    }
+}
+
+impl std::fmt::Debug for FoundKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FoundKey").field("epoch", &self.epoch).field("newer", &self.newer).finish_non_exhaustive()
     }
 }

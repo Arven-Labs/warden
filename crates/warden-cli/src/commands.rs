@@ -107,6 +107,8 @@ pub enum Command {
     ArcaRotateResume,
     /// `/arca phrase` — the 24 words of the vault key, on request (warden ADR 0007).
     ArcaPhrase,
+    /// `/arca restore` — on a device with no key: takes it from the 24 words and the hub (warden ADR 0007).
+    ArcaRestore,
     /// `/arca pair offer` — on the new device: offers itself to the hub and waits for the key (arca ADR 0016).
     ArcaPairOffer,
     /// `/arca pair grant` — on the device that has the key: hands it to a waiting offer.

@@ -216,4 +216,13 @@ mod tests {
         assert!(classify_plain_line("exit") == PlainRoute::Quit);
         assert!(classify_plain_line("quit") == PlainRoute::Quit);
     }
+
+    /// `/arca restore <words>` typed where there are no slash commands: the line would go to the model with the words in it.
+    #[test]
+    fn a_restore_line_with_words_never_goes_to_the_model() {
+        let [zoo, _, _] = real_phrases();
+        for line in [format!("/arca restore {zoo}"), "/arca restore abandon".to_string(), "/ARCA Restore abandon".to_string()] {
+            assert!(classify_plain_line(&line) == PlainRoute::BlockedPhrase, "a restore line would be sent to the model");
+        }
+    }
 }

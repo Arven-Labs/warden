@@ -4901,3 +4901,87 @@ async fn a_newer_key_is_told_before_the_anchor_and_the_swap_ends_it() {
     assert!(!anchor_path_for(&g.b.manifest).exists(), "the swap confirmed a head of its own");
     g.b.engine.arca_sync(&g.b_store, 22).await.expect("the swapped device syncs");
 }
+
+// ---------- restoring from the 24 words (warden ADR 0007, P225) ----------
+
+use warden_sync::arca_pairing::{restore_precheck, RestoreRefusal, TypedKey};
+use warden_sync::arca_sync::is_auth_rejected;
+
+fn phrase_of(key: [u8; 32]) -> String {
+    VaultKey::from_bytes(key).to_phrase().unwrap().words().collect::<Vec<_>>().join(" ")
+}
+
+/// What `/arca restore` does with the words on a device with nothing, then `/arca on` (no logins) and one cycle.
+async fn restore_on(device: &Device, phrase: &str, store: &HubStore, now_ms: u64) -> (u32, bool) {
+    restore_precheck(&device.engine).await.expect("a device with nothing");
+    let found = TypedKey::from_phrase(phrase).expect("a valid phrase").find(store).await.expect("the words open the vault");
+    let shown = (found.epoch(), found.has_newer());
+    found.adopt(&device.engine).await.expect("saved");
+    device.engine.0.arca_enable(false, now_ms).await.expect("the mode turns on over an empty folder");
+    shown
+}
+
+#[tokio::test]
+async fn a_device_restored_from_the_words_gets_the_files_and_the_hub_loses_nothing() {
+    let hub = hub().await;
+    let (a, key) = first_device("a-restore");
+    write(&a, "note.md", "hello");
+    write(&a, "deep/dir/idea.md", "an idea");
+    write_login(&a, "github.json", "token");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let store_a = hub.store("dev-a");
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    let before = (files(&a.vault), logins(&a));
+
+    let new = device("new-restore");
+    let store_new = hub.store("dev-new");
+    assert_eq!(restore_on(&new, &phrase_of(key), &store_new, 3).await, (0, false));
+    new.engine.arca_sync(&store_new, 4).await.expect("the first cycle of the restored device");
+    assert_eq!(files(&new.vault), before.0, "the files come back");
+
+    a.engine.arca_sync(&store_a, 5).await.unwrap();
+    assert_eq!((files(&a.vault), logins(&a)), before, "the device that had them loses and changes nothing");
+    let tips = arca_view(&new, key).heads().await.unwrap().tips;
+    assert_eq!(tips.len(), 1);
+    assert_eq!(tips[0].manifest.files.iter().filter(|file| file.class == Class::Secret).count(), 1, "the login stays in the group's history");
+}
+
+#[tokio::test]
+async fn words_of_the_key_in_use_restore_after_a_key_change() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "restore-epoch").await;
+    let new = device("restore-epoch-new");
+    let store = hub.store("dev-restore-epoch-new");
+
+    assert_eq!(restore_on(&new, &g.a_phrase, &store, 20).await, (1, false));
+    new.engine.arca_sync(&store, 21).await.expect("syncs with the key in use");
+    assert_eq!(files(&new.vault), files(&g.a.vault));
+    assert!(!files(&new.vault).is_empty(), "premise: there was something to bring back");
+}
+
+#[tokio::test]
+async fn words_from_before_a_key_change_are_told_and_the_cycle_then_asks_for_the_newer_key() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "restore-old").await;
+    let old_key = g.b.engine.export_vault_key().unwrap();
+    let new = device("restore-old-new");
+    let store = hub.store("dev-restore-old-new");
+
+    assert_eq!(restore_on(&new, &phrase_of(old_key), &store, 20).await, (0, true));
+    let why = format!("{:#}", new.engine.arca_sync(&store, 21).await.expect_err("the key changed"));
+    assert!(why.contains("a newer key is announced for this vault"), "{why}");
+    assert!(!new.engine.arca_pending_epochs().await.unwrap().is_empty(), "there is something to acknowledge");
+}
+
+#[tokio::test]
+async fn a_hub_that_refuses_the_token_saves_nothing_and_says_so() {
+    let hub = hub().await;
+    let (_, key) = synced_device(&hub, "a-refused").await;
+    let new = device("restore-refused");
+    let store = HubStore::new(&format!("http://{}", hub.addr), "not-a-token").unwrap();
+
+    let refusal = TypedKey::from_phrase(&phrase_of(key)).unwrap().find(&store).await.map(|_| ());
+    let Err(RestoreRefusal::Failed(why)) = refusal else { panic!("{refusal:?}") };
+    assert!(is_auth_rejected(&why), "the screen tells a refused token apart: {why:#}");
+    assert!(!new.manifest.with_file_name("sync_secrets.json").exists());
+}
