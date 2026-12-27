@@ -147,6 +147,34 @@ async fn caches_locks_and_conflict_copies_do_not_block() {
     restore_precheck(&device.engine).await.expect("nothing of this is a vault left over");
 }
 
+/// A path under a file cannot be looked at (not "not found"): what cannot be looked at is never read as absent.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_cannot_be_looked_at_counts_as_there() {
+    let base = temp_dir("not-a-dir");
+    std::fs::write(base.join("file"), "x").unwrap();
+    let under = base.join("file");
+    let engine = |secrets: PathBuf, manifest: PathBuf| SyncEngine::new(base.join("vault"), base.join("config.toml"), secrets, manifest);
+
+    let key = engine(under.join("sync_secrets.json"), base.join("sync_manifest.json"));
+    let refusal = restore_precheck(&key).await;
+    assert!(matches!(&refusal, Err(RestoreRefusal::KeyUnreadable(path)) if *path == under.join("sync_secrets.json")), "{refusal:?}");
+
+    let left = engine(base.join("sync_secrets.json"), under.join("sync_manifest.json"));
+    let refusal = restore_precheck(&left).await;
+    assert!(matches!(&refusal, Err(RestoreRefusal::Leftovers(paths)) if paths.contains(&under.join("arca_mode.json"))), "{refusal:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_vault_link_that_leads_nowhere_is_not_an_empty_folder() {
+    let device = device("dangling-vault");
+    std::fs::remove_dir_all(device.base.join("vault")).unwrap();
+    std::os::unix::fs::symlink(device.base.join("nowhere"), device.base.join("vault")).unwrap();
+    let refusal = restore_precheck(&device.engine).await;
+    assert!(matches!(&refusal, Err(RestoreRefusal::Failed(why)) if format!("{why:#}").contains("cannot be read")), "{refusal:?}");
+}
+
 #[tokio::test]
 async fn a_vault_folder_with_a_file_is_refused() {
     let device = device("full-vault");

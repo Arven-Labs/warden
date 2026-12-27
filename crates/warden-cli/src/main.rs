@@ -131,7 +131,7 @@ fn classify_plain_line(input: &str) -> PlainRoute {
         PlainRoute::Skip
     } else if input == "exit" || input == "quit" {
         PlainRoute::Quit
-    } else if commands::is_bare_phrase(input) {
+    } else if commands::is_bare_phrase(input) || commands::is_restore_with_arguments(input) {
         PlainRoute::BlockedPhrase
     } else {
         PlainRoute::Chat

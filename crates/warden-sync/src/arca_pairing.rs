@@ -18,6 +18,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use arca_core::crypto::VaultKey;
+use arca_core::discover::{discover_epoch, DiscoverError};
+use arca_core::manifest::Class;
 use arca_core::recovery::PhraseError;
 use arca_core::store::BlobStore;
 use reqwest::{Client, Method, StatusCode, Url};
@@ -422,9 +424,6 @@ impl Received {
     /// the key. A store with no manifest is a vault that never wrote one, so epoch 0. A key that opens none of the manifests
     /// is refused (`Adopt`), and a store that cannot be read is `Hub`; in both cases nothing is written.
     pub async fn confirm<S: arca_core::store::BlobStore>(self, typed_fingerprint: &str, store: &S, engine: &SyncEngine) -> Result<(), PairingError> {
-        use arca_core::crypto::VaultKey;
-        use arca_core::discover::{discover_epoch, DiscoverError};
-
         if normalized(typed_fingerprint) != normalized(&key_fingerprint(&self.key)) {
             return Err(PairingError::FingerprintMismatch);
         }
@@ -481,27 +480,103 @@ pub enum RestoreRefusal {
     Failed(anyhow::Error),
 }
 
-/// Whether this device may take a key from the 24 words.
-pub async fn restore_precheck(_engine: &SyncEngine) -> Result<(), RestoreRefusal> {
-    Ok(())
+/// How long saving the key waits for another process that holds the sync lock: a person is at the screen.
+const RESTORE_LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// Whether this device may take a key from the 24 words: it has no key, nothing is left of an earlier arca vault, and the vault
+/// folder is empty. What cannot be looked at is never read as "not there".
+pub async fn restore_precheck(engine: &SyncEngine) -> Result<(), RestoreRefusal> {
+    let secrets = &engine.secrets_path;
+    match std::fs::symlink_metadata(secrets) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(RestoreRefusal::KeyUnreadable(secrets.clone())),
+        Ok(_) => {
+            return Err(match crate::manifest::load_secrets(secrets) {
+                Ok(Some(_)) => RestoreRefusal::HasKey,
+                _ => RestoreRefusal::KeyUnreadable(secrets.clone()),
+            })
+        }
+    }
+    let left = leftovers(engine);
+    if !left.is_empty() {
+        return Err(RestoreRefusal::Leftovers(left));
+    }
+    vault_has_nothing(engine.vault.root().clone()).await
+}
+
+/// What an earlier arca vault leaves behind. `.seen`, `.lock`, the verify counter and the conflict copies are not here: they do not
+/// change what the restored device does. `sync_manifest.json` is here because saving the key rewrites it.
+fn leftovers(engine: &SyncEngine) -> Vec<PathBuf> {
+    use crate::arca_mode::{anchor_path_for, folder_path_for, incomplete_path_for, mode_path_for, state_path_for, store_path_for, swap_mark_path_for};
+
+    let manifest = &engine.manifest_path;
+    let beside = [
+        mode_path_for(manifest),
+        state_path_for(manifest),
+        manifest.with_file_name("arca_state.json.foreign"),
+        store_path_for(manifest),
+        folder_path_for(manifest),
+        anchor_path_for(manifest),
+        incomplete_path_for(manifest),
+        swap_mark_path_for(manifest),
+        manifest.clone(),
+    ];
+    let mut left: Vec<PathBuf> = beside
+        .into_iter()
+        .filter(|path| !matches!(std::fs::symlink_metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound))
+        .collect();
+    // The journal of an interrupted apply lives in the vault folder. A folder that cannot be looked into is refused by the scan
+    // that follows, with its cause, so only a journal that is really seen counts here.
+    let journal = engine.vault.root().join(".arca-apply-journal");
+    if std::fs::symlink_metadata(&journal).is_ok() {
+        left.push(journal);
+    }
+    left
+}
+
+/// Refuses a vault folder with a file the first snapshot would take: that snapshot is dated now, so in a conflict it wins over the
+/// hub's on every device (arca `merge.rs`). The same scan as `refuse_if_the_vault_was_emptied`.
+async fn vault_has_nothing(root: PathBuf) -> Result<(), RestoreRefusal> {
+    let unreadable = |why: &dyn std::fmt::Display| RestoreRefusal::Failed(anyhow::anyhow!("the vault folder {} cannot be read: {why}", root.display()));
+    let scan_root = root.clone();
+    match tokio::task::spawn_blocking(move || arca_core::scan::scan_class_with(Class::Vault, &scan_root, None)).await {
+        Ok(Ok(scan)) if scan.candidates.is_empty() => Ok(()),
+        Ok(Ok(_)) => Err(RestoreRefusal::VaultHasFiles),
+        // Only a root that is really not there counts as empty: a link that leads nowhere is unreadable.
+        Ok(Err(error))
+            if error.kind() == std::io::ErrorKind::NotFound && matches!(std::fs::symlink_metadata(&root), Err(e) if e.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(())
+        }
+        Ok(Err(error)) => Err(unreadable(&error)),
+        Err(error) => Err(unreadable(&error)),
+    }
 }
 
 /// The key the typed words stand for, not yet looked for on any hub.
-pub struct TypedKey(#[allow(dead_code)] Option<VaultKey>);
+pub struct TypedKey(VaultKey);
 
 impl TypedKey {
-    pub fn from_phrase(_phrase: &str) -> Result<TypedKey, RestoreRefusal> {
-        Ok(TypedKey(None))
+    pub fn from_phrase(phrase: &str) -> Result<TypedKey, RestoreRefusal> {
+        VaultKey::from_phrase(phrase).map(TypedKey).map_err(RestoreRefusal::BadPhrase)
     }
 
-    /// Finds the key epoch in `store` (the hub). Nothing is written.
-    pub async fn find<S: BlobStore>(self, _store: &S) -> Result<FoundKey, RestoreRefusal> {
-        Err(RestoreRefusal::Failed(anyhow::anyhow!("not written yet")))
+    /// Finds the key epoch in `store` (the hub). Nothing is written. Unlike the pairing, a store with no manifest is a refusal:
+    /// there is nothing to restore, and the key would be saved for nothing. The download of every manifest has no total deadline.
+    pub async fn find<S: BlobStore>(self, store: &S) -> Result<FoundKey, RestoreRefusal> {
+        match discover_epoch(store, &self.0).await {
+            Ok(found) => Ok(FoundKey { epoch: found.epoch, newer: !found.newer.is_empty(), key: self.0 }),
+            Err(DiscoverError::Empty) => Err(RestoreRefusal::EmptyHub),
+            Err(DiscoverError::NoneOpens) => Err(RestoreRefusal::NoneOpens),
+            // The `StoreError` stays in the chain: `is_auth_rejected` reads it there.
+            Err(DiscoverError::Store(error)) => Err(RestoreRefusal::Failed(anyhow::Error::new(error).context("reading the hub"))),
+        }
     }
 }
 
 /// A key that opens what a hub showed, not yet saved.
 pub struct FoundKey {
+    key: VaultKey,
     epoch: u32,
     newer: bool,
 }
@@ -516,9 +591,13 @@ impl FoundKey {
         self.newer
     }
 
-    /// Saves the key on this device.
-    pub async fn adopt(self, _engine: &SyncEngine) -> Result<(), RestoreRefusal> {
-        Err(RestoreRefusal::Failed(anyhow::anyhow!("not written yet")))
+    /// Saves the key on this device, after looking at it again under the sync lock: the person may have taken any time to
+    /// answer. `init_fresh` and the pairings do not take this lock, so a race with them stays possible.
+    pub async fn adopt(self, engine: &SyncEngine) -> Result<(), RestoreRefusal> {
+        let lock = crate::lock::lock_path_for(&engine.manifest_path);
+        let _one_at_a_time = crate::lock::SyncLock::acquire_with_timeout(&lock, RESTORE_LOCK_WAIT).await.map_err(RestoreRefusal::Failed)?;
+        restore_precheck(engine).await?;
+        engine.adopt_vault_key(*self.key.export_bytes(), self.epoch).map_err(RestoreRefusal::Failed)
     }
 }
 

@@ -77,7 +77,7 @@ use warden_bootstrap::arca_hub;
 use warden_bootstrap::remote_identities::RemoteIdentity;
 use warden_bootstrap::saved_hubs::SavedHub;
 use warden_sync::arca_mode::{AnchorError, ArcaMode};
-use warden_sync::arca_pairing::{HubAccess, PendingOffer, RestoreRefusal};
+use warden_sync::arca_pairing::{restore_precheck, HubAccess, PendingOffer, RestoreRefusal, TypedKey};
 use warden_sync::arca_sync::{is_auth_rejected, ArcaSyncReport, BlobStore, PendingEpoch, PhraseRefusal, RecoveryPhrase};
 use warden_sync::arca_key_swap::{run_grant_replacing, run_replace_key, KeySwapError};
 use warden_sync::arca_pairing_flow::{run_grant, run_offer, Ask, FlowError, PairingPrompts, Shown, Wait};
@@ -1168,6 +1168,8 @@ fn phrase_screen_still_valid(shown_for: (u16, u16), now: Option<(u16, u16)>) -> 
 fn unknown_command_lines(raw: &str) -> String {
     if commands::is_rotate_with_arguments(raw) {
         tr!("arca.rotate_no_arguments")
+    } else if commands::is_restore_with_arguments(raw) {
+        tr!("arca.restore_no_arguments")
     } else {
         tr!("command.unknown", command = raw.split_whitespace().next().unwrap_or(""))
     }
@@ -1745,6 +1747,7 @@ async fn cmd_help(terminal: &mut CliTerminal) -> anyhow::Result<()> {
         ("/arca rotate", "help.arca_rotate"),
         ("/arca rotate resume", "help.arca_rotate_resume"),
         ("/arca phrase", "help.arca_phrase"),
+        ("/arca restore", "help.arca_restore"),
         ("/arca pair offer", "help.arca_pair_offer"),
         ("/arca pair grant", "help.arca_pair_grant"),
     ]
@@ -4590,21 +4593,106 @@ enum RestoreOutcome {
     Restored,
 }
 
-/// `/arca restore` apart from the screen. `connect` makes the hub from what was typed.
+struct TerminalRestoreAsker<'a> {
+    terminal: &'a mut CliTerminal,
+}
+
+impl RestoreAsker for TerminalRestoreAsker<'_> {
+    async fn confirm(&mut self, warning: String) -> anyhow::Result<Option<String>> {
+        render_message_card(self.terminal, "arca", accent_style(), vec![(warning, Style::default())])?;
+        discard_pending_keys();
+        prompt_field(self.terminal, &tr!("arca.restore_continue"), "").await
+    }
+
+    async fn phrase(&mut self) -> anyhow::Result<Option<String>> {
+        discard_pending_keys();
+        match read_phrase_field(self.terminal, &tr!("arca.restore_ask_phrase")).await? {
+            LineOutcome::Submitted(typed) => Ok(Some(typed)),
+            LineOutcome::Exit => Ok(None),
+        }
+    }
+
+    async fn hub(&mut self) -> anyhow::Result<Option<(String, String)>> {
+        discard_pending_keys();
+        ask_hub_credentials(self.terminal).await
+    }
+}
+
+/// `/arca restore` apart from the screen. `connect` makes the hub from what was typed. Nothing is written before the last step.
 async fn arca_restore_run<S: BlobStore>(
-    _engine: &warden_sync::SyncEngine,
-    _asker: &mut impl RestoreAsker,
-    _connect: impl FnOnce(&str, &str) -> Result<S, String>,
+    engine: &warden_sync::SyncEngine,
+    asker: &mut impl RestoreAsker,
+    connect: impl FnOnce(&str, &str) -> Result<S, String>,
 ) -> anyhow::Result<RestoreOutcome> {
-    Ok(RestoreOutcome::Cancelled)
+    use RestoreOutcome::{BadHub, Cancelled, Refused, Restored};
+
+    if let Err(refusal) = restore_precheck(engine).await {
+        return Ok(Refused(refusal));
+    }
+    if !asker.confirm(tr!("arca.restore_warning")).await?.is_some_and(|answer| is_yes(&answer)) {
+        return Ok(Cancelled);
+    }
+    let Some(phrase) = asker.phrase().await?.filter(|typed| !typed.trim().is_empty()) else { return Ok(Cancelled) };
+    let typed = TypedKey::from_phrase(&phrase);
+    drop(phrase);
+    let typed = match typed {
+        Ok(typed) => typed,
+        Err(refusal) => return Ok(Refused(refusal)),
+    };
+    let Some((url, token)) = asker.hub().await? else { return Ok(Cancelled) };
+    let store = match connect(&url, &token) {
+        Ok(store) => store,
+        Err(why) => return Ok(BadHub(why)),
+    };
+    let found = match typed.find(&store).await {
+        Ok(found) => found,
+        Err(refusal) => return Ok(Refused(refusal)),
+    };
+    if found.has_newer() && !asker.confirm(tr!("arca.restore_newer")).await?.is_some_and(|answer| is_yes(&answer)) {
+        return Ok(Cancelled);
+    }
+    Ok(match found.adopt(engine).await {
+        Ok(()) => Restored,
+        Err(refusal) => Refused(refusal),
+    })
 }
 
-fn arca_restore_lines(_outcome: &RestoreOutcome) -> Vec<String> {
-    Vec::new()
+fn arca_restore_lines(outcome: &RestoreOutcome) -> Vec<String> {
+    let line = match outcome {
+        RestoreOutcome::Cancelled => tr!("arca.cancelled"),
+        RestoreOutcome::BadHub(why) => why.clone(),
+        RestoreOutcome::Restored => tr!("arca.restore_done"),
+        RestoreOutcome::Refused(refusal) => match refusal {
+            RestoreRefusal::HasKey => tr!("arca.restore_has_key"),
+            RestoreRefusal::KeyUnreadable(path) => tr!("arca.restore_key_unreadable", path = path.display()),
+            RestoreRefusal::Leftovers(paths) => {
+                let paths = paths.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ");
+                tr!("arca.restore_leftovers", paths = paths)
+            }
+            RestoreRefusal::VaultHasFiles => tr!("arca.restore_vault_has_files"),
+            RestoreRefusal::BadPhrase(error) => error.to_string(),
+            RestoreRefusal::EmptyHub => tr!("arca.restore_empty_hub"),
+            RestoreRefusal::NoneOpens => tr!("arca.restore_none_opens"),
+            RestoreRefusal::Failed(error) if is_auth_rejected(error) => tr!("arca.hub_refused"),
+            RestoreRefusal::Failed(error) => format!("{error:#}"),
+        },
+    };
+    vec![line]
 }
 
-async fn cmd_arca_restore(terminal: &mut CliTerminal, _session: &CliSession) -> anyhow::Result<()> {
-    cancelled_card(terminal)
+async fn cmd_arca_restore(terminal: &mut CliTerminal, session: &CliSession) -> anyhow::Result<()> {
+    let engine = make_sync_engine(session)?;
+    let outcome = arca_restore_run(&engine, &mut TerminalRestoreAsker { terminal: &mut *terminal }, hub_store_for).await?;
+    let message = arca_restore_lines(&outcome).join("\n");
+    match outcome {
+        RestoreOutcome::Restored => render_message_card(terminal, "arca", accent_style(), vec![(message, Style::default())]),
+        // Keys typed while a question was open must not land on the prompt.
+        RestoreOutcome::Cancelled => {
+            discard_pending_keys();
+            cancelled_card(terminal)
+        }
+        _ => arca_error_card(terminal, message),
+    }
 }
 
 /// How long the new device waits for a grant: the same 10 minutes an offer lives on the hub.
@@ -7990,7 +8078,13 @@ mod tests {
     /// The local store of a device that has the mode on stands for the hub.
     async fn restore_from(old: &Device, new: &Device, script: &mut RestoreScript) -> RestoreOutcome {
         let store = store_path_for(&old.base.join("sync_manifest.json"));
-        arca_restore_run(&new.engine, script, |_, _| DiskStore::open(store).map_err(|e| e.to_string())).await.unwrap()
+        let typed = script.hub.clone();
+        arca_restore_run(&new.engine, script, |url, token| {
+            assert_eq!(Some((url.to_string(), token.to_string())), typed, "the address and the token reach the hub as typed");
+            DiskStore::open(store).map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap()
     }
 
     #[tokio::test]
