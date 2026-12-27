@@ -571,7 +571,7 @@ impl TypedKey {
     pub async fn find<S: BlobStore>(self, store: &S) -> Result<FoundKey, RestoreRefusal> {
         match discover_epoch(store, &self.0).await {
             Ok(found) => Ok(FoundKey { epoch: found.epoch, newer: !found.newer.is_empty(), key: self.0 }),
-            Err(DiscoverError::Empty) => Err(RestoreRefusal::EmptyHub),
+            Err(DiscoverError::Empty) => Ok(FoundKey { epoch: 0, newer: false, key: self.0 }),
             Err(DiscoverError::NoneOpens) => Err(RestoreRefusal::NoneOpens),
             // The `StoreError` stays in the chain: `is_auth_rejected` reads it there.
             Err(DiscoverError::Store(error)) => Err(RestoreRefusal::Failed(anyhow::Error::new(error).context("reading the hub"))),
