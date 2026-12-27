@@ -1045,7 +1045,6 @@ const MAX_UNREAD_NAMED: usize = 10;
 fn unread_notice(mut unread: Vec<String>) -> String {
     unread.sort();
     let more = unread.len().saturating_sub(MAX_UNREAD_NAMED);
-    unread.truncate(MAX_UNREAD_NAMED);
     let rest = if more > 0 { format!(" (and {more} more)") } else { String::new() };
     // A file name may hold a line break, which would put text of its own in a system message.
     let names = unread.iter().map(|name| name.replace(char::is_control, "?")).collect::<Vec<_>>().join(", ");
