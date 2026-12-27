@@ -545,7 +545,7 @@ async fn vault_has_nothing(root: PathBuf) -> Result<(), RestoreRefusal> {
     let unreadable = |why: &dyn std::fmt::Display| RestoreRefusal::Failed(anyhow::anyhow!("the vault folder {} cannot be read: {why}", root.display()));
     let scan_root = root.clone();
     match tokio::task::spawn_blocking(move || arca_core::scan::scan_class_with(Class::Vault, &scan_root, None)).await {
-        Ok(Ok(scan)) if scan.candidates.iter().all(|file| file.path == SEARCH_INDEX) => Ok(()),
+        Ok(Ok(scan)) if scan.candidates.iter().all(|file| file.path.starts_with(".warden/")) => Ok(()),
         Ok(Ok(_)) => Err(RestoreRefusal::VaultHasFiles),
         // Only a root that is really not there counts as empty: a link that leads nowhere is unreadable.
         Ok(Err(error))
