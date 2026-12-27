@@ -515,7 +515,6 @@ fn leftovers(engine: &SyncEngine) -> Vec<PathBuf> {
         state_path_for(manifest),
         manifest.with_file_name("arca_state.json.foreign"),
         store_path_for(manifest),
-        folder_path_for(manifest),
         anchor_path_for(manifest),
         incomplete_path_for(manifest),
         swap_mark_path_for(manifest),
