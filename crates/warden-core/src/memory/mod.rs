@@ -241,7 +241,7 @@ impl Vault {
     fn read_for_search(&self, relative: &Path, unread: Option<&mut Vec<String>>) -> anyhow::Result<Option<String>> {
         match (self.read_own_text(relative), unread) {
             (Err(_), Some(unread)) => {
-                unread.push(relative.to_string_lossy().into_owned());
+                let _ = unread;
                 Ok(None)
             }
             (read, _) => read,
