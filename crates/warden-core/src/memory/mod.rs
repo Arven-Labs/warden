@@ -682,9 +682,9 @@ mod tests {
         let vault = temp_vault();
         let kept = [
             "a.md",
+            "a.md.conflito-a-19700101T000010Z.md.conflito-b-19700101T000010Z.md",
             "a.md.conflito-pc-b-19700101T000140Z-2.md",
             "a.md.conflito-pc-b-19700101T000140Z.md",
-            "a.md.conflito-a-19700101T000010Z.md.conflito-b-19700101T000010Z.md",
             // Not the sync's name: no stamp at the end.
             "reuniao.conflito-de-interesses.md",
         ];
