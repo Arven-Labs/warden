@@ -363,7 +363,9 @@ impl Vault {
             }
             let path = entry.path();
             if path.is_dir() {
-                if markdown_only && (readable == Path::new(SKILLS_DIR) || (skip_projects && readable == Path::new(PROJECTS_DIR))) {
+                // A hidden folder is the machine's (`.warden/` holds the search index, and a sync conflict leaves a `.md` copy
+                // of it there, full of excerpts): never part of what is listed or searched.
+                if markdown_only && (name.starts_with('.') || readable == Path::new(SKILLS_DIR) || (skip_projects && readable == Path::new(PROJECTS_DIR))) {
                     continue;
                 }
                 self.collect_files(&path, &readable, markdown_only, skip_projects, out)?;
