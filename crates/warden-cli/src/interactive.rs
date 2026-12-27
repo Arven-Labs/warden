@@ -4629,7 +4629,7 @@ async fn arca_restore_run<S: BlobStore>(
     if let Err(refusal) = restore_precheck(engine).await {
         return Ok(Refused(refusal));
     }
-    if !asker.confirm(tr!("arca.restore_warning")).await?.is_some_and(|answer| is_yes(&answer)) {
+    if !asker.confirm(tr!("arca.restore_warning")).await?.is_some_and(|answer| answer != "n") {
         return Ok(Cancelled);
     }
     let Some(phrase) = asker.phrase().await?.filter(|typed| !typed.trim().is_empty()) else { return Ok(Cancelled) };
