@@ -2048,7 +2048,7 @@ fn note_not_kept(report: &ReplicateReport, not_kept: &mut HashSet<ObjectId>, for
     }
     not_kept.extend(report.malformed.iter().copied());
     not_kept.extend(report.foreign_epochs.iter().map(|foreign| foreign.id));
-    not_kept.len() > before
+    not_kept.len() > before || !report.forged.is_empty() || !report.malformed.is_empty() || !report.foreign_epochs.is_empty()
 }
 
 /// Whether the round found damage that holds every manifest back, so that going on would only copy more before failing: a missing
