@@ -684,13 +684,17 @@ mod tests {
             "a.md",
             "a.md.conflito-pc-b-19700101T000140Z-2.md",
             "a.md.conflito-pc-b-19700101T000140Z.md",
+            "a.md.conflito-a-19700101T000010Z.md.conflito-b-19700101T000010Z.md",
             // Not the sync's name: no stamp at the end.
             "reuniao.conflito-de-interesses.md",
         ];
         for path in kept {
             vault.write(path, "dentist").unwrap();
         }
-        vault.write(".env.conflito-pc-20261031T140211Z.md", "dentist").unwrap();
+        // A device name may hold a hyphen.
+        vault.write(".env.conflito-pc-b-20261031T140211Z.md", "dentist").unwrap();
+        // A name the sync had to cut lost its `.md`: left out, note or not.
+        vault.write("long~1a2b3c4d.conflito-pc-20261031T140211Z.md", "dentist").unwrap();
         vault.write("notes/dados.json.conflito-pc-20261031T140211Z-2.md", "dentist").unwrap();
         // A copy of a copy is still a copy of what it came from.
         vault.write(".env.conflito-a-19700101T000010Z.md.conflito-b-19700101T000010Z.md", "dentist").unwrap();
