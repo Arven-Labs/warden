@@ -2021,7 +2021,7 @@ fn clear_swap_dir(swap: &Path) -> anyhow::Result<()> {
         let entry = entry.with_context(|| format!("reading {}", swap.display()))?;
         let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
         let name = entry.file_name();
-        if !is_dir || name == "arca-store" || name == PREVIOUS_STORE {
+        if !is_dir || !name.is_empty() || name == PREVIOUS_STORE {
             remove_if_there(&entry.path(), is_dir)?;
         }
     }
