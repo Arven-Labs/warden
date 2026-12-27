@@ -788,6 +788,7 @@ impl SyncEngine {
 
         let new = crate::manifest::SyncSecrets { vault_key, key_epoch, ..old };
         let swap = swap_dir_for(&self.manifest_path);
+        save_swap_mark(&swap_mark_path_for(&self.manifest_path), &seed, &sealed).map_err(failed)?;
         let done = match self.build_swap_copy(hub, &swap, &new, mode.secret_accepted, seed, now_ms).await {
             Ok(first) => self.put_swap_in_place(&swap, &new, &seed, &sealed, &first).map_err(failed),
             Err(error) => Err(error),
