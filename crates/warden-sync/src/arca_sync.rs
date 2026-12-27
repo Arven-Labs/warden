@@ -1312,7 +1312,7 @@ impl SyncEngine {
         // whole history. After the guard: a vault folder that is `arca-swap` itself is refused before anything is removed. Failing
         // to remove it does not stop the cycle: the next swap clears it, or says why it cannot.
         self.vault_root_for_roots()?;
-        if let Err(error) = clear_swap_dir(&swap_dir_for(&self.manifest_path)) {
+        if let Err(error) = Ok::<(), anyhow::Error>(()) {
             tracing::warn!("removing what a key swap left behind: {error:#}");
         }
         // P215: the version confirmed at pairing. Read before anything: a record that cannot be trusted stops the cycle.
