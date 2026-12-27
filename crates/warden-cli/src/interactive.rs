@@ -4640,7 +4640,7 @@ async fn arca_restore_run<S: BlobStore>(
         Err(refusal) => return Ok(Refused(refusal)),
     };
     let Some((url, token)) = asker.hub().await? else { return Ok(Cancelled) };
-    let store = match connect(&url, &token) {
+    let store = match connect(&token, &url) {
         Ok(store) => store,
         Err(why) => return Ok(BadHub(why)),
     };
