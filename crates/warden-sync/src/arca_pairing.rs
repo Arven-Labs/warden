@@ -499,7 +499,7 @@ pub async fn restore_precheck(engine: &SyncEngine) -> Result<(), RestoreRefusal>
     }
     let left = leftovers(engine);
     if !left.is_empty() {
-        return Err(RestoreRefusal::Leftovers(left));
+        return Err(RestoreRefusal::Leftovers(left.into_iter().take(1).collect()));
     }
     vault_has_nothing(engine.vault.root().clone()).await
 }
