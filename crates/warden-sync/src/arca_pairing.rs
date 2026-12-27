@@ -519,7 +519,6 @@ fn leftovers(engine: &SyncEngine) -> Vec<PathBuf> {
         anchor_path_for(manifest),
         incomplete_path_for(manifest),
         swap_mark_path_for(manifest),
-        manifest.clone(),
     ];
     let mut left: Vec<PathBuf> = beside
         .into_iter()
