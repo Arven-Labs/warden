@@ -794,7 +794,7 @@ impl SyncEngine {
         };
         // The old replica still inside `swap` means it could not be moved back: then it is not removed here (the next cycle or swap
         // does it).
-        if done.is_ok() || std::fs::symlink_metadata(swap.join(PREVIOUS_STORE)).is_err() {
+        if done.is_ok() {
             // Best effort: the failure that stopped the swap is the one to tell.
             let _ = clear_swap_dir(&swap);
         }
