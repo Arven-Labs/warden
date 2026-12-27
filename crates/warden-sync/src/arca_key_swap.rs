@@ -28,7 +28,8 @@ const HEAD_CODE_HEX: usize = 32;
 const FINGERPRINT_HEX: usize = 16;
 
 /// Why a key swap did not happen. When it is neither `Failed` nor `HistoryGap`, nothing was written on this device. After those two
-/// the vault and the key are as before, but the arca's local copy may have been rebuilt.
+/// the vault and the key are as before, and so is what the arca keeps here (P230): an error in the last step puts it back, short of
+/// a failure of that very undo.
 #[derive(Debug)]
 pub enum KeySwapError {
     /// The vault is not in arca mode: there is no key to swap.
@@ -48,7 +49,7 @@ pub enum KeySwapError {
     /// The hub handed over a manifest without one of its parents (T15): the swap stopped before the state and the key were saved.
     HistoryGap,
     Pairing(PairingError),
-    /// Anything else (the hub, the disk). A swap that stopped half way is finished by running it again after a cycle.
+    /// Anything else (the hub, the disk). A swap that stopped is finished by running it again.
     Failed(String),
 }
 

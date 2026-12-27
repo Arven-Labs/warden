@@ -97,6 +97,12 @@ pub fn swap_mark_path_for(manifest_path: &Path) -> PathBuf {
     manifest_path.with_file_name("arca_swap_pending")
 }
 
+/// Where a key swap builds the new replica, its state and the arca's notes, before anything of the device changes (P230). What is
+/// there outside a swap is what a process killed in the middle left, and the next cycle removes it.
+pub fn swap_dir_for(manifest_path: &Path) -> PathBuf {
+    manifest_path.with_file_name("arca-swap")
+}
+
 /// Where the cycle keeps the clear-text copy of the loser of a `config` or `secret` conflict (arca ADR 0010, 0014), as
 /// `<dir>/<class>/<path>.conflito-*`. Next to the manifest, so it is never inside the vault or the logins folder.
 pub fn conflicts_dir_for(manifest_path: &Path) -> PathBuf {

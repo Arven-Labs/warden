@@ -6,6 +6,18 @@
 
 ---
 
+### 2026-12-27 — P230: a troca de chave não apaga a cópia local antes de ter a nova (warden#1025, este PR)
+
+- **Pedido**: o dono pediu o P230 e escolheu montar a cópia ao lado. Plano aprovado.
+- **Feito**: a troca baixa e confere tudo em `arca-swap/` e só então troca as cópias por `rename`, com a chave por último. **Fora do plano, mudança minha e reversível** (achado das revisões): um erro no passo final desfaz o que foi escrito, na ordem inversa, e a marca da troca volta ao que era, a não ser que a réplica nova fique no lugar. Por causa do desfazer, se `arca_state.json`, `arca_folder.txt` ou `arca_swap_pending` existir e não puder ser lido, a troca agora para sem mudar nada (antes substituía o arquivo; lido no código, não reproduzido). **O dono aceitou como está em 2026-12-27.** Já previsto no plano: quem só tem disco para uma cópia do histórico passa a falhar (sem perder nada).
+- **Rodada vermelha**: `e15e726`, 9 testes caíram e 224 passaram. **Sem rodada vermelha**: `a_folder_in_place_of_the_cache_of_old_manifests_does_not_stop_the_swap`, `a_vault_folder_inside_the_swap_folder_is_not_emptied`, `a_vault_folder_that_is_the_swap_folder_is_refused_and_not_emptied`, `a_swap_that_cannot_write_its_mark_changes_nothing`, `a_swap_that_cannot_save_the_key_puts_everything_back` (reescrito) e os três de `undo_swap` no `warden-sync`.
+- **Revisões**: `security-auditor` no plano, no diff e em dois deltas; `adversarial-reviewer` no diff e em dois deltas. Sem crítico nem alto. Depois da última releitura só entraram um teste e documentação.
+- **Mutações** (#1026 a #1043, base `afad845`, fechadas): as 18 caíram; 17 com os testes previstos. Na primeira (a cópia nova aberta nos caminhos reais) o teste previsto **passou**: 38 outros a derrubaram, porque a troca deixa de funcionar; a garantia "a falha não toca no aparelho" é provada pelas 02, 03 e 06. Na 02 caiu também `patch_swaps_one_passage_and_keeps_everything_else`, do `warden-core`, que não usa o código mutado (P233).
+- **Não verificado**: hub real, disco cheio, queda de energia, `rename` de pasta no Windows e no macOS. Limites no P232.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-27 — P225, PR 2: `/arca restore` restaura o cofre pelas 24 palavras (warden#992, este PR)
 
 - **Pedido**: o dono seguiu a recomendação do PR 2 do P225. Plano aprovado; ADR 0007, itens 4 e 5.
