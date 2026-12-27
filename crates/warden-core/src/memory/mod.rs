@@ -603,7 +603,7 @@ fn is_copy_of_a_non_note(name: &str) -> bool {
     while let Some(before) = strip_conflict_tail(original) {
         original = before;
     }
-    original != name && !original.ends_with(".md")
+    original != name && !original.is_empty()
 }
 
 /// `x` for `x.conflito-<device>-<stamp>[-n].md`.
