@@ -650,6 +650,45 @@ mod tests {
         }
     }
 
+    /// The arca sync names the losing side of a conflict `<file>.conflito-<device>-<stamp>[-n].md`, whatever the file was. The
+    /// copy of a `.env` is not a note; the copy of a note still is.
+    #[test]
+    fn a_conflict_copy_of_what_was_never_a_note_is_neither_listed_nor_searched() {
+        let vault = temp_vault();
+        let kept = [
+            "a.md",
+            "a.md.conflito-pc-b-19700101T000140Z-2.md",
+            "a.md.conflito-pc-b-19700101T000140Z.md",
+            // Not the sync's name: no stamp at the end.
+            "reuniao.conflito-de-interesses.md",
+        ];
+        for path in kept {
+            vault.write(path, "dentist").unwrap();
+        }
+        vault.write(".env.conflito-pc-20261031T140211Z.md", "dentist").unwrap();
+        vault.write("notes/dados.json.conflito-pc-20261031T140211Z-2.md", "dentist").unwrap();
+        // A copy of a copy is still a copy of what it came from.
+        vault.write(".env.conflito-a-19700101T000010Z.md.conflito-b-19700101T000010Z.md", "dentist").unwrap();
+
+        let mut found: Vec<String> = vault.search("dentist", 10).unwrap().into_iter().map(|h| h.path).collect();
+        found.sort();
+        assert_eq!(found, kept);
+        let mut listed: Vec<String> = vault.list_files().unwrap().iter().map(|p| p.to_string_lossy().to_string()).collect();
+        listed.sort();
+        assert_eq!(listed, kept);
+    }
+
+    /// One `.md` that is not UTF-8 (a photo renamed, a note saved as latin-1) used to fail the whole search.
+    #[test]
+    fn a_file_that_is_not_text_does_not_silence_the_search() {
+        let vault = temp_vault();
+        vault.write("a.md", "dentist").unwrap();
+        std::fs::write(vault.root().join("photo.md"), [0xff, 0xfe, 0x00]).unwrap();
+
+        let hits = vault.search("dentist", 10).unwrap();
+        assert_eq!(hits.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(), ["a.md"]);
+    }
+
     /// P84: a member's vault with the owner's `casa` folder read-only and `trip` writable.
     fn mounted() -> (Vault, Arc<Vault>, Arc<Vault>) {
         let owner = temp_vault();
@@ -995,6 +1034,8 @@ mod tests {
         vault.write("blank.md", "").unwrap();
         // A copy the sync leaves in a hidden folder is not text to rank either.
         vault.write(".warden/semantic_index.json.conflito-pc-2026.md", "dentist").unwrap();
+        assert!(vault.search_semantic("anything", 8).unwrap().is_empty());
+        std::fs::write(vault.root().join("photo.md"), [0xff, 0xfe, 0x00]).unwrap();
         assert!(vault.search_semantic("anything", 8).unwrap().is_empty());
         assert!(!embed::vault_model_loaded(), "nothing to rank, so the model was never needed");
     }
