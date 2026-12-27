@@ -49,14 +49,22 @@ fn search_by_meaning_skips_an_unreadable_note_and_names_it() {
     let _turn = one_at_a_time();
     let vault = temp_vault();
     vault.write("dentist.md", "Appointment with the dentist on Friday morning.").unwrap();
-    vault.write("bad.md", "Buy eggs, bread and milk at the store.").unwrap();
-    std::fs::set_permissions(vault.root().join("bad.md"), std::fs::Permissions::from_mode(0o000)).unwrap();
-    assert!(vault.read("bad.md").is_err(), "premise: the note cannot be opened (not true for root)");
+    // Two bad notes: a search that stopped at the first one would name only one, in whatever order the folder is listed.
+    for bad in ["bad-a.md", "bad-b.md"] {
+        vault.write(bad, "Buy eggs, bread and milk at the store.").unwrap();
+        std::fs::set_permissions(vault.root().join(bad), std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(vault.read(bad).is_err(), "premise: the note cannot be opened (not true for root)");
+    }
+    vault.write("garden.md", "Water the tomato plants every morning.").unwrap();
 
     let found = vault.recall_semantic("do I have a medical checkup coming up?", 8).unwrap();
 
-    assert_eq!(found.hits.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(), ["dentist.md"]);
-    assert_eq!(found.unread, ["bad.md"]);
+    let mut paths = found.hits.iter().map(|h| h.path.as_str()).collect::<Vec<_>>();
+    paths.sort_unstable();
+    assert_eq!(paths, ["dentist.md", "garden.md"]);
+    let mut unread = found.unread;
+    unread.sort();
+    assert_eq!(unread, ["bad-a.md", "bad-b.md"]);
 }
 
 #[test]

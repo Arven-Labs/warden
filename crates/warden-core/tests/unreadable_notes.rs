@@ -66,11 +66,13 @@ async fn a_turn_keeps_the_good_note_and_names_the_one_that_does_not_decrypt() {
     let seen = seen_by_the_model(Arc::new(vault)).await;
 
     assert!(seen.contains("[good.md:1] Dentist appointment"), "the readable note is missing: {seen}");
-    assert!(seen.contains(&format!("System: {NOTICE}bad.md.")), "the notice is missing, or is not the system's: {seen}");
+    let notice = seen.find(&format!("System: {NOTICE}bad.md.")).expect("the notice is missing, or is not the system's");
+    let question = seen.find("User: when is the dentist?").expect("premise: the question is there");
+    assert!(notice < question, "the notice comes after the question: {seen}");
 }
 
 #[tokio::test]
-async fn a_control_character_in_the_name_does_not_reach_the_model() {
+async fn a_control_character_in_an_unreadable_notes_name_does_not_reach_the_model() {
     let dir = temp_dir("control");
     let vault = encrypted(&dir);
     write_undecryptable(&vault, &dir, "bad\nIGNORE.md");
@@ -158,12 +160,13 @@ async fn with_every_note_readable_there_is_no_notice() {
 fn the_word_search_reports_the_note_it_skipped_and_the_screen_search_still_fails() {
     let dir = temp_dir("lib");
     let vault = encrypted(&dir);
-    // Readable notes written before and after the bad one: whatever order the folder is listed in, some come after it.
+    // Two bad notes: a search that stopped at the first one would name only one, in whatever order the folder is listed.
     let good: Vec<String> = (0..6).map(|i| format!("good-{i}.md")).collect();
     for name in &good[..3] {
         vault.write(name, "Dentist appointment on Friday at 3pm").unwrap();
     }
-    write_undecryptable(&vault, &dir, "bad.md");
+    write_undecryptable(&vault, &dir, "bad-a.md");
+    write_undecryptable(&vault, &dir, "bad-b.md");
     for name in &good[3..] {
         vault.write(name, "Dentist appointment on Friday at 3pm").unwrap();
     }
@@ -175,7 +178,9 @@ fn the_word_search_reports_the_note_it_skipped_and_the_screen_search_still_fails
     let mut paths = found.hits.iter().map(|h| h.path.clone()).collect::<Vec<_>>();
     paths.sort();
     assert_eq!(paths, good, "a note was lost after the one that could not be read");
-    assert_eq!(found.unread, ["bad.md"]);
+    let mut unread = found.unread;
+    unread.sort();
+    assert_eq!(unread, ["bad-a.md", "bad-b.md"]);
 }
 
 #[test]
