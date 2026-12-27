@@ -366,7 +366,7 @@ impl Vault {
             if path.is_dir() {
                 // Hidden folders are skipped: `.warden/` holds the search index, and a sync conflict leaves a `.md` copy of it
                 // there, full of excerpts.
-                if markdown_only && (name.starts_with('.') || readable == Path::new(SKILLS_DIR) || (skip_projects && readable == Path::new(PROJECTS_DIR))) {
+                if markdown_only && (readable == Path::new(SKILLS_DIR) || (skip_projects && readable == Path::new(PROJECTS_DIR))) {
                     continue;
                 }
                 self.collect_files(&path, &readable, markdown_only, skip_projects, out)?;
