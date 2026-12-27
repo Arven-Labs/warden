@@ -2032,7 +2032,7 @@ async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote:
         new = note_not_kept(&report, &mut not_kept, &mut forged);
     }
     let cut = report.byte_limit_reached || report.object_limit_reached;
-    let stop = if cut && report.copied == 0 && !new && !has_damaged_blob(&report) { Stop::Stalled } else { Stop::Other };
+    let stop = if cut && report.copied == 0 && !has_damaged_blob(&report) { Stop::Stalled } else { Stop::Other };
     report.copied = copied;
     report.forged = forged;
     Ok(Pulled { report, stop })
