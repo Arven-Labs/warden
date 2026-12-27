@@ -523,7 +523,7 @@ fn leftovers(engine: &SyncEngine) -> Vec<PathBuf> {
     ];
     let mut left: Vec<PathBuf> = beside
         .into_iter()
-        .filter(|path| !matches!(std::fs::symlink_metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound))
+        .filter(|path| std::fs::symlink_metadata(path).is_ok())
         .collect();
     // The journal of an interrupted apply lives in the vault folder. A folder that cannot be looked into is refused by the scan
     // that follows, with its cause, so only a journal that is really seen counts here.
