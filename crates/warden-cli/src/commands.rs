@@ -262,7 +262,7 @@ const PHRASE_LINE_CHARS: usize = 64;
 /// `keep_in_history` asks as well), and neither does chat (no slash: whether chat should be guarded is the owner's decision, not this
 /// rule's).
 pub fn may_hold_a_phrase(input: &str) -> bool {
-    if is_rotate_with_arguments(input) || is_restore_with_arguments(input) {
+    if is_rotate_with_arguments(input) {
         return true;
     }
     let trimmed = input.trim();
