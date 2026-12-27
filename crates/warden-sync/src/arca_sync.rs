@@ -1869,20 +1869,21 @@ fn remove_if_there(path: &Path, dir: bool) -> anyhow::Result<()> {
 /// round (limit: a source that lists and never serves it fails every time, and only whoever runs the hub fixes that; the sync cycle
 /// keeps that error for after the merge and the push, `deferred_incompleteness`). The manifests are held back when a blob could not be read, and also when the round hit the arca's byte
 /// or object limit, and the limit is said first because it is what the arca asks the caller to go on from (an object counted as `unreadable`
-/// can even be a manifest, which holds nothing back). Whether repeating goes on from where it stopped depends on the caller:
-/// `resumes` is true when the local copy is kept between tries (the sync cycle, every few minutes, while the app is open and the
-/// hub answers), false in the key change, which wipes the copy before the pull: it already repeated the pull by itself
-/// (`pull_to_the_end`), so reaching this with the limit means it stopped there for one of three reasons (the rounds ran out
-/// (`MAX_SWAP_PULL_ROUNDS`), a round copied nothing and read nothing new, or objects are damaged), and repeating the whole
-/// swap rebuilds the copy from nothing again. The cycle pulls with `pull_to_the_end` too (P218), so for it the same three
-/// reasons hold, and the next cycle goes on, unless the pull is `Stop::Stalled`.
+/// can even be a manifest, which holds nothing back).
 ///
 /// This one is for a push (and for a report that did not come from `pull_to_the_end`); a pull goes through `ensure_pulled`.
 fn ensure_complete(report: &ReplicateReport, what: &str, resumes: bool) -> anyhow::Result<()> {
     ensure_round(report, what, resumes, Stop::Other)
 }
 
-/// `ensure_complete` for a pull, which also knows why the rounds ended.
+/// `ensure_complete` for a pull, which also knows why the rounds ended. Whether repeating goes on from where it stopped depends on
+/// the caller: `resumes` is true when the local copy is kept between tries (the sync cycle, every few minutes, while the app is open
+/// and the hub answers), false in the key change, which wipes the copy before the pull. Both already repeated the pull by itself
+/// (`pull_to_the_end`, P218), so reaching this with the limit means it stopped there for one of three reasons: the rounds ran out
+/// (`MAX_SWAP_PULL_ROUNDS`), a round copied nothing and read nothing new (`Stop::Stalled`), or objects are damaged. Repeating the
+/// whole swap rebuilds the copy from nothing again. The next cycle goes on from the replica it kept, except when the pull is
+/// `Stalled`, and except for objects not kept that only the `Engine` remembered (forged, malformed): a new cycle reads them again,
+/// so rounds that ran out on more than 64 GiB of them say it goes on and may stop at the same place.
 fn ensure_pulled(pulled: &Pulled, resumes: bool) -> anyhow::Result<()> {
     ensure_round(&pulled.report, "pull", resumes, pulled.stop)
 }
@@ -1957,7 +1958,8 @@ fn deferred_incompleteness(pulled: &Pulled) -> anyhow::Result<Option<anyhow::Err
 /// Why `pull_to_the_end` returned, for the text of a round cut at a limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stop {
-    /// The last round was cut at a limit, copied nothing and read no id that this call had not seen, with no damaged blob.
+    /// The last round was cut at a limit, copied nothing and listed no old, newer, forged or malformed id that this call had not
+    /// seen (a corrupt one never counts: it is read again), with no damaged blob.
     /// Repeating may stop at the same place: corrupt manifests over the limit, more objects not kept than the arca remembers
     /// (65 536 rejected, the old history of a full `<state>.seen`), or more newer keys than it keeps pending (256).
     Stalled,
@@ -1981,9 +1983,10 @@ const MAX_PULL_ROUNDS: usize = MAX_SWAP_PULL_ROUNDS;
 /// 100 000 a round). A guess, not measured: without a bound a
 /// hub that lists blobs without end would keep an interactive call running and fill the disk.
 ///
-/// What it costs: the worst case of the key change goes from about 1 GiB to about 64 GiB of disk (objects read and thrown away count
-/// in the arca's limit; a forged or malformed one is read once per call, up to the 65 536 the arca remembers, and a corrupt one in
-/// every round), for as long as
+/// What it costs: the worst case of the key change goes from about 1 GiB to about 64 GiB of disk, and the network can be more than
+/// twice that: the classification of a damaged round has a budget of its own, and unreadable objects count in none. Objects read and
+/// thrown away count in the arca's limit; the write phase reads a forged or malformed one once per call (up to the 65 536 the arca
+/// remembers) and a corrupt one in every round. It lasts as long as
 /// the hub takes, all under the `sync_lock` (a cycle or command that waits for it gives up after the lock's own wait). A failure in
 /// round N throws away what the earlier rounds copied: the swap starts by wiping the copy, so it cannot be resumed.
 const MAX_SWAP_PULL_ROUNDS: usize = 64;
@@ -2049,7 +2052,8 @@ fn note_not_kept(report: &ReplicateReport, not_kept: &mut HashSet<ObjectId>, for
 }
 
 /// Whether the round found damage that holds every manifest back, so that going on would only copy more before failing: a missing
-/// or a corrupt BLOB. A missing or a corrupt MANIFEST holds nothing back, and `pull_to_the_end` does not stop for it.
+/// or a corrupt BLOB. A missing or a corrupt MANIFEST holds nothing back, and `pull_to_the_end` does not stop for it. An unreadable
+/// blob also holds them back (`has_damaged_blob`) and is left out here on purpose: it can be a hiccup that the next round reads.
 fn holds_the_manifests_back(report: &ReplicateReport) -> bool {
     report.missing.iter().chain(&report.corrupt).any(|id| id.kind == ObjectKind::Blob)
 }
@@ -3227,7 +3231,9 @@ mod tests {
         assert!(needed >= 3, "{needed}");
 
         let one_short = engine_in(&hub.base, "short").with_pull_limit(limit);
-        let report = pull_to_the_end(&one_short, &hub.remote, needed - 1).await.unwrap().report;
+        let pulled = pull_to_the_end(&one_short, &hub.remote, needed - 1).await.unwrap();
+        assert_eq!(pulled.stop, Stop::Other, "the last round still copied: it was going on");
+        let report = pulled.report;
         assert!(report.byte_limit_reached && report.manifests_withheld, "{report:?}");
         assert!(tips_of(&one_short).await.is_empty(), "no manifest before the blobs are all there");
 
@@ -3263,7 +3269,9 @@ mod tests {
         assert!(needed >= 3, "the premise: one round does not finish this hub: {needed}");
 
         let one_short = engine_in(&hub.base, "short").with_pull_object_limit(2);
-        let report = pull_to_the_end(&one_short, &hub.remote, needed - 1).await.unwrap().report;
+        let pulled = pull_to_the_end(&one_short, &hub.remote, needed - 1).await.unwrap();
+        assert_eq!(pulled.stop, Stop::Other, "the last round still copied: it was going on");
+        let report = pulled.report;
         assert!(report.object_limit_reached && report.manifests_withheld, "{report:?}");
         assert!(tips_of(&one_short).await.is_empty(), "the manifest did not fit in the rounds given");
 
@@ -3299,7 +3307,7 @@ mod tests {
     #[tokio::test]
     async fn a_round_that_copies_nothing_ends_the_loop_instead_of_spinning() {
         // The big blob never fits the limit, so every round after the small ones are in copies nothing: that is no progress, and
-        // `byte_limit_reached` with `copied == 0` is not a reason to go on.
+        // `byte_limit_reached` with `copied == 0` and no new id is not a reason to go on.
         let hub = hub_with_files("stuck", &[200, 200, 200, 3000]).await;
         let limit = 1500;
         assert!(biggest_object(&hub.remote).await > limit, "the premise: the big blob does not fit");
@@ -3400,7 +3408,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_corrupt_blob_ends_the_loop_after_the_round_that_found_it() {
-        // Not covered: a corrupt MANIFEST going on (it needs a hub whose limit is hit in the manifest phase); see the docstring.
+        // A corrupt MANIFEST going on is in `corrupt_manifests_over_the_limit_end_in_the_stalled_texts`.
         let (looped, single) = list_calls_in_a_damaged_hub("corrupt-stops", true).await;
         assert_eq!(looped, single, "one round only: {looped} list calls in the loop, {single} in one round");
     }
@@ -3659,7 +3667,7 @@ mod tests {
         let pulled = pull_to_the_end(&replica, &counted, 64).await.unwrap();
 
         let rounds = counted.lists.load(Ordering::SeqCst) / per_round;
-        assert!(rounds <= 3, "{rounds} rounds: a listed again object counted as new");
+        assert_eq!(rounds, 2, "a listed again or a corrupt object counted as new");
         assert!(pulled.report.byte_limit_reached, "{:?}", pulled.report);
         assert_eq!(pulled.report.corrupt.len(), 3, "premise: two corrupt manifests fit a round, the third ends it");
         assert_eq!(pulled.stop, Stop::Stalled);
@@ -3708,6 +3716,7 @@ mod tests {
         let pulled = pull_to_the_end(&replica, &counted, 2).await.unwrap();
 
         assert!(pulled.report.byte_limit_reached, "{:?}", pulled.report);
+        assert_eq!(pulled.report.copied, 1, "premise: only the blob, in the first round, so the second copied nothing");
         assert_eq!(pulled.stop, Stop::Other);
     }
 
@@ -3820,7 +3829,7 @@ mod tests {
                 true,
                 Some(limit("pull", damage, " (found: 1 corrupt, 2 missing and 3 unreadable objects)")),
             ),
-            // one kind at a time, so each of the three has to be in the sum that decides "damaged"
+            // one kind at a time, so each of the three has to make a blob count as damaged and be in the counts
             ("limit and only a corrupt object", ReplicateReport { manifests_withheld: true, byte_limit_reached: true, corrupt: ids(1), ..Default::default() }, "pull", true, Some(limit("pull", damage, " (found: 1 corrupt, 0 missing and 0 unreadable objects)"))),
             ("limit and only missing objects", ReplicateReport { manifests_withheld: true, byte_limit_reached: true, missing: ids(2), ..Default::default() }, "pull", true, Some(limit("pull", damage, " (found: 0 corrupt, 2 missing and 0 unreadable objects)"))),
             ("limit and only an unreadable object", ReplicateReport { manifests_withheld: true, byte_limit_reached: true, unreadable: ids(1), ..Default::default() }, "pull", true, Some(limit("pull", damage, " (found: 0 corrupt, 0 missing and 1 unreadable objects)"))),
