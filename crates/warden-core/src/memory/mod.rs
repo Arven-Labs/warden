@@ -441,7 +441,7 @@ impl Vault {
             if hits.len() >= max_hits {
                 break;
             }
-            let Some(content) = self.read_for_search(&relative, unread.as_deref_mut())? else { continue };
+            let Some(content) = self.read_for_search(&relative, unread.as_deref_mut())? else { break };
             for (i, line) in content.lines().enumerate() {
                 if hits.len() >= max_hits {
                     break;
