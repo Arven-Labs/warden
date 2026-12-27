@@ -13,7 +13,9 @@
 - **Muda para a pessoa**: nota guardada em pasta oculta (`.trash/` do Obsidian incluída) deixa de aparecer na busca.
 - **Rodada vermelha**: `5a6ea86` (pasta oculta), 1 teste caiu por asserção; `4106b59` (cópia e não texto), 3 caíram, 1 por asserção e 2 pelo erro que a busca devolvia. Os testes de cofre cifrado, raiz oculta, busca semântica em `.warden/`, cópia de cópia de nota e nome cortado passaram de primeira.
 - **Revisões**: `security-auditor` e `adversarial-reviewer`, no diff e no delta. Sem crítico nem importante no delta. Limites no P231.
-- **Mutações**: não rodadas neste PR.
+- **Mutações** (#1018 a #1024, base `54d94e3`, fechadas): 7 de 7 caíram com os testes previstos. A p993-01 derrubou também `unloading_an_idle_embedder_does_nothing_when_none_was_loaded` (com a mutação o modelo é carregado); o job do Android dela falhou no Gradle (dependência não baixada).
+- **Sem mutação**: a exigência de aparelho e a de dígitos no selo da cópia (sobreviveriam, por leitura) e o uso do nome decifrado na regra da cópia (sem teste em cofre cifrado).
+- **CI**: `4980be9` falhou só pela ordem da lista esperada num teste; `54d94e3` verde.
 - **Não verificado**: conflito real entre dois aparelhos com um `.env`; busca semântica com o modelo carregado.
 - **Produto da vez**: não conta para o anchor.
 
