@@ -72,6 +72,12 @@ pub struct SearchHit {
     pub line: String,
 }
 
+/// What a turn's search of the vault gives (P231): the matches, and the notes it could not read and went on without.
+pub struct Recall {
+    pub hits: Vec<SearchHit>,
+    pub unread: Vec<String>,
+}
+
 /// Vault-root directory holding skills (P16), one `<name>.md` each — see `crate::skill`. Kept out of `list_files`/`search`/`search_semantic` (a skill's body is instructions,
 /// loaded on demand through `use_skill`, not a memory to surface as a hit) but still returned by
 /// `list_all_files`, so sync carries skills across devices without any change to `warden-sync`.
@@ -382,6 +388,17 @@ impl Vault {
     /// search is Phase 4 territory (see ARCHITECTURE.md, PENDING.md P5/P6).
     pub fn search(&self, query: &str, max_hits: usize) -> anyhow::Result<Vec<SearchHit>> {
         self.search_in(query, max_hits, false)
+    }
+
+    /// `search` for a turn.
+    pub fn recall(&self, query: &str, max_hits: usize) -> anyhow::Result<Recall> {
+        Ok(Recall { hits: self.search(query, max_hits)?, unread: Vec::new() })
+    }
+
+    #[cfg(feature = "semantic-search")]
+    /// `search_semantic` for a turn.
+    pub fn recall_semantic(&self, query: &str, max_hits: usize) -> anyhow::Result<Recall> {
+        Ok(Recall { hits: self.search_semantic(query, max_hits)?, unread: Vec::new() })
     }
 
     /// `search` for a person looking through their notes (the Vault screen) rather than the model drawing on its
