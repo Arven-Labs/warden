@@ -462,7 +462,7 @@ impl Vault {
             }
             let prefix = format!("{MOUNTS_DIR}/{}/", mount.prefix);
             let mut skipped = Vec::new();
-            let found = mount.vault.search_in(query, max_hits - hits.len(), include_projects, unread.is_some().then_some(&mut skipped))?;
+            let found = mount.vault.search_in(query, max_hits - hits.len(), include_projects, Some(&mut skipped))?;
             hits.extend(found.into_iter().map(|h| SearchHit { path: format!("{prefix}{}", h.path), ..h }));
             if let Some(unread) = unread.as_deref_mut() {
                 unread.extend(skipped.into_iter().map(|path| format!("{prefix}{path}")));
