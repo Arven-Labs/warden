@@ -822,9 +822,7 @@ impl SyncEngine {
         // `.seen` is a cache, so it is copied only when it is a plain file and a failure is ignored, as the arca does.
         copy_if_there(&beside_state(&real_state, FOREIGN), &beside_state(&state_path_for(&beside), FOREIGN)).map_err(failed)?;
         let seen = beside_state(&real_state, SEEN);
-        if std::fs::symlink_metadata(&seen).is_ok_and(|meta| meta.is_file()) {
-            let _ = copy_if_there(&seen, &beside_state(&state_path_for(&beside), SEEN));
-        }
+        copy_if_there(&seen, &beside_state(&state_path_for(&beside), SEEN)).map_err(failed)?;
         let (engine, roots) = self.arca_engine_at(&beside, new.clone(), secret_accepted, false).map_err(failed)?;
         // The base of the next merge, as `arca_enable` makes it: the folder as it is, at the new epoch. The state does not exist yet,
         // so this snapshot is not judged against the old history.
