@@ -484,7 +484,7 @@ pub enum RestoreRefusal {
 const RESTORE_LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// Whether this device may take a key from the 24 words: it has no key, nothing is left of an earlier arca vault, and the vault
-/// folder is empty. What cannot be looked at is never read as "not there".
+/// folder holds nothing but the search index. What cannot be looked at is never read as "not there".
 pub async fn restore_precheck(engine: &SyncEngine) -> Result<(), RestoreRefusal> {
     let secrets = &engine.secrets_path;
     match std::fs::symlink_metadata(secrets) {
@@ -536,7 +536,8 @@ fn leftovers(engine: &SyncEngine) -> Vec<PathBuf> {
 
 /// The search index `warden-core` writes in the vault on every chat turn, an empty vault included (`memory/mod.rs`,
 /// `search_semantic_own`). It is derived and rebuilt at will, so a new device where someone only chatted still counts as empty.
-/// It does go into the first snapshot, where it may leave a conflict copy of the hub's index.
+/// It does go into the first snapshot, where it may leave a conflict copy of the hub's index on every device; the vault search
+/// skips hidden folders, so that copy is not read as a note.
 const SEARCH_INDEX: &str = ".warden/semantic_index.json";
 
 /// Refuses a vault folder with a file the first snapshot would take: that snapshot is dated now, so in a conflict it wins over the

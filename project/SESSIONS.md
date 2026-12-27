@@ -6,6 +6,19 @@
 
 ---
 
+### 2026-12-27 — P225, PR 2: `/arca restore` restaura o cofre pelas 24 palavras (warden#992, este PR)
+
+- **Pedido**: o dono seguiu a recomendação do PR 2 do P225. Plano aprovado; ADR 0007, itens 4 e 5.
+- **Feito**: comando na CLI que confere o aparelho, avisa, lê a frase em campo oculto, descobre a época no hub e só então guarda a chave; a linha com argumentos não vai ao histórico nem ao modelo.
+- **Rodadas vermelhas**: `0f403c1`, 25 testes caíram e 5 passaram sobre o esqueleto (o push anterior não compilou e não conta); `ce0546a`, 3 caíram. Passaram de primeira, provados só pelas mutações ou nem isso: o que não se consegue olhar, link que não leva a nada, dois restos, trava ocupada, `ack`, e o do índice gravado pela busca.
+- **Revisões**: `security-auditor` no plano, no diff e no delta; `adversarial-reviewer` no diff e no delta. Depois do delta só mudaram um teste e dois comentários.
+- **Mutações** (#994 a #1017, base `f4eba41`, fechadas): 24 de 24 caíram com os testes previstos. A p225-09 derrubou também `a_hub_that_is_down_is_not_an_auth_rejection` (`permission denied` no pull), teste antigo que não chama o código mutado; causa não conhecida, sem rerun. Tirar o `discard_pending_keys` sobreviveria e não foi mutado: não há teste.
+- **Antes dele**: o defeito da busca achado aqui virou o warden#993.
+- **Não verificado**: terminal real e hub real. Roteiro: num diretório de configuração novo, `/arca restore` com as palavras de um cofre de teste, depois `/arca on` e `/arca sync`, e conferir que os arquivos voltam.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-26 — P228: `arca-core` sobe para `feb541a` e o pull passa do lixo que o teto agora cobra (warden#977, este PR)
 
 - **Pedido**: o coordenador repassou a aprovação do dono ("segue a recomendação nos dois"): opção A (subir o `rev` e contar id inédito como progresso), aceitando o travamento com mais de 1 GiB de manifests corrompidos, com os textos 1a (troca de chave) e 2a (ciclo).
