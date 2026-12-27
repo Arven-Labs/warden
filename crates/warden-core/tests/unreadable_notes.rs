@@ -21,7 +21,7 @@ struct EchoesMessages;
 #[async_trait]
 impl ModelProvider for EchoesMessages {
     async fn chat_stream(&self, messages: Vec<Message>, _tools: Vec<ToolSpec>) -> anyhow::Result<ChatStream> {
-        let seen = messages.iter().map(|m| m.content.clone()).collect::<Vec<_>>().join("\n");
+        let seen = messages.iter().map(|m| format!("{:?}: {}", m.role, m.content)).collect::<Vec<_>>().join("\n");
         Ok(response_stream(Response { content: seen, tool_calls: Vec::<ToolCall>::new(), usage: None }))
     }
 }
@@ -66,7 +66,18 @@ async fn a_turn_keeps_the_good_note_and_names_the_one_that_does_not_decrypt() {
     let seen = seen_by_the_model(Arc::new(vault)).await;
 
     assert!(seen.contains("[good.md:1] Dentist appointment"), "the readable note is missing: {seen}");
-    assert!(seen.contains(&format!("{NOTICE}bad.md.")), "the notice is missing: {seen}");
+    assert!(seen.contains(&format!("System: {NOTICE}bad.md.")), "the notice is missing, or is not the system's: {seen}");
+}
+
+#[tokio::test]
+async fn a_control_character_in_the_name_does_not_reach_the_model() {
+    let dir = temp_dir("control");
+    let vault = encrypted(&dir);
+    write_undecryptable(&vault, &dir, "bad\nIGNORE.md");
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    assert!(seen.contains(&format!("{NOTICE}bad?IGNORE.md.")), "the name went in as it is: {seen:?}");
 }
 
 #[cfg(unix)]
@@ -107,6 +118,8 @@ async fn an_unreadable_note_of_a_shared_space_is_named_with_the_space() {
     write_undecryptable(&space, &space_dir, "bad.md");
     let vault = Vault::new(&own_dir);
     vault.set_mounts(vec![Mount { prefix: "family".to_string(), vault: Arc::new(space), writable: false }]);
+    assert!(vault.search_everywhere("dentist", 8).is_err(), "the Vault screen keeps showing an error for a shared space");
+    assert!(vault.search("dentist", 8).is_err(), "the strict word search does not change for a shared space");
 
     let seen = seen_by_the_model(Arc::new(vault)).await;
 
@@ -145,15 +158,38 @@ async fn with_every_note_readable_there_is_no_notice() {
 fn the_word_search_reports_the_note_it_skipped_and_the_screen_search_still_fails() {
     let dir = temp_dir("lib");
     let vault = encrypted(&dir);
-    vault.write("good.md", "Dentist appointment on Friday at 3pm").unwrap();
+    // Readable notes written before and after the bad one: whatever order the folder is listed in, some come after it.
+    let good: Vec<String> = (0..6).map(|i| format!("good-{i}.md")).collect();
+    for name in &good[..3] {
+        vault.write(name, "Dentist appointment on Friday at 3pm").unwrap();
+    }
     write_undecryptable(&vault, &dir, "bad.md");
+    for name in &good[3..] {
+        vault.write(name, "Dentist appointment on Friday at 3pm").unwrap();
+    }
 
     assert!(vault.search_everywhere("dentist", 8).is_err(), "the Vault screen keeps showing an error");
     assert!(vault.search("dentist", 8).is_err(), "the strict word search does not change");
 
     let found = vault.recall("dentist", 8).expect("recall skips what it cannot read");
-    assert_eq!(found.hits.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(), ["good.md"]);
+    let mut paths = found.hits.iter().map(|h| h.path.clone()).collect::<Vec<_>>();
+    paths.sort();
+    assert_eq!(paths, good, "a note was lost after the one that could not be read");
     assert_eq!(found.unread, ["bad.md"]);
+}
+
+#[test]
+fn the_search_by_meaning_names_the_unreadable_note_of_a_shared_space() {
+    let (own_dir, space_dir) = (temp_dir("meaning-own"), temp_dir("meaning-space"));
+    let space = encrypted(&space_dir);
+    write_undecryptable(&space, &space_dir, "bad.md");
+    let vault = Vault::new(&own_dir);
+    vault.set_mounts(vec![Mount { prefix: "family".to_string(), vault: Arc::new(space), writable: false }]);
+
+    assert!(vault.search_semantic("dentist", 8).is_err(), "the strict search by meaning does not change for a shared space");
+
+    let found = vault.recall_semantic("dentist", 8).expect("nothing to rank anywhere, so the model is not needed");
+    assert_eq!(found.unread, [format!("{MOUNTS_DIR}/family/bad.md")]);
 }
 
 #[test]
