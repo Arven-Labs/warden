@@ -2022,7 +2022,7 @@ async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote:
     let mut forged = Vec::new();
     let mut new = note_not_kept(&report, &mut not_kept, &mut forged);
     while (report.byte_limit_reached || report.object_limit_reached)
-        && (report.copied > 0 || (new && !has_damaged_blob(&report)))
+        && (report.copied > 0 || new)
         && !holds_the_manifests_back(&report)
         && rounds < max_rounds
     {
