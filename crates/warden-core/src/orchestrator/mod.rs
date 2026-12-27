@@ -1048,7 +1048,7 @@ fn unread_notice(mut unread: Vec<String>) -> String {
     unread.truncate(MAX_UNREAD_NAMED);
     let rest = if more > 0 { format!(" (and {more} more)") } else { String::new() };
     // A file name may hold a line break, which would put text of its own in a system message.
-    let names = unread.iter().map(|name| name.replace(char::is_control, "?")).collect::<Vec<_>>().join(", ");
+    let names = unread.iter().map(|name| name.replace('\t', "?")).collect::<Vec<_>>().join(", ");
     format!("Some notes in the user's memory vault could not be read, so nothing from them is included: {names}{rest}.")
 }
 
