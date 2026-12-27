@@ -778,7 +778,8 @@ impl Orchestrator {
             )));
         }
         if !unread.is_empty() {
-            tracing::warn!(notes = ?unread, "some notes in the vault could not be read and were left out of the search");
+            // The count only: a member's vault encrypts the names on disk, and the hub's log must not give them back.
+            tracing::warn!(count = unread.len(), "some notes in the vault could not be read and were left out of the search");
             messages.push(Message::system(unread_notice(unread)));
         }
 
@@ -1046,7 +1047,9 @@ fn unread_notice(mut unread: Vec<String>) -> String {
     let more = unread.len().saturating_sub(MAX_UNREAD_NAMED);
     unread.truncate(MAX_UNREAD_NAMED);
     let rest = if more > 0 { format!(" (and {more} more)") } else { String::new() };
-    format!("Some notes in the user's memory vault could not be read, so nothing from them is included: {}{rest}.", unread.join(", "))
+    // A file name may hold a line break, which would put text of its own in a system message.
+    let names = unread.iter().map(|name| name.replace(char::is_control, "?")).collect::<Vec<_>>().join(", ");
+    format!("Some notes in the user's memory vault could not be read, so nothing from them is included: {names}{rest}.")
 }
 
 fn within_media_size_cap(base64_data: &str) -> bool {
