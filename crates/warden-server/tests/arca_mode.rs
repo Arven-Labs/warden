@@ -3783,7 +3783,8 @@ async fn a_swap_that_stopped_before_downloading_a_manifest_is_not_finished_by_a_
     assert!(matches!(stopped, Err(KeySwapError::Failed(_))), "premise: the swap stops: {stopped:?}");
     assert_eq!(disk_of(&g.b), before, "the key, the state, the replica and the folder are as they were (P230)");
     assert!(!swap_dir(&g.b).exists() && !swap_marker(&g.b).exists(), "nothing of the swap is left");
-    resume(&g.b, &g.a_phrase, 10).await.expect_err("nothing of the new key is here");
+    let refused = resume(&g.b, &g.a_phrase, 10).await.expect_err("nothing of the new key is here");
+    assert_eq!(refused.remedy, Some(Remedy::NothingToResume), "{refused:?}");
     assert_eq!(disk_of(&g.b), before, "nothing was written");
 
     // What a swap stopped by an older version left: a manifest of the new key in the replica, and its mark.
@@ -3901,7 +3902,10 @@ async fn a_file_where_the_swap_folder_goes_does_not_block_the_swap() {
 async fn a_cycle_removes_what_a_killed_swap_left() {
     let hub = hub().await;
     let g = swapped_group(&hub, "swap-cycle-cleans").await;
-    std::fs::create_dir_all(swap_dir(&g.b).join("store")).unwrap();
+    for replica in ["arca-store", "previous-store"] {
+        std::fs::create_dir_all(swap_dir(&g.b).join(replica).join("blob")).unwrap();
+    }
+    std::fs::write(swap_dir(&g.b).join("arca_state.json"), "half").unwrap();
 
     g.b.engine.arca_sync(&g.b_store, 10).await.unwrap();
 
@@ -4011,19 +4015,55 @@ async fn a_swap_that_cannot_leave_its_mark_erases_nothing() {
 }
 
 #[tokio::test]
-async fn a_swap_that_stopped_saving_the_key_keeps_its_mark() {
+async fn a_swap_that_cannot_save_the_key_puts_everything_back() {
     let hub = hub().await;
     let g = rotated_group(&hub, "swap-no-save").await;
     let (key, epoch, seed) = handed_over(&g.a).await;
+    std::fs::write(store_path_for(&g.b.manifest).join("stale-marker"), "old replica").unwrap();
+    let incomplete = g.b.manifest.with_file_name("arca-incomplete");
+    std::fs::create_dir_all(&incomplete).unwrap();
+    let before = (disk_of(&g.b), foreign_of(&g.b));
+    // The key is the last thing the swap writes: by then the replica, the state, the notes and the folder record were.
     std::fs::create_dir(g.b.manifest.with_file_name("sync_secrets.tmp")).unwrap();
 
     let stopped = g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 8).await;
+
     assert!(matches!(stopped, Err(KeySwapError::Failed(_))), "premise: {stopped:?}");
     std::fs::remove_dir(g.b.manifest.with_file_name("sync_secrets.tmp")).unwrap();
-    assert_eq!(secrets_of(&g.b).key_epoch, 0, "premise: the key was not saved");
+    assert_eq!((disk_of(&g.b), foreign_of(&g.b)), before, "the replica, the state, the notes and the folder record are back");
+    assert!(incomplete.is_dir(), "what was set aside stays");
+    assert!(!swap_dir(&g.b).exists() && !swap_marker(&g.b).exists(), "nothing of the swap is left");
 
-    assert_refused_as_a_stopped_swap(resume(&g.b, &g.a_phrase, 9).await);
-    assert!(swap_marker(&g.b).is_file());
+    g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 9).await.expect("running it again finishes it");
+    assert!(!incomplete.exists(), "what the old key set aside goes with its replica");
+}
+
+/// `.seen` is a cache: something odd in its place does not stop a swap.
+#[tokio::test]
+async fn a_folder_in_place_of_the_cache_of_old_manifests_does_not_stop_the_swap() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-odd-seen").await;
+    let (key, epoch, seed) = handed_over(&g.a).await;
+    let seen = g.b.manifest.with_file_name("arca_state.json.seen");
+    let _ = std::fs::remove_file(&seen);
+    std::fs::create_dir_all(&seen).unwrap();
+
+    g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 8).await.expect("the swap goes through");
+}
+
+#[tokio::test]
+async fn a_vault_folder_inside_the_swap_folder_is_not_emptied() {
+    let hub = hub().await;
+    let (a, _) = synced_device(&hub, "vault-in-swap-dir").await;
+    let vault = swap_dir(&a).join("notes");
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(vault.join("kept.md"), "mine").unwrap();
+    let base = a.manifest.parent().unwrap();
+    let engine = SyncEngine::new(vault.clone(), base.join("config.toml"), base.join("sync_secrets.json"), a.manifest.clone());
+
+    let _ = engine.arca_sync(&hub.store("dev-vault-in-swap-dir-2"), 5).await;
+
+    assert_eq!(std::fs::read_to_string(vault.join("kept.md")).unwrap(), "mine");
 }
 
 #[tokio::test]
@@ -4114,7 +4154,12 @@ async fn a_swap_between_devices_that_stopped_shows_no_words() {
     std::fs::create_dir(&blocker).unwrap();
     g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 8).await.expect_err("premise: the swap stopped saving the key");
     std::fs::remove_dir(blocker).unwrap();
-    assert!(swap_marker(&g.b).exists(), "premise: the mark is there");
+    assert_eq!(words_of(&g.b).await, Err(PhraseRefusal::ChangedElsewhere));
+
+    // Once the person acknowledged the notice, only the mark of a swap killed half way is left to say the key changed.
+    let pending = g.b.engine.arca_pending_epochs().await.unwrap();
+    g.b.engine.arca_acknowledge_epochs(&pending).await.unwrap();
+    plant_swap_marker(&g.b, &g.b_store, seed).await;
 
     assert_eq!(words_of(&g.b).await, Err(PhraseRefusal::ChangedElsewhere));
 }

@@ -2,9 +2,9 @@
 //! classes of the group when the device that swaps its key is behind?
 //!
 //! The question (Sessions 127 and 129): `begin_epoch` lost them on a first attempt (`prev = None`, arca#198, fixed in arca-core
-//! `499628b`). `arca_replace_key` does not call `begin_epoch`: it wipes the local replica and the state, takes a snapshot of the
-//! folders as they are at the new epoch (no `prev`), pulls the hub, seeds the state with the head the person confirmed and saves the
-//! key last. Is that first manifest, which lists only what the device has folders for, a base that makes the next merge drop what
+//! `499628b`). `arca_replace_key` does not call `begin_epoch`: in a new, empty replica it takes a snapshot of the folders as they
+//! are at the new epoch (no `prev`), pulls the hub, puts that replica in the place of the old one, seeds the state with the head the
+//! person confirmed and saves the key last. Is that first manifest, which lists only what the device has folders for, a base that makes the next merge drop what
 //! only the hub lists?
 //!
 //! What was read (arca-core `499628b`, `Engine::merge_inner`, and `arca_sync.rs`): the cycle after the swap finds two tips of the

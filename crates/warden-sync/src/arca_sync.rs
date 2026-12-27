@@ -755,10 +755,11 @@ impl SyncEngine {
     /// Then the new copy is built **aside** (`arca-swap`, `build_swap_copy`), and nothing of the device changes until it is whole
     /// (P230): a failure up to there removes `arca-swap` and leaves the key, the replica, the state and the mark as they were.
     ///
-    /// Only then, in this order: a mark with the confirmed manifest is written (`arca_swap_pending`, removed once the key is
-    /// saved), so that `rotate resume` does not finish with that key while the swap is half done; the new replica takes the place
-    /// of the old one (`put_swap_copy_in_place`); the state is seeded with `seed`; and **last** the key and the epoch are saved
-    /// together. A stop before the last step leaves the old key, and running the swap again finishes it.
+    /// Only then (`put_swap_in_place`), in this order: a mark with the confirmed manifest is written (`arca_swap_pending`, removed
+    /// once the key is saved), so that `rotate resume` does not finish with that key while the swap is half done; the new replica
+    /// takes the place of the old one; the state is seeded with `seed`; and **last** the key and the epoch are saved together. An
+    /// error there puts back what was written; a process killed there leaves the old key and the mark, and running the swap again
+    /// finishes it.
     ///
     /// A history with a manifest missing is refused (`HistoryGap`, T15): the whole swap, where the ordinary cycle only leaves out
     /// what is incomplete (P218). The hub is pulled in as many rounds as the arca's per-round limit needs, up to
@@ -787,34 +788,23 @@ impl SyncEngine {
 
         let new = crate::manifest::SyncSecrets { vault_key, key_epoch, ..old };
         let swap = swap_dir_for(&self.manifest_path);
-        // Nothing of the device changes before the copy is whole and the mark is written (P220 9b): from the moment the new replica
-        // is in place, `rotate resume` with the other device's words would otherwise save its key without the head code.
-        let mark = swap_mark_path_for(&self.manifest_path);
-        let built = match self.build_swap_copy(hub, &swap, &new, mode.secret_accepted, seed, now_ms).await {
-            Ok(first) => save_swap_mark(&mark, &seed, &sealed).map(|()| first).map_err(failed),
+        let done = match self.build_swap_copy(hub, &swap, &new, mode.secret_accepted, seed, now_ms).await {
+            Ok(first) => self.put_swap_in_place(&swap, &new, &seed, &sealed, &first).map_err(failed),
             Err(error) => Err(error),
         };
-        let first = match built {
-            Ok(first) => first,
-            Err(error) => {
-                // Best effort: the failure that stopped the swap is the one to tell, and a leftover is removed by the next cycle.
-                let _ = remove_leftover(&swap);
-                return Err(error);
-            }
-        };
-        self.put_swap_copy_in_place(&swap).map_err(failed)?;
-        // Seeded with the head the person confirmed, not with what the state beside the new copy holds (the swap's own snapshot): a
-        // hub that hides the head leaves the device refusing (Rollback) instead of accepting an older manifest.
-        DeviceState { key_epoch, last_accepted: Hash32(seed.hash) }.save(&state_path_for(&self.manifest_path)).map_err(|e| failed(engine_failure(e, "seeding the device state")))?;
-        self.take_swap_notes(&swap).map_err(failed)?;
-        save_folder(&folder_path_for(&self.manifest_path), &first).map_err(failed)?;
-        crate::manifest::save_secrets(&self.secrets_path, &new).map_err(failed)?;
-        // P215: the head the person just confirmed takes the place of the one from the pairing. The swap is done at this point, so a
-        // failure here is not one: an anchor of the old key is removed by the next cycle, and so is `arca-swap`, which holds the
-        // old replica by now. A mark left behind is of a key that is now in use: no later change can type its words at a new epoch.
+        // The old replica still inside `swap` means it could not be moved back: then the folder is left for a person to look at.
+        if done.is_ok() || std::fs::symlink_metadata(swap.join(PREVIOUS_STORE)).is_err() {
+            // Best effort: the failure that stopped the swap is the one to tell.
+            let _ = clear_swap_dir(&swap);
+        }
+        done?;
+        // The swap is done at this point, so a failure from here on is not one. P215: the head the person just confirmed takes the
+        // place of the one from the pairing (an anchor of the old key is removed by the next cycle). A mark left behind is of a key
+        // that is now in use: no later change can type its words at a new epoch. What the old key set aside (P218) belonged to the
+        // replica that left; left there, it is of an older epoch and never becomes a tip.
         let _ = remove_if_there(&anchor_path_for(&self.manifest_path), false);
-        let _ = remove_if_there(&mark, false);
-        let _ = remove_leftover(&swap);
+        let _ = remove_if_there(&swap_mark_path_for(&self.manifest_path), false);
+        let _ = remove_if_there(&incomplete_path_for(&self.manifest_path), true);
         Ok(())
     }
 
@@ -823,7 +813,7 @@ impl SyncEngine {
     async fn build_swap_copy(&self, hub: &HubStore, swap: &Path, new: &crate::manifest::SyncSecrets, secret_accepted: bool, seed: ObjectId, now_ms: u64) -> Result<ObjectId, KeySwapError> {
         let failed = |error: anyhow::Error| KeySwapError::Failed(format!("{error:#}"));
         let beside = self.beside_in(swap);
-        remove_leftover(swap).map_err(failed)?;
+        clear_swap_dir(swap).map_err(failed)?;
         create_private_dir(swap).map_err(|error| failed(anyhow::Error::from(error).context(format!("creating {}", swap.display()))))?;
         let real_state = state_path_for(&self.manifest_path);
         // What the arca noted beside the real state goes along, so that a swap that goes through leaves the same notes as before.
@@ -872,25 +862,57 @@ impl SyncEngine {
         swap.join(self.manifest_path.file_name().unwrap_or_else(|| "sync_manifest.json".as_ref()))
     }
 
-    /// Puts the replica built in `swap` where the device's is, with renames and no `.await`: the old one is moved into `swap`
-    /// (removed with it at the end) instead of deleted here, where a deletion that failed half way would leave neither whole. If the
-    /// new one cannot be moved in, the old one is moved back.
-    fn put_swap_copy_in_place(&self, swap: &Path) -> anyhow::Result<()> {
+    /// The last step of a key swap, with no `.await`: the replica built in `swap` takes the place of the device's, and the state,
+    /// the arca's notes, the folder record and last the key are written. **All or nothing on an error**: the files it writes are
+    /// copied into `swap` first and the old replica is moved there instead of deleted, so undoing is renames, which need no space.
+    /// A process killed in the middle leaves the old key and the mark, and running the swap again finishes it.
+    fn put_swap_in_place(&self, swap: &Path, new: &crate::manifest::SyncSecrets, seed: &ObjectId, sealed: &[u8], first: &ObjectId) -> anyhow::Result<()> {
+        let state = state_path_for(&self.manifest_path);
+        let mark = swap_mark_path_for(&self.manifest_path);
+        let foreign = beside_state(&state, FOREIGN);
+        let folder = folder_path_for(&self.manifest_path);
+        let mut kept = Vec::new();
+        for (index, path) in [&mark, &state, &foreign, &folder].into_iter().enumerate() {
+            let copy = swap.join(format!("previous-{index}"));
+            let was_there = copy_if_there(path, &copy)?;
+            kept.push((path, was_there.then_some(copy)));
+        }
         let store = store_path_for(&self.manifest_path);
-        let old = swap.join("previous-store");
-        let had_one = match std::fs::rename(&store, &old) {
-            Ok(()) => true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-            Err(error) => return Err(error).with_context(|| format!("moving {} aside", store.display())),
-        };
-        if let Err(error) = std::fs::rename(store_path_for(&self.beside_in(swap)), &store) {
-            if had_one {
+        let built = self.beside_in(swap);
+        let old = swap.join(PREVIOUS_STORE);
+        let written = (|| -> anyhow::Result<()> {
+            // The mark first (P220 9b): from the moment the new replica is in place, `rotate resume` with the other device's words
+            // would otherwise save its key without the head code, should the process die before the key is saved.
+            save_swap_mark(&mark, seed, sealed)?;
+            match std::fs::rename(&store, &old) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error).with_context(|| format!("moving {} aside", store.display())),
+            }
+            std::fs::rename(store_path_for(&built), &store).with_context(|| format!("putting the new copy at {}", store.display()))?;
+            // Seeded with the head the person confirmed, not with what the state beside the new copy holds (the swap's own
+            // snapshot): a hub that hides the head leaves the device refusing (Rollback) instead of accepting an older manifest.
+            DeviceState { key_epoch: new.key_epoch, last_accepted: Hash32(seed.hash) }.save(&state).map_err(|e| engine_failure(e, "seeding the device state"))?;
+            self.take_swap_notes(swap)?;
+            save_folder(&folder, first)?;
+            crate::manifest::save_secrets(&self.secrets_path, new)
+        })();
+        if written.is_err() {
+            // The new replica is no longer in `swap` only when it was moved in: it goes back before the old one returns.
+            if std::fs::symlink_metadata(store_path_for(&built)).is_err() {
+                let _ = std::fs::rename(&store, store_path_for(&built));
+            }
+            if std::fs::symlink_metadata(&old).is_ok() {
                 let _ = std::fs::rename(&old, &store);
             }
-            return Err(error).with_context(|| format!("putting the new copy at {}", store.display()));
+            for (path, copy) in kept {
+                let _ = match copy {
+                    Some(copy) => std::fs::rename(copy, path).map_err(anyhow::Error::from),
+                    None => remove_if_there(path, false),
+                };
+            }
         }
-        // Manifests the old key set aside (P218): they belong to the replica that just left.
-        remove_if_there(&incomplete_path_for(&self.manifest_path), true)
+        written
     }
 
     /// The arca's notes of the swap (`<state>.foreign` and `.seen`) take the place of the real ones: a newer epoch that the pull of
@@ -1295,9 +1317,13 @@ impl SyncEngine {
         let Some(mode) = load_mode(&mode_path_for(&self.manifest_path))? else {
             anyhow::bail!("this vault is not in arca mode: turn it on first");
         };
-        // P230: under the lock, so anything there is what a key swap that was killed left. It may be as big as the whole history.
-        // Failing to remove it does not stop the cycle: the next swap clears it, or says why it cannot.
-        let _ = remove_leftover(&swap_dir_for(&self.manifest_path));
+        // P230: under the lock, so anything a swap put there is what one that was killed or failed left. It may be as big as the
+        // whole history. After the guard: a vault folder that is `arca-swap` itself is refused before anything is removed. Failing
+        // to remove it does not stop the cycle: the next swap clears it, or says why it cannot.
+        self.vault_root_for_roots()?;
+        if let Err(error) = clear_swap_dir(&swap_dir_for(&self.manifest_path)) {
+            tracing::warn!("removing what a key swap left behind: {error:#}");
+        }
         // P215: the version confirmed at pairing. Read before anything: a record that cannot be trusted stops the cycle.
         let anchor = self.pairing_anchor(self.load_secrets()?.key_epoch)?;
         let (engine, mut roots) = self.arca_engine(mode.secret_accepted, false)?;
@@ -1907,7 +1933,7 @@ async fn skipped_in_vault_folder(root: std::path::PathBuf) -> Vec<SkippedVaultFi
 }
 
 // The mark (`swap_mark_path_for`) holds the id of the manifest the person confirmed by the head code, a newline, and its sealed
-// bytes, the same ones the hub holds. The replica cannot answer for it: the swap wipes and rewrites it.
+// bytes, the same ones the hub holds. The replica cannot answer for it: the swap replaces it.
 fn save_swap_mark(path: &Path, seed: &ObjectId, sealed: &[u8]) -> anyhow::Result<()> {
     let mut content = format!("{seed}\n").into_bytes();
     content.extend_from_slice(sealed);
@@ -1956,10 +1982,26 @@ fn copy_if_there(from: &Path, to: &Path) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-/// Removes whatever is at `path`: a folder with its content, a file or a link (as a link).
-fn remove_leftover(path: &Path) -> anyhow::Result<()> {
-    let is_dir = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
-    remove_if_there(path, is_dir)
+/// Where the last step of a swap keeps the old replica while it can still be put back.
+const PREVIOUS_STORE: &str = "previous-store";
+
+/// Removes what a key swap puts at `swap` (its two replicas and its files), and the folder if nothing else is left in it. Only that:
+/// a folder someone else put inside, such as a vault, is left alone. A file or a link in the place of the folder is removed.
+fn clear_swap_dir(swap: &Path) -> anyhow::Result<()> {
+    match std::fs::symlink_metadata(swap) {
+        Ok(meta) if meta.is_dir() => {}
+        _ => return remove_if_there(swap, false),
+    }
+    for entry in std::fs::read_dir(swap).with_context(|| format!("reading {}", swap.display()))? {
+        let entry = entry.with_context(|| format!("reading {}", swap.display()))?;
+        let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        let name = entry.file_name();
+        if !is_dir || name == "arca-store" || name == PREVIOUS_STORE {
+            remove_if_there(&entry.path(), is_dir)?;
+        }
+    }
+    let _ = std::fs::remove_dir(swap);
+    Ok(())
 }
 
 /// Removes `path` (a folder when `dir`) if it is there. A link is removed as a link, never followed.

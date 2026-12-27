@@ -167,7 +167,7 @@ pub fn swap_outcome(result: Result<(), KeySwapError>) -> Result<Outcome, String>
 }
 
 /// One sentence per way a swap did not happen (the desktop's twin of the CLI's `key_swap_lines`). Where the device wrote nothing it says
-/// so; `Failed` and `HistoryGap` stop half way, after the arca's local copy was rebuilt.
+/// so; after `Failed` and `HistoryGap` the key, the vault and the arca's local copy are as before (P230).
 pub fn key_swap_message(error: &KeySwapError) -> String {
     match error {
         KeySwapError::NotInArcaMode => "this vault is not in arca mode: there is no key to hand over or replace. Nothing was changed.".to_string(),
