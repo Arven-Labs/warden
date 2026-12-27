@@ -348,7 +348,7 @@ impl Vault {
 
     /// Walks `dir` (on disk; `readable_dir` is the same folder as this vault names it) and pushes
     /// the files under it by their readable path. `markdown_only` is `list_files`' walk: `.md`
-    /// files, without `skills/` (nor the root `projects/`, with `skip_projects`). Otherwise it's `list_all_files`':
+    /// files, without hidden folders or `skills/` (nor the root `projects/`, with `skip_projects`). Otherwise it's `list_all_files`':
     /// everything but dotfiles. Symlinks are never followed: one pointing out of the vault would put outside
     /// files in search results and sync, and one pointing at an ancestor would recurse until the
     /// OS path limit.
@@ -363,8 +363,8 @@ impl Vault {
             }
             let path = entry.path();
             if path.is_dir() {
-                // A hidden folder is the machine's (`.warden/` holds the search index, and a sync conflict leaves a `.md` copy
-                // of it there, full of excerpts): never part of what is listed or searched.
+                // Hidden folders are skipped: `.warden/` holds the search index, and a sync conflict leaves a `.md` copy of it
+                // there, full of excerpts.
                 if markdown_only && (name.starts_with('.') || readable == Path::new(SKILLS_DIR) || (skip_projects && readable == Path::new(PROJECTS_DIR))) {
                     continue;
                 }
@@ -613,8 +613,8 @@ mod tests {
         Vault::new(dir)
     }
 
-    /// A folder that starts with a dot is the machine's, not the person's: the search index lives in `.warden/`, and the copy a
-    /// sync conflict leaves of it ends in `.md` and holds excerpts of every note. It is neither listed nor searched.
+    /// A folder that starts with a dot is neither listed nor searched: the search index lives in `.warden/`, and the copy a
+    /// sync conflict leaves of it ends in `.md` and holds excerpts of every note.
     #[test]
     fn a_hidden_folder_is_neither_listed_nor_searched() {
         let vault = temp_vault();
@@ -633,6 +633,20 @@ mod tests {
         assert_eq!(sorted(listed), kept);
         for hits in [vault.search("dentist", 10).unwrap(), vault.search_everywhere("dentist", 10).unwrap()] {
             assert_eq!(sorted(hits.into_iter().map(|h| h.path).collect()), kept);
+        }
+    }
+
+    /// Only what is inside the vault counts: a member's vault lives under `~/.config`, itself hidden. And it is the readable
+    /// name that decides, not the one on disk.
+    #[test]
+    fn only_folders_inside_the_vault_are_hidden() {
+        let under_a_hidden_folder = Vault::new(temp_vault().root().join(".config/vault"));
+        let (encrypted, _) = encrypted_vault();
+        for vault in [under_a_hidden_folder, encrypted] {
+            vault.write("a.md", "dentist").unwrap();
+            vault.write(".warden/copy.md", "dentist").unwrap();
+
+            assert_eq!(vault.list_files().unwrap(), vec![PathBuf::from("a.md")]);
         }
     }
 
@@ -979,6 +993,8 @@ mod tests {
         let vault = temp_vault();
         assert!(vault.search_semantic("anything", 8).unwrap().is_empty());
         vault.write("blank.md", "").unwrap();
+        // A copy the sync leaves in a hidden folder is not text to rank either.
+        vault.write(".warden/semantic_index.json.conflito-pc-2026.md", "dentist").unwrap();
         assert!(vault.search_semantic("anything", 8).unwrap().is_empty());
         assert!(!embed::vault_model_loaded(), "nothing to rank, so the model was never needed");
     }
