@@ -777,14 +777,14 @@ impl Orchestrator {
                 "Relevant context found in the user's memory vault (may or may not be relevant — use your judgment):\n{context}"
             )));
         }
+
+        messages.extend(history.iter().cloned());
+        messages.extend(next);
         if !unread.is_empty() {
             // The count only: a member's vault encrypts the names on disk, and the hub's log must not give them back.
             tracing::warn!(count = unread.len(), "some notes in the vault could not be read and were left out of the search");
             messages.push(Message::system(unread_notice(unread)));
         }
-
-        messages.extend(history.iter().cloned());
-        messages.extend(next);
 
         let mut usage = Usage::default();
         let mut has_usage = false;
