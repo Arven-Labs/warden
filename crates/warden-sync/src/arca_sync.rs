@@ -2002,7 +2002,6 @@ fn undo_swap(store: &Path, built: &Path, old: &Path, files: &[Kept], mark: &Kept
         if there(built) {
             let _ = std::fs::rename(built, store);
         }
-        return;
     }
     if there(built) {
         put_back(mark);
