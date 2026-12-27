@@ -498,7 +498,7 @@ impl Vault {
             let found = mount.vault.search_semantic_in(query, max_hits, unread.is_some().then_some(&mut skipped))?;
             lists.push(found.into_iter().map(|h| SearchHit { path: format!("{prefix}{}", h.path), ..h }).collect());
             if let Some(unread) = unread.as_deref_mut() {
-                unread.extend(skipped.into_iter().map(|path| format!("{prefix}{path}")));
+                unread.extend(skipped);
             }
         }
         let mut merged = Vec::new();
