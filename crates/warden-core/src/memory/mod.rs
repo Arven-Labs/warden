@@ -414,7 +414,7 @@ impl Vault {
     /// `search_semantic` for a turn, skipping and naming what `recall` does.
     pub fn recall_semantic(&self, query: &str, max_hits: usize) -> anyhow::Result<Recall> {
         let mut unread = Vec::new();
-        let hits = self.search_semantic_in(query, max_hits, Some(&mut unread))?;
+        let hits = self.search_semantic_in(query, max_hits, Some(&mut unread).filter(|_| false))?;
         Ok(Recall { hits, unread })
     }
 
