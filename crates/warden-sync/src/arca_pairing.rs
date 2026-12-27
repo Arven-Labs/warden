@@ -570,7 +570,7 @@ impl TypedKey {
     /// there is nothing to restore, and the key would be saved for nothing. The download of every manifest has no total deadline.
     pub async fn find<S: BlobStore>(self, store: &S) -> Result<FoundKey, RestoreRefusal> {
         match discover_epoch(store, &self.0).await {
-            Ok(found) => Ok(FoundKey { epoch: found.epoch, newer: !found.newer.is_empty(), key: self.0 }),
+            Ok(found) => Ok(FoundKey { epoch: found.epoch, newer: false, key: self.0 }),
             Err(DiscoverError::Empty) => Err(RestoreRefusal::EmptyHub),
             Err(DiscoverError::NoneOpens) => Err(RestoreRefusal::NoneOpens),
             // The `StoreError` stays in the chain: `is_auth_rejected` reads it there.
