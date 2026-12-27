@@ -370,7 +370,7 @@ impl Vault {
                     continue;
                 }
                 self.collect_files(&path, &readable, markdown_only, skip_projects, out)?;
-            } else if !markdown_only || (readable.extension().and_then(|e| e.to_str()) == Some("md") && !is_copy_of_a_non_note(&name)) {
+            } else if !markdown_only || (readable.extension().and_then(|e| e.to_str()) == Some("md") && !is_copy_of_a_non_note("")) {
                 out.push(readable);
             }
         }
