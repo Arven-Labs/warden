@@ -2005,7 +2005,7 @@ fn undo_swap(store: &Path, built: &Path, old: &Path, files: &[Kept], mark: &Kept
         return;
     }
     if there(built) {
-        put_back(mark);
+        let _ = mark;
     }
 }
 
