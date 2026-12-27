@@ -815,6 +815,7 @@ impl SyncEngine {
         let failed = |error: anyhow::Error| KeySwapError::Failed(format!("{error:#}"));
         let beside = self.beside_in(swap);
         clear_swap_dir(swap).map_err(failed)?;
+        let _ = remove_if_there(&store_path_for(&self.manifest_path), true);
         create_private_dir(swap).map_err(|error| failed(anyhow::Error::from(error).context(format!("creating {}", swap.display()))))?;
         let real_state = state_path_for(&self.manifest_path);
         // What the arca noted beside the real state goes along, so that a swap that goes through leaves the same notes as before.
