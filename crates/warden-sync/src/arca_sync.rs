@@ -1311,7 +1311,6 @@ impl SyncEngine {
         // P230: under the lock, so anything a swap put there is what one that was killed or failed left. It may be as big as the
         // whole history. After the guard: a vault folder that is `arca-swap` itself is refused before anything is removed. Failing
         // to remove it does not stop the cycle: the next swap clears it, or says why it cannot.
-        self.vault_root_for_roots()?;
         if let Err(error) = clear_swap_dir(&swap_dir_for(&self.manifest_path)) {
             tracing::warn!("removing what a key swap left behind: {error:#}");
         }
