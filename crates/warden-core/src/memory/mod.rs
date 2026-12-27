@@ -421,7 +421,7 @@ impl Vault {
     /// `search` for a person looking through their notes (the Vault screen) rather than the model drawing on its
     /// memory: it also looks in the projects' folders (P103), which `search` leaves out.
     pub fn search_everywhere(&self, query: &str, max_hits: usize) -> anyhow::Result<Vec<SearchHit>> {
-        self.search_in(query, max_hits, true, None)
+        self.search_in(query, max_hits, true, Some(&mut Vec::new()))
     }
 
     /// Without `unread`, a note that cannot be read fails the search; with it, the note is named there and left out.
