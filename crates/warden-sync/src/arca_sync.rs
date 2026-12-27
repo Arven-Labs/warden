@@ -2040,12 +2040,12 @@ async fn pull_to_the_end<S: BlobStore, R: BlobStore>(engine: &Engine<S>, remote:
 
 /// Adds what a round did not keep to `not_kept`, and each forged one, once, to `forged`. `true` if any of them was not there.
 fn note_not_kept(report: &ReplicateReport, not_kept: &mut HashSet<ObjectId>, forged: &mut Vec<ObjectId>) -> bool {
-    let before = not_kept.len();
     for id in &report.forged {
         if not_kept.insert(*id) {
             forged.push(*id);
         }
     }
+    let before = not_kept.len();
     not_kept.extend(report.malformed.iter().copied());
     not_kept.extend(report.foreign_epochs.iter().map(|foreign| foreign.id));
     not_kept.len() > before
