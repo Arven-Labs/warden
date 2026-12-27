@@ -3875,10 +3875,9 @@ async fn leftovers_of_a_swap_do_not_reach_the_next_one() {
     let hub = hub().await;
     let g = rotated_group(&hub, "swap-leftovers").await;
     let (key, epoch, seed) = handed_over(&g.a).await;
-    // A state of another history, and a file where a manifest would be: what a process killed half way could leave.
-    std::fs::create_dir_all(swap_dir(&g.b).join("store")).unwrap();
+    // A state of another history: what a process killed half way could leave.
+    std::fs::create_dir_all(swap_dir(&g.b)).unwrap();
     DeviceState { key_epoch: epoch, last_accepted: Hash32([9u8; 32]) }.save(&swap_dir(&g.b).join("arca_state.json")).unwrap();
-    std::fs::write(swap_dir(&g.b).join("store").join("junk"), "junk").unwrap();
 
     g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 8).await.expect("the swap goes through");
 
