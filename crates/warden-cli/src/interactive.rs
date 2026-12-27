@@ -4670,7 +4670,7 @@ fn arca_restore_lines(outcome: &RestoreOutcome) -> Vec<String> {
                 tr!("arca.restore_leftovers", paths = paths)
             }
             RestoreRefusal::VaultHasFiles => tr!("arca.restore_vault_has_files"),
-            RestoreRefusal::BadPhrase(error) => error.to_string(),
+            RestoreRefusal::BadPhrase(_) => tr!("arca.restore_bad_phrase"),
             RestoreRefusal::EmptyHub => tr!("arca.restore_empty_hub"),
             RestoreRefusal::NoneOpens => tr!("arca.restore_none_opens"),
             RestoreRefusal::Failed(error) if is_auth_rejected(error) => tr!("arca.hub_refused"),
@@ -4682,15 +4682,15 @@ fn arca_restore_lines(outcome: &RestoreOutcome) -> Vec<String> {
 
 async fn cmd_arca_restore(terminal: &mut CliTerminal, session: &CliSession) -> anyhow::Result<()> {
     let engine = make_sync_engine(session)?;
-    let outcome = arca_restore_run(&engine, &mut TerminalRestoreAsker { terminal: &mut *terminal }, hub_store_for).await?;
+    let outcome = arca_restore_run(&engine, &mut TerminalRestoreAsker { terminal: &mut *terminal }, hub_store_for).await;
+    // Whatever it came to: a phrase pasted over several lines, or keys typed while the hub was read, must not land on the prompt,
+    // where they would go to the model and into the line history.
+    discard_pending_keys();
+    let outcome = outcome?;
     let message = arca_restore_lines(&outcome).join("\n");
     match outcome {
         RestoreOutcome::Restored => render_message_card(terminal, "arca", accent_style(), vec![(message, Style::default())]),
-        // Keys typed while a question was open must not land on the prompt.
-        RestoreOutcome::Cancelled => {
-            discard_pending_keys();
-            cancelled_card(terminal)
-        }
+        RestoreOutcome::Cancelled => cancelled_card(terminal),
         _ => arca_error_card(terminal, message),
     }
 }

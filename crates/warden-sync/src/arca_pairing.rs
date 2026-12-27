@@ -534,13 +534,18 @@ fn leftovers(engine: &SyncEngine) -> Vec<PathBuf> {
     left
 }
 
+/// The search index `warden-core` writes in the vault on every chat turn, an empty vault included (`memory/mod.rs`,
+/// `search_semantic_own`). It is derived and rebuilt at will, so a new device where someone only chatted still counts as empty.
+/// It does go into the first snapshot, where it may leave a conflict copy of the hub's index.
+const SEARCH_INDEX: &str = ".warden/semantic_index.json";
+
 /// Refuses a vault folder with a file the first snapshot would take: that snapshot is dated now, so in a conflict it wins over the
 /// hub's on every device (arca `merge.rs`). The same scan as `refuse_if_the_vault_was_emptied`.
 async fn vault_has_nothing(root: PathBuf) -> Result<(), RestoreRefusal> {
     let unreadable = |why: &dyn std::fmt::Display| RestoreRefusal::Failed(anyhow::anyhow!("the vault folder {} cannot be read: {why}", root.display()));
     let scan_root = root.clone();
     match tokio::task::spawn_blocking(move || arca_core::scan::scan_class_with(Class::Vault, &scan_root, None)).await {
-        Ok(Ok(scan)) if scan.candidates.is_empty() => Ok(()),
+        Ok(Ok(scan)) if scan.candidates.iter().all(|file| file.path == SEARCH_INDEX) => Ok(()),
         Ok(Ok(_)) => Err(RestoreRefusal::VaultHasFiles),
         // Only a root that is really not there counts as empty: a link that leads nowhere is unreadable.
         Ok(Err(error))

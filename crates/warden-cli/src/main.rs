@@ -123,7 +123,8 @@ enum PlainRoute {
     Chat,
 }
 
-/// Only the phrase on its own (`commands::is_bare_phrase`, same rule as the REPL's chat) is held back. This loop has no slash
+/// Only the phrase on its own (`commands::is_bare_phrase`, same rule as the REPL's chat) and `/arca restore` with anything after it
+/// are held back. This loop has no slash
 /// commands (it hands the line to `handle_message`; what that does with a slash is not read here), so a line like
 /// `/folder <24 words>` or `/arca rotate resume <24 words>` is not looked at by this function: that is not decided here.
 fn classify_plain_line(input: &str) -> PlainRoute {
