@@ -8087,6 +8087,16 @@ mod tests {
         .unwrap()
     }
 
+    /// The exception in the precheck names the file `warden-core` writes: here the real search writes it, on an empty vault, as
+    /// the first chat turn of a new device does.
+    #[tokio::test]
+    async fn a_chat_on_a_new_device_does_not_block_the_restore() {
+        let new = arca_device("restore-after-chat", false, false);
+        warden_core::memory::Vault::new(new.base.join("vault")).search_semantic("oi", 8).unwrap();
+        assert!(new.base.join("vault/.warden/semantic_index.json").is_file(), "premise: the search wrote its index");
+        restore_precheck(&new.engine).await.expect("only the index is there");
+    }
+
     #[tokio::test]
     async fn a_yes_and_the_words_save_the_key() {
         speak(i18n::Locale::En);
