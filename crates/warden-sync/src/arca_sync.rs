@@ -825,7 +825,7 @@ impl SyncEngine {
         if std::fs::symlink_metadata(&seen).is_ok_and(|meta| meta.is_file()) {
             let _ = copy_if_there(&seen, &beside_state(&state_path_for(&beside), SEEN));
         }
-        let (engine, roots) = self.arca_engine_at(&beside, new.clone(), secret_accepted, false).map_err(failed)?;
+        let (engine, roots) = self.arca_engine_at(&self.manifest_path, new.clone(), secret_accepted, false).map_err(failed)?;
         // The base of the next merge, as `arca_enable` makes it: the folder as it is, at the new epoch. The state does not exist yet,
         // so this snapshot is not judged against the old history.
         let first = match engine.snapshot(&roots, now_ms).await.map_err(|e| failed(engine_failure(e, "writing the first manifest of the new epoch")))? {
