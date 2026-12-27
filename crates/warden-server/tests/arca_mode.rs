@@ -4022,6 +4022,8 @@ async fn a_swap_that_cannot_save_the_key_puts_everything_back() {
     std::fs::write(store_path_for(&g.b.manifest).join("stale-marker"), "old replica").unwrap();
     let incomplete = g.b.manifest.with_file_name("arca-incomplete");
     std::fs::create_dir_all(&incomplete).unwrap();
+    // The mark of another swap, as one stopped before would have left it.
+    std::fs::write(swap_marker(&g.b), "of another swap").unwrap();
     let before = (disk_of(&g.b), foreign_of(&g.b));
     // The key is the last thing the swap writes: by then the replica, the state, the notes and the folder record were.
     std::fs::create_dir(g.b.manifest.with_file_name("sync_secrets.tmp")).unwrap();
@@ -4032,10 +4034,28 @@ async fn a_swap_that_cannot_save_the_key_puts_everything_back() {
     std::fs::remove_dir(g.b.manifest.with_file_name("sync_secrets.tmp")).unwrap();
     assert_eq!((disk_of(&g.b), foreign_of(&g.b)), before, "the replica, the state, the notes and the folder record are back");
     assert!(incomplete.is_dir(), "what was set aside stays");
-    assert!(!swap_dir(&g.b).exists() && !swap_marker(&g.b).exists(), "nothing of the swap is left");
+    assert_eq!(std::fs::read_to_string(swap_marker(&g.b)).unwrap(), "of another swap", "the mark that was there is back");
+    assert!(!swap_dir(&g.b).exists(), "nothing of the swap is left");
 
     g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 9).await.expect("running it again finishes it");
     assert!(!incomplete.exists(), "what the old key set aside goes with its replica");
+    assert!(!swap_marker(&g.b).exists(), "a swap that finished leaves no mark");
+}
+
+/// The mark is what keeps `rotate resume` off a swap killed half way: a swap that cannot write it changes nothing.
+#[tokio::test]
+async fn a_swap_that_cannot_write_its_mark_changes_nothing() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "swap-mark-unwritable").await;
+    let (key, epoch, seed) = handed_over(&g.a).await;
+    // The temporary the mark is written through: reading the mark still says "there is none".
+    std::fs::create_dir(g.b.manifest.with_file_name("arca_swap_pending.tmp")).unwrap();
+    let before = disk_of(&g.b);
+
+    let result = g.b.engine.arca_replace_key(&g.b_store, key, epoch, seed, 8).await;
+
+    assert!(matches!(result, Err(KeySwapError::Failed(_))), "{result:?}");
+    assert_eq!(disk_of(&g.b), before);
 }
 
 /// `.seen` is a cache: something odd in its place does not stop a swap.
@@ -4061,9 +4081,29 @@ async fn a_vault_folder_inside_the_swap_folder_is_not_emptied() {
     let base = a.manifest.parent().unwrap();
     let engine = SyncEngine::new(vault.clone(), base.join("config.toml"), base.join("sync_secrets.json"), a.manifest.clone());
 
+    let leftover = swap_dir(&a).join("previous-store");
+    std::fs::create_dir_all(&leftover).unwrap();
+
     let _ = engine.arca_sync(&hub.store("dev-vault-in-swap-dir-2"), 5).await;
 
+    assert!(!leftover.exists(), "premise: the cycle got as far as removing what a swap leaves");
     assert_eq!(std::fs::read_to_string(vault.join("kept.md")).unwrap(), "mine");
+}
+
+/// A vault folder that is `arca-swap` itself is refused before anything in it is taken for a leftover.
+#[tokio::test]
+async fn a_vault_folder_that_is_the_swap_folder_is_refused_and_not_emptied() {
+    let hub = hub().await;
+    let (a, _) = synced_device(&hub, "vault-is-swap-dir").await;
+    let vault = swap_dir(&a);
+    std::fs::create_dir_all(&vault).unwrap();
+    std::fs::write(vault.join("loose.md"), "mine").unwrap();
+    let base = a.manifest.parent().unwrap();
+    let engine = SyncEngine::new(vault.clone(), base.join("config.toml"), base.join("sync_secrets.json"), a.manifest.clone());
+
+    engine.arca_sync(&hub.store("dev-vault-is-swap-dir-2"), 5).await.expect_err("refused");
+
+    assert_eq!(std::fs::read_to_string(vault.join("loose.md")).unwrap(), "mine");
 }
 
 #[tokio::test]

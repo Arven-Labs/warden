@@ -49,7 +49,7 @@ pub enum KeySwapError {
     /// The hub handed over a manifest without one of its parents (T15): the swap stopped before the state and the key were saved.
     HistoryGap,
     Pairing(PairingError),
-    /// Anything else (the hub, the disk). A swap that stopped half way is finished by running it again after a cycle.
+    /// Anything else (the hub, the disk). A swap that stopped is finished by running it again.
     Failed(String),
 }
 

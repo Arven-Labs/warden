@@ -792,7 +792,8 @@ impl SyncEngine {
             Ok(first) => self.put_swap_in_place(&swap, &new, &seed, &sealed, &first).map_err(failed),
             Err(error) => Err(error),
         };
-        // The old replica still inside `swap` means it could not be moved back: then the folder is left for a person to look at.
+        // The old replica still inside `swap` means it could not be moved back: then it is not removed here (the next cycle or swap
+        // does it).
         if done.is_ok() || std::fs::symlink_metadata(swap.join(PREVIOUS_STORE)).is_err() {
             // Best effort: the failure that stopped the swap is the one to tell.
             let _ = clear_swap_dir(&swap);
@@ -871,12 +872,14 @@ impl SyncEngine {
         let mark = swap_mark_path_for(&self.manifest_path);
         let foreign = beside_state(&state, FOREIGN);
         let folder = folder_path_for(&self.manifest_path);
-        let mut kept = Vec::new();
-        for (index, path) in [&mark, &state, &foreign, &folder].into_iter().enumerate() {
-            let copy = swap.join(format!("previous-{index}"));
+        let keep = |path: &Path, name: &str| -> anyhow::Result<Kept> {
+            let copy = swap.join(name);
             let was_there = copy_if_there(path, &copy)?;
-            kept.push((path, was_there.then_some(copy)));
-        }
+            Ok((path.to_path_buf(), was_there.then_some(copy)))
+        };
+        let kept_mark = keep(&mark, "previous-mark")?;
+        // In the order step by step they are written.
+        let kept = [keep(&state, "previous-state")?, keep(&foreign, "previous-foreign")?, keep(&folder, "previous-folder")?];
         let store = store_path_for(&self.manifest_path);
         let built = self.beside_in(swap);
         let old = swap.join(PREVIOUS_STORE);
@@ -898,19 +901,7 @@ impl SyncEngine {
             crate::manifest::save_secrets(&self.secrets_path, new)
         })();
         if written.is_err() {
-            // The new replica is no longer in `swap` only when it was moved in: it goes back before the old one returns.
-            if std::fs::symlink_metadata(store_path_for(&built)).is_err() {
-                let _ = std::fs::rename(&store, store_path_for(&built));
-            }
-            if std::fs::symlink_metadata(&old).is_ok() {
-                let _ = std::fs::rename(&old, &store);
-            }
-            for (path, copy) in kept {
-                let _ = match copy {
-                    Some(copy) => std::fs::rename(copy, path).map_err(anyhow::Error::from),
-                    None => remove_if_there(path, false),
-                };
-            }
+            undo_swap(&store, &store_path_for(&built), &old, &kept, &kept_mark);
         }
         written
     }
@@ -1985,8 +1976,42 @@ fn copy_if_there(from: &Path, to: &Path) -> anyhow::Result<bool> {
 /// Where the last step of a swap keeps the old replica while it can still be put back.
 const PREVIOUS_STORE: &str = "previous-store";
 
-/// Removes what a key swap puts at `swap` (its two replicas and its files), and the folder if nothing else is left in it. Only that:
-/// a folder someone else put inside, such as a vault, is left alone. A file or a link in the place of the folder is removed.
+/// A file the last step of a swap writes, and the copy of what was there before (`None`: there was nothing).
+type Kept = (std::path::PathBuf, Option<std::path::PathBuf>);
+
+/// Best effort: what cannot be put back stays as the last step left it, and running the swap again finishes it.
+fn put_back((path, copy): &Kept) {
+    let _ = match copy {
+        Some(copy) => std::fs::rename(copy, path).map_err(anyhow::Error::from),
+        None => remove_if_there(path, false),
+    };
+}
+
+/// Undoes the last step of a swap in the reverse of its order, so that stopping anywhere in here leaves what a stop on the way
+/// there would, which running the swap again resolves: the files, then the replicas (the new one back to `built`, the old one back
+/// from `old`), and the mark last. The mark stays unless the replica is the old one again: with the new one in place it is what
+/// keeps `rotate resume` from saving the other device's key without the head code (P220 9b).
+fn undo_swap(store: &Path, built: &Path, old: &Path, files: &[Kept], mark: &Kept) {
+    let there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
+    files.iter().rev().for_each(put_back);
+    if !there(built) {
+        let _ = std::fs::rename(store, built);
+    }
+    if there(old) && std::fs::rename(old, store).is_err() {
+        // The old one does not come back: the new one goes in again, so that the device has a replica.
+        if there(built) {
+            let _ = std::fs::rename(built, store);
+        }
+        return;
+    }
+    if there(built) {
+        put_back(mark);
+    }
+}
+
+/// Removes what a key swap puts at `swap` (its two replicas and its files, which is every loose file there), and the folder if
+/// nothing else is left in it. A folder of another name, such as a vault someone pointed there, is left alone. A file or a link in
+/// the place of the folder is removed.
 fn clear_swap_dir(swap: &Path) -> anyhow::Result<()> {
     match std::fs::symlink_metadata(swap) {
         Ok(meta) if meta.is_dir() => {}
@@ -2712,6 +2737,47 @@ mod tests {
     use super::*;
     // (`Capabilities` and `PathBuf` are imported further down, in this same module.)
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // ---------- `undo_swap` (P230) ----------
+
+    /// `store` holds the new replica (moved in) and `old` the one it replaced; the mark was written by this swap (there was none).
+    fn half_swapped(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, Kept) {
+        let base = std::env::temp_dir().join(format!("warden-sync-undo-swap-{name}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let (store, built, old) = (base.join("store"), base.join("built"), base.join("old"));
+        for (dir, content) in [(&store, "new"), (&old, "old")] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("which"), content).unwrap();
+        }
+        let mark = base.join("mark");
+        std::fs::write(&mark, "mark").unwrap();
+        (store, built, old, (mark, None))
+    }
+
+    fn which(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join("which")).unwrap_or_default()
+    }
+
+    #[test]
+    fn undoing_a_swap_puts_the_old_replica_back_and_takes_the_mark_out() {
+        let (store, built, old, mark) = half_swapped("back");
+
+        undo_swap(&store, &built, &old, &[], &mark);
+
+        assert_eq!((which(&store), which(&built)), ("old".to_string(), "new".to_string()));
+        assert!(!mark.0.exists());
+    }
+
+    #[test]
+    fn an_undo_that_cannot_move_the_new_replica_out_keeps_the_mark() {
+        let (store, built, old, mark) = half_swapped("stuck");
+        // A file where the new replica would go back to: a folder cannot be renamed onto it.
+        std::fs::write(&built, "in the way").unwrap();
+        // `built` existing reads as "never moved in", and the old one cannot take the place of a folder with content.
+        undo_swap(&store, &built, &old, &[], &mark);
+
+        assert_eq!(which(&store), "new");
+        assert!(mark.0.exists(), "the new replica is in place, so its mark stays");
+    }
 
     fn said(error: EngineError, what: &str) -> String {
         format!("{:#}", engine_failure(error, what))
