@@ -489,7 +489,7 @@ pub async fn restore_precheck(engine: &SyncEngine) -> Result<(), RestoreRefusal>
     let secrets = &engine.secrets_path;
     match std::fs::symlink_metadata(secrets) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err(RestoreRefusal::KeyUnreadable(secrets.clone())),
+        Err(_) => {}
         Ok(_) => {
             return Err(match crate::manifest::load_secrets(secrets) {
                 Ok(Some(_)) => RestoreRefusal::HasKey,
