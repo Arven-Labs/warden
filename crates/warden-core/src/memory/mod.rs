@@ -406,7 +406,7 @@ impl Vault {
             if hits.len() >= max_hits {
                 break;
             }
-            let Some(content) = self.read_own_text(&relative)? else { continue };
+            let content = self.read_own_text(&relative)?.expect("text");
             for (i, line) in content.lines().enumerate() {
                 if hits.len() >= max_hits {
                     break;
