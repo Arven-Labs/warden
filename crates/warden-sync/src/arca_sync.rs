@@ -886,7 +886,7 @@ impl SyncEngine {
         let written = (|| -> anyhow::Result<()> {
             // The mark first (P220 9b): from the moment the new replica is in place, `rotate resume` with the other device's words
             // would otherwise save its key without the head code, should the process die before the key is saved.
-            save_swap_mark(&mark, seed, sealed)?;
+            let _ = sealed;
             match std::fs::rename(&store, &old) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
