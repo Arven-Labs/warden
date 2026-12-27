@@ -11,6 +11,7 @@ use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::store::BlobStore;
 use arca_core::FORMAT_VERSION;
 use warden_sync::arca_pairing::{restore_precheck, FoundKey, RestoreRefusal, TypedKey};
+use warden_sync::lock::{lock_path_for, SyncLock};
 use warden_sync::manifest::load_secrets;
 use warden_sync::SyncEngine;
 
@@ -180,6 +181,47 @@ async fn a_vault_folder_with_a_file_is_refused() {
     let device = device("full-vault");
     std::fs::write(device.base.join("vault/note.md"), "old").unwrap();
     assert!(matches!(restore_precheck(&device.engine).await, Err(RestoreRefusal::VaultHasFiles)));
+}
+
+/// Warden writes its search index in the vault on every chat turn, an empty vault included: on a new device that is the only
+/// file there, and it is rebuilt at will.
+#[tokio::test]
+async fn the_search_index_alone_does_not_make_the_folder_full() {
+    let device = device("index");
+    std::fs::create_dir_all(device.base.join("vault/.warden")).unwrap();
+    std::fs::write(device.base.join("vault/.warden/semantic_index.json"), "{}").unwrap();
+    restore_precheck(&device.engine).await.expect("only the index");
+
+    for other in ["vault/note.md", "vault/.warden/other.json", "vault/semantic_index.json"] {
+        std::fs::write(device.base.join(other), "x").unwrap();
+        assert!(matches!(restore_precheck(&device.engine).await, Err(RestoreRefusal::VaultHasFiles)), "{other}");
+        std::fs::remove_file(device.base.join(other)).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn every_leftover_is_listed_not_only_the_first() {
+    let device = device("two-leftovers");
+    let both = [device.base.join("arca_mode.json"), device.base.join("arca_folder.txt")];
+    for path in &both {
+        std::fs::write(path, "left").unwrap();
+    }
+    let refusal = restore_precheck(&device.engine).await;
+    assert!(matches!(&refusal, Err(RestoreRefusal::Leftovers(paths)) if *paths == both), "{refusal:?}");
+}
+
+#[tokio::test]
+async fn a_busy_sync_lock_saves_nothing() {
+    let store = hub("busy");
+    publish(&store, KEY, 0).await;
+    let device = device("busy");
+    let found = find(KEY, &store).await.unwrap();
+    assert_eq!(format!("{found:?}"), "FoundKey { epoch: 0, newer: false, .. }");
+    let _held = SyncLock::acquire(&lock_path_for(&device.base.join("sync_manifest.json"))).await.unwrap();
+
+    let refusal = found.adopt(&device.engine).await;
+    assert!(matches!(&refusal, Err(RestoreRefusal::Failed(_))), "{refusal:?}");
+    assert!(!device.secrets().exists());
 }
 
 #[tokio::test]

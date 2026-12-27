@@ -8190,11 +8190,16 @@ mod tests {
         assert_eq!(refused(RestoreRefusal::EmptyHub), "Este hub não mostrou nenhum cofre para este token. Nada foi gravado. Confira o endereço e o token.");
         assert_eq!(refused(RestoreRefusal::NoneOpens), "Estas palavras não abrem nada do que este hub mostrou. Nada foi gravado. Confira o hub e o token; se trocou a chave, tente as outras 24 palavras.");
         assert_eq!(refused(RestoreRefusal::Leftovers(vec!["/a/arca_mode.json".into(), "/a/arca-store".into()])), "Há restos de um cofre aqui: /a/arca_mode.json, /a/arca-store. Nada foi gravado. Mova-os (não apague) e rode de novo.");
-        assert_eq!(refused(RestoreRefusal::KeyUnreadable("/a/sync_secrets.json".into())), "O arquivo da chave /a/sync_secrets.json existe e não pôde ser lido. Mova-o e rode de novo.");
+        assert_eq!(refused(RestoreRefusal::KeyUnreadable("/a/sync_secrets.json".into())), "O arquivo da chave /a/sync_secrets.json existe e não pôde ser lido. Mova-o (não apague) e rode de novo.");
+        let not_a_phrase = TypedKey::from_phrase("one two three").map(|_| ()).unwrap_err();
+        assert_eq!(
+            refused(not_a_phrase),
+            "isso não é uma frase válida de 24 palavras (erro de digitação, palavra faltando ou fora de ordem). Nada foi gravado. Rode /arca restore e digite de novo."
+        );
         assert_eq!(refused(RestoreRefusal::HasKey), "Este dispositivo já tem a chave do cofre. Nada foi gravado.");
         assert_eq!(
             said(RestoreOutcome::Restored),
-            "Chave guardada neste dispositivo. Agora rode /arca on e /arca sync para buscar o que o hub tiver. Se o aparelho antigo foi roubado, revogue o token dele no hub e depois rode /arca rotate."
+            "Chave guardada neste dispositivo. Agora rode /arca on e /arca sync para buscar o que o hub tiver. Se o aparelho antigo foi roubado, revogue o token dele no hub e depois rode /arca rotate. Não ponha arquivos na pasta do cofre antes do /arca sync: os antigos venceriam os do hub."
         );
         assert_eq!(said(RestoreOutcome::Cancelled), tr!("arca.cancelled"));
         assert!(tr!("help.arca_restore") == "recuperar o cofre pelas 24 palavras, num dispositivo sem chave");

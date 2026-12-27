@@ -4973,6 +4973,27 @@ async fn words_from_before_a_key_change_are_told_and_the_cycle_then_asks_for_the
     assert!(!new.engine.arca_pending_epochs().await.unwrap().is_empty(), "there is something to acknowledge");
 }
 
+/// The other half of what the second warning promises: after `/arca ack` what comes back is what was there before the change.
+#[tokio::test]
+async fn words_from_before_a_key_change_bring_back_what_was_there_before_it_once_acknowledged() {
+    let hub = hub().await;
+    let g = rotated_group(&hub, "restore-ack").await;
+    let before = files(&g.b.vault);
+    assert!(before.contains_key("note.md"), "premise: there was something before the change: {before:?}");
+    write(&g.a, "after.md", "written with the new key");
+    g.a.engine.arca_sync(&g.a_store, 8).await.unwrap();
+    let new = device("restore-ack-new");
+    let store = hub.store("dev-restore-ack-new");
+
+    restore_on(&new, &phrase_of(g.b.engine.export_vault_key().unwrap()), &store, 20).await;
+    new.engine.arca_sync(&store, 21).await.expect_err("stopped until acknowledged");
+    let seen = new.engine.arca_pending_epochs().await.unwrap();
+    new.engine.arca_acknowledge_epochs(&seen).await.unwrap();
+    new.engine.arca_sync(&store, 22).await.expect("acknowledged, the cycle goes on");
+
+    assert_eq!(files(&new.vault), before);
+}
+
 #[tokio::test]
 async fn a_hub_that_refuses_the_token_saves_nothing_and_says_so() {
     let hub = hub().await;

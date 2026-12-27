@@ -1013,9 +1013,10 @@ mod tests {
 
     #[test]
     fn ghost_suggestion_knows_the_arca_rotate_subcommand() {
-        // `rotate` is the only `/arca` subcommand that starts with "r", so one letter is enough.
-        assert_eq!(ghost_suggestion("/arca r").as_deref(), Some("otate"));
+        // `rotate` and `restore` both start with "r", so the second letter decides.
+        assert_eq!(ghost_suggestion("/arca r"), None);
         assert_eq!(ghost_suggestion("/arca ro").as_deref(), Some("tate"));
+        assert_eq!(ghost_suggestion("/arca re").as_deref(), Some("store"));
         // The others are not disturbed: `swap` and `sync` still need their second letter.
         assert_eq!(ghost_suggestion("/arca s"), None);
         assert_eq!(ghost_suggestion("/arca sw").as_deref(), Some("ap"));
