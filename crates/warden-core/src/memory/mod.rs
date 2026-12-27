@@ -611,7 +611,7 @@ fn strip_conflict_tail(name: &str) -> Option<&str> {
     let (before, tail) = name.strip_suffix(".md")?.rsplit_once(".conflito-")?;
     let mut parts = tail.rsplit('-');
     let mut last = parts.next()?;
-    if !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) {
+    if last.len() > 9 && last.bytes().all(|b| b.is_ascii_digit()) {
         last = parts.next()?;
     }
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
