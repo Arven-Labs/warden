@@ -16,7 +16,6 @@ use std::time::Duration;
 
 use anyhow::Context;
 use arca_core::crypto::{EpochKeys, VaultKey};
-use arca_core::disk::DiskStore;
 use arca_core::engine::{Engine, EngineError, MergeOutcome, Roots, Snapshot, VerifyMode};
 use arca_core::kept::KeptOriginal;
 use arca_core::losers::{ClearReport, LoserCopy, Skip};
@@ -24,7 +23,10 @@ use arca_core::manifest::{FileEntry, Hash32, Manifest};
 use arca_core::object::{ObjectId, ObjectKind};
 pub use arca_core::recovery::RecoveryPhrase;
 use arca_core::state::DeviceState;
-use arca_core::store::{verified_get, BlobStore, StoreError};
+use arca_core::store::verified_get;
+// The store trait, its error and the local store, for a caller that is generic over where the hub's objects come from (`/arca restore`).
+pub use arca_core::disk::DiskStore;
+pub use arca_core::store::{BlobStore, StoreError};
 // What a caller needs to name the hub it syncs with, and the class it may let be emptied, so it does not need `arca-core` of its own.
 pub use arca_core::hub::{HubError, HubStore};
 pub use arca_core::engine::ForeignEpoch as PendingEpoch;
@@ -34,7 +36,7 @@ use arca_core::scan::Skipped;
 
 use crate::arca_key_swap::KeySwapError;
 use crate::arca_mode::{
-    anchor_path_for, conflicts_dir_for, folder_path_for, incomplete_path_for, load_mode, load_verify_state, mode_path_for, save_mode, save_verify_state, state_path_for, store_path_for, verify_state_path_for, AnchorError, ArcaMode, ArcaVerifyState,
+    anchor_path_for, conflicts_dir_for, folder_path_for, incomplete_path_for, load_mode, load_verify_state, mode_path_for, save_mode, save_verify_state, state_path_for, store_path_for, swap_mark_path_for, verify_state_path_for, AnchorError, ArcaMode, ArcaVerifyState,
 };
 use crate::manifest::{close_to_owner, create_private_dir, write_atomic};
 use crate::oauth::is_login_file_name;
@@ -1820,12 +1822,8 @@ async fn skipped_in_vault_folder(root: std::path::PathBuf) -> Vec<SkippedVaultFi
     }
 }
 
-/// The mark a key swap leaves until it saves the key (P220 9b): the id of the manifest the person confirmed by the head code, a
-/// newline, and its sealed bytes, the same ones the hub holds. The replica cannot answer for it: the swap wipes and rewrites it.
-fn swap_mark_path_for(manifest_path: &Path) -> std::path::PathBuf {
-    manifest_path.with_file_name("arca_swap_pending")
-}
-
+// The mark (`swap_mark_path_for`) holds the id of the manifest the person confirmed by the head code, a newline, and its sealed
+// bytes, the same ones the hub holds. The replica cannot answer for it: the swap wipes and rewrites it.
 fn save_swap_mark(path: &Path, seed: &ObjectId, sealed: &[u8]) -> anyhow::Result<()> {
     let mut content = format!("{seed}\n").into_bytes();
     content.extend_from_slice(sealed);

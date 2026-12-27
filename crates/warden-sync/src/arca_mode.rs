@@ -92,6 +92,11 @@ pub fn folder_path_for(manifest_path: &Path) -> PathBuf {
     manifest_path.with_file_name("arca_folder.txt")
 }
 
+/// The mark a key swap leaves until it saves the key (P220 9b), written and read by `arca_sync.rs`.
+pub fn swap_mark_path_for(manifest_path: &Path) -> PathBuf {
+    manifest_path.with_file_name("arca_swap_pending")
+}
+
 /// Where the cycle keeps the clear-text copy of the loser of a `config` or `secret` conflict (arca ADR 0010, 0014), as
 /// `<dir>/<class>/<path>.conflito-*`. Next to the manifest, so it is never inside the vault or the logins folder.
 pub fn conflicts_dir_for(manifest_path: &Path) -> PathBuf {

@@ -123,7 +123,8 @@ enum PlainRoute {
     Chat,
 }
 
-/// Only the phrase on its own (`commands::is_bare_phrase`, same rule as the REPL's chat) is held back. This loop has no slash
+/// Only the phrase on its own (`commands::is_bare_phrase`, same rule as the REPL's chat) and `/arca restore` with anything after it
+/// are held back. This loop has no slash
 /// commands (it hands the line to `handle_message`; what that does with a slash is not read here), so a line like
 /// `/folder <24 words>` or `/arca rotate resume <24 words>` is not looked at by this function: that is not decided here.
 fn classify_plain_line(input: &str) -> PlainRoute {
@@ -131,7 +132,7 @@ fn classify_plain_line(input: &str) -> PlainRoute {
         PlainRoute::Skip
     } else if input == "exit" || input == "quit" {
         PlainRoute::Quit
-    } else if commands::is_bare_phrase(input) {
+    } else if commands::is_bare_phrase(input) || commands::is_restore_with_arguments(input) {
         PlainRoute::BlockedPhrase
     } else {
         PlainRoute::Chat
@@ -215,5 +216,14 @@ mod tests {
         assert!(classify_plain_line("") == PlainRoute::Skip);
         assert!(classify_plain_line("exit") == PlainRoute::Quit);
         assert!(classify_plain_line("quit") == PlainRoute::Quit);
+    }
+
+    /// `/arca restore <words>` typed where there are no slash commands: the line would go to the model with the words in it.
+    #[test]
+    fn a_restore_line_with_words_never_goes_to_the_model() {
+        let [zoo, _, _] = real_phrases();
+        for line in [format!("/arca restore {zoo}"), "/arca restore abandon".to_string(), "/ARCA Restore abandon".to_string()] {
+            assert!(classify_plain_line(&line) == PlainRoute::BlockedPhrase, "a restore line would be sent to the model");
+        }
     }
 }

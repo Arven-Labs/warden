@@ -107,6 +107,8 @@ pub enum Command {
     ArcaRotateResume,
     /// `/arca phrase` — the 24 words of the vault key, on request (warden ADR 0007).
     ArcaPhrase,
+    /// `/arca restore` — on a device with no key: takes it from the 24 words and the hub (warden ADR 0007).
+    ArcaRestore,
     /// `/arca pair offer` — on the new device: offers itself to the hub and waits for the key (arca ADR 0016).
     ArcaPairOffer,
     /// `/arca pair grant` — on the device that has the key: hands it to a waiting offer.
@@ -217,6 +219,7 @@ pub fn parse_command(input: &str) -> ParseOutcome {
         ("arca", ["rotate"]) => Command::ArcaRotate,
         ("arca", ["rotate", "resume"]) => Command::ArcaRotateResume,
         ("arca", ["phrase"]) => Command::ArcaPhrase,
+        ("arca", ["restore"]) => Command::ArcaRestore,
         ("arca", ["pair", "offer"]) => Command::ArcaPairOffer,
         ("arca", ["pair", "grant"]) => Command::ArcaPairGrant,
         _ => return ParseOutcome::Unrecognized(trimmed.to_string()),
@@ -236,6 +239,14 @@ pub fn is_rotate_with_arguments(input: &str) -> bool {
     starts_arca_rotate && matches!(parse_command(input), ParseOutcome::Unrecognized(_))
 }
 
+/// `is_rotate_with_arguments` for `/arca restore`: anything typed after it may be the 24 words, even one word.
+pub fn is_restore_with_arguments(input: &str) -> bool {
+    let Some(rest) = input.trim().strip_prefix('/') else { return false };
+    let mut words = rest.split_whitespace();
+    let starts_arca_restore = words.next().is_some_and(|head| head.eq_ignore_ascii_case("arca")) && words.next().is_some_and(|sub| sub.eq_ignore_ascii_case("restore"));
+    starts_arca_restore && matches!(parse_command(input), ParseOutcome::Unrecognized(_))
+}
+
 /// A phrase has 24 words; no command of this grammar takes anywhere near 12 tokens that the parser then refuses.
 const PHRASE_LINE_TOKENS: usize = 12;
 /// 24 words of 3 letters or more are 95 characters even with a comma or a zero-width space between them: a refused command line of
@@ -251,7 +262,7 @@ const PHRASE_LINE_CHARS: usize = 64;
 /// `keep_in_history` asks as well), and neither does chat (no slash: whether chat should be guarded is the owner's decision, not this
 /// rule's).
 pub fn may_hold_a_phrase(input: &str) -> bool {
-    if is_rotate_with_arguments(input) {
+    if is_rotate_with_arguments(input) || is_restore_with_arguments(input) {
         return true;
     }
     let trimmed = input.trim();
@@ -344,7 +355,7 @@ const AGENTS_SUBCOMMANDS: &[&str] = &["use", "tree", "create", "edit", "remove"]
 const SKILLS_SUBCOMMANDS: &[&str] = &["show", "create", "edit", "remove", "path", "file", "attach", "detach"];
 const SSH_SUBCOMMANDS: &[&str] = &["add", "edit", "remove", "on", "off", "test"];
 const SYNC_SUBCOMMANDS: &[&str] = &["push", "pull", "pair", "git"];
-const ARCA_SUBCOMMANDS: &[&str] = &["on", "sync", "ack", "swap", "rotate", "phrase", "pair"];
+const ARCA_SUBCOMMANDS: &[&str] = &["on", "sync", "ack", "swap", "rotate", "restore", "phrase", "pair"];
 
 /// Parses the word currently being typed (the last whitespace-separated token) out of a
 /// `/`-prefixed `input`, along with its candidate completions from the fixed part of the grammar
@@ -1002,9 +1013,10 @@ mod tests {
 
     #[test]
     fn ghost_suggestion_knows_the_arca_rotate_subcommand() {
-        // `rotate` is the only `/arca` subcommand that starts with "r", so one letter is enough.
-        assert_eq!(ghost_suggestion("/arca r").as_deref(), Some("otate"));
+        // `rotate` and `restore` both start with "r", so the second letter decides.
+        assert_eq!(ghost_suggestion("/arca r"), None);
         assert_eq!(ghost_suggestion("/arca ro").as_deref(), Some("tate"));
+        assert_eq!(ghost_suggestion("/arca re").as_deref(), Some("store"));
         // The others are not disturbed: `swap` and `sync` still need their second letter.
         assert_eq!(ghost_suggestion("/arca s"), None);
         assert_eq!(ghost_suggestion("/arca sw").as_deref(), Some("ap"));
