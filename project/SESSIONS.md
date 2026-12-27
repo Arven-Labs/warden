@@ -6,6 +6,19 @@
 
 ---
 
+### 2026-12-26 — P228: `arca-core` sobe para `feb541a` e o pull passa do lixo que o teto agora cobra (warden#977, este PR)
+
+- **Pedido**: o coordenador repassou a aprovação do dono ("segue a recomendação nos dois"): opção A (subir o `rev` e contar id inédito como progresso), aceitando o travamento com mais de 1 GiB de manifests corrompidos, com os textos 1a (troca de chave) e 2a (ciclo).
+- **Feito**: `rev` `82799ab` para `feb541a` (commit próprio; CI verde sozinho em Rust e no navegador); `pull_to_the_end` devolve também por que parou; `ensure_pulled` mostra os textos novos; no pull, só blob danificado conta como dano.
+- **Rodada vermelha**: `a5d200c2` (run `52027632920`), 10 caíram por asserção. 2 passaram de primeira (rodadas esgotadas em lixo novo; blob ilegível), provados só pelas mutações. O push anterior (`403f8be2`) não compilou e não conta. Depois da rodada, o revisor pediu asserções a mais em quatro testes: **essas versões não tiveram rodada vermelha** (a prova é a mutação).
+- **Revisões**: `security-auditor` no plano (corrigiu o alcance do travamento, P229 a) e no diff; `adversarial-reviewer` no diff. Sem crítico. O importante (nada prendia o `copied == 0` da parada) virou asserção; os demais, docstring ou P229. Não aplicado: trocar a comparação com `"push"` por um enum. Depois deles só mudaram comentário e teste.
+- **Mutações** (#978 a #990, base `2c637e22`, fechadas): 13 de 13 caíram com todos os testes previstos. A do forjado caiu também em `rounds_that_run_out_on_new_junk_are_not_stalled` (o lixo dele é forjado; a previsão esqueceu) e em `code_engine::process::tests::a_server_that_died_is_started_again` (warden-core, fora do diff; causa não conhecida, não apareceu nas outras rodadas). A de "sempre parado" derrubou 8, contra 4 previstos.
+- **CI**: no `2c637e22`, `CI`, `CI Private Files`, `Web E2E` e `windows-check` success.
+- **Não verificado**: hub real com mais de 1 GiB; tempo e memória sob o `sync_lock`; Android real; a ligação nos dois chamadores (P229 f).
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-26 — P225, PR 1: `/arca phrase` mostra as 24 palavras do cofre sob pedido (warden#959, este PR)
 
 - **Pedido**: o dono escolheu ver a frase primeiro (restaurar é o PR 2), sob pedido, por `/arca phrase`; no PR 2, sem código de ponta, avisar e seguir. ADR 0007.
