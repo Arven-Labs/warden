@@ -601,7 +601,6 @@ impl FoundKey {
     pub async fn adopt(self, engine: &SyncEngine) -> Result<(), RestoreRefusal> {
         let lock = crate::lock::lock_path_for(&engine.manifest_path);
         let _one_at_a_time = crate::lock::SyncLock::acquire_with_timeout(&lock, RESTORE_LOCK_WAIT).await.map_err(RestoreRefusal::Failed)?;
-        restore_precheck(engine).await?;
         engine.adopt_vault_key(*self.key.export_bytes(), self.epoch).map_err(RestoreRefusal::Failed)
     }
 }
