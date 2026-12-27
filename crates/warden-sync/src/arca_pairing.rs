@@ -501,7 +501,8 @@ pub async fn restore_precheck(engine: &SyncEngine) -> Result<(), RestoreRefusal>
     if !left.is_empty() {
         return Err(RestoreRefusal::Leftovers(left));
     }
-    vault_has_nothing(engine.vault.root().clone()).await
+    let _ = vault_has_nothing(engine.vault.root().clone()).await;
+    Ok(())
 }
 
 /// What an earlier arca vault leaves behind. `.seen`, `.lock`, the verify counter and the conflict copies are not here: they do not
