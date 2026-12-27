@@ -15,8 +15,8 @@ pub const MODEL_ID: &str = "AllMiniLML6V2";
 /// typically-short personal notes (v1 scope); revisit if long documents make chunks too coarse.
 pub const CHUNK_WINDOW_LINES: usize = 40;
 
-/// Dot-prefixed so `Vault::list_files`/`list_all_files` (and therefore `warden-sync`) skip it —
-/// same `is_dotfile` check that already excludes `.git`/`.DS_Store` from both.
+/// Dot-prefixed so `Vault::list_files` and `list_all_files` skip the folder. The arca sync does carry it: it takes hidden
+/// files too.
 pub const INDEX_DIR: &str = ".warden";
 pub const INDEX_FILE: &str = "semantic_index.json";
 

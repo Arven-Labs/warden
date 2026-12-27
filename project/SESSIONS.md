@@ -6,6 +6,21 @@
 
 ---
 
+### 2026-12-27 — A busca do cofre não lê pasta oculta nem cópia de conflito do que não era nota (warden#993, este PR)
+
+- **Pedido**: achado pela auditoria do `/arca restore` (warden#992). O dono escolheu consertar num PR próprio, antes do #992; depois, sobre o achado das revisões, consertar também aqui a cópia de conflito e o arquivo que não é texto.
+- **Feito**: a busca e a lista de `.md` pulam pasta que começa com ponto (arquivo oculto solto continua) e a cópia `.conflito-*` cujo original não era `.md`; um `.md` que não é UTF-8 é pulado em vez de derrubar a busca. O defeito já existia entre dois aparelhos quaisquer.
+- **Muda para a pessoa**: nota guardada em pasta oculta (`.trash/` do Obsidian incluída) deixa de aparecer na busca.
+- **Rodada vermelha**: `5a6ea86` (pasta oculta), 1 teste caiu por asserção; `4106b59` (cópia e não texto), 3 caíram, 1 por asserção e 2 pelo erro que a busca devolvia. Os testes de cofre cifrado, raiz oculta, busca semântica em `.warden/`, cópia de cópia de nota e nome cortado passaram de primeira.
+- **Revisões**: `security-auditor` e `adversarial-reviewer`, no diff e no delta. Sem crítico nem importante no delta. Limites no P231.
+- **Mutações** (#1018 a #1024, base `54d94e3`, fechadas): 7 de 7 caíram com os testes previstos. A p993-01 derrubou também `unloading_an_idle_embedder_does_nothing_when_none_was_loaded` (com a mutação o modelo é carregado); o job do Android dela falhou no Gradle (dependência não baixada).
+- **Sem mutação**: a exigência de aparelho e a de dígitos no selo da cópia (sobreviveriam, por leitura) e o uso do nome decifrado na regra da cópia (sem teste em cofre cifrado).
+- **CI**: `4980be9` falhou só pela ordem da lista esperada num teste; `54d94e3` verde.
+- **Não verificado**: conflito real entre dois aparelhos com um `.env`; busca semântica com o modelo carregado.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-26 — P228: `arca-core` sobe para `feb541a` e o pull passa do lixo que o teto agora cobra (warden#977, este PR)
 
 - **Pedido**: o coordenador repassou a aprovação do dono ("segue a recomendação nos dois"): opção A (subir o `rev` e contar id inédito como progresso), aceitando o travamento com mais de 1 GiB de manifests corrompidos, com os textos 1a (troca de chave) e 2a (ciclo).
