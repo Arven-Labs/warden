@@ -532,7 +532,7 @@ impl Vault {
         let mut wanted: Vec<(String, usize, String, String)> = Vec::new();
         for relative in self.own_markdown_files(false)? {
             let path = relative.to_string_lossy().to_string();
-            let Some(content) = self.read_for_search(&relative, unread.as_deref_mut())? else { continue };
+            let Some(content) = self.read_for_search(&relative, unread.as_deref_mut())? else { break };
             for (start_line, text) in semantic::chunk_file(&content, semantic::CHUNK_WINDOW_LINES) {
                 let hash = semantic::hash_chunk(&text);
                 wanted.push((path.clone(), start_line, hash, text));
