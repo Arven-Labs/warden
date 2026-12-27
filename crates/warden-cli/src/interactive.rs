@@ -7983,7 +7983,7 @@ mod tests {
         }
     }
 
-    async fn words_of(device: &Device) -> String {
+    async fn restore_words(device: &Device) -> String {
         words_in(&device.engine.arca_recovery_phrase().await.unwrap()).join(" ")
     }
 
@@ -7998,7 +7998,7 @@ mod tests {
         speak(i18n::Locale::En);
         let old = device_with_the_arca_on("restore-old").await;
         let new = arca_device("restore-new", false, false);
-        let mut script = RestoreScript::saying(&["y"], &words_of(&old).await);
+        let mut script = RestoreScript::saying(&["y"], &restore_words(&old).await);
 
         let outcome = restore_from(&old, &new, &mut script).await;
 
@@ -8013,7 +8013,7 @@ mod tests {
         let old = device_with_the_arca_on("restore-no-old").await;
         for answer in ["n", "", "yess"] {
             let new = arca_device("restore-no-new", false, false);
-            let mut script = RestoreScript::saying(&[answer], &words_of(&old).await);
+            let mut script = RestoreScript::saying(&[answer], &restore_words(&old).await);
             let outcome = restore_from(&old, &new, &mut script).await;
             assert!(matches!(outcome, RestoreOutcome::Cancelled), "{answer:?}: {outcome:?}");
             assert_eq!(script.asked, vec![tr!("arca.restore_warning")], "{answer:?}");
@@ -8025,7 +8025,7 @@ mod tests {
     async fn giving_up_on_a_field_saves_nothing() {
         speak(i18n::Locale::En);
         let old = device_with_the_arca_on("restore-quit-old").await;
-        let words = words_of(&old).await;
+        let words = restore_words(&old).await;
         for (phrase, hub) in [(None, true), (Some("   "), true), (Some(words.as_str()), false)] {
             let new = arca_device("restore-quit-new", false, false);
             let mut script = RestoreScript::saying(&["y"], "");
@@ -8064,7 +8064,7 @@ mod tests {
     async fn words_from_before_a_key_change_need_a_second_yes() {
         speak(i18n::Locale::En);
         let old = device_with_the_arca_on("restore-rotated").await;
-        let before = words_of(&old).await;
+        let before = restore_words(&old).await;
         let rotation = PendingRotation::generate().unwrap();
         let typed = words_asked(&rotation);
         let typed: Vec<&str> = typed.iter().map(String::as_str).collect();

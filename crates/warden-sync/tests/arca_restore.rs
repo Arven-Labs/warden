@@ -124,7 +124,7 @@ async fn each_leftover_of_an_earlier_vault_refuses_and_stays() {
         let path = device.base.join(name);
         std::fs::write(&path, "left").unwrap();
         let refusal = restore_precheck(&device.engine).await;
-        assert!(matches!(&refusal, Err(RestoreRefusal::Leftovers(paths)) if paths == &[path.clone()]), "{name}: {refusal:?}");
+        assert!(matches!(&refusal, Err(RestoreRefusal::Leftovers(paths)) if paths == std::slice::from_ref(&path)), "{name}: {refusal:?}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "left", "{name} is not touched");
     }
     for name in ["arca-store", "arca-incomplete"] {
@@ -132,7 +132,7 @@ async fn each_leftover_of_an_earlier_vault_refuses_and_stays() {
         let path = device.base.join(name);
         std::fs::create_dir_all(&path).unwrap();
         let refusal = restore_precheck(&device.engine).await;
-        assert!(matches!(&refusal, Err(RestoreRefusal::Leftovers(paths)) if paths == &[path.clone()]), "{name}: {refusal:?}");
+        assert!(matches!(&refusal, Err(RestoreRefusal::Leftovers(paths)) if paths == std::slice::from_ref(&path)), "{name}: {refusal:?}");
         assert!(path.is_dir(), "{name} is not touched");
     }
 }
