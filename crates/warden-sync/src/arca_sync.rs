@@ -2046,7 +2046,6 @@ fn note_not_kept(report: &ReplicateReport, not_kept: &mut HashSet<ObjectId>, for
             forged.push(*id);
         }
     }
-    not_kept.extend(report.malformed.iter().copied());
     not_kept.extend(report.foreign_epochs.iter().map(|foreign| foreign.id));
     not_kept.len() > before
 }
