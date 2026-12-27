@@ -224,9 +224,10 @@ impl Vault {
         Ok(std::fs::write(path, self.encode(content))?)
     }
 
-    /// A markdown file of this vault, read as text.
-    fn read_own_text(&self, relative: &Path) -> anyhow::Result<String> {
-        Ok(String::from_utf8(self.read_file(&self.physical(relative)?)?)?)
+    /// A markdown file of this vault, read as text for a search. `None` when it is not text: one such file must not silence
+    /// every other note. A file that cannot be read at all is still an error.
+    fn read_own_text(&self, relative: &Path) -> anyhow::Result<Option<String>> {
+        Ok(String::from_utf8(self.read_file(&self.physical(relative)?)?).ok())
     }
 
     pub fn read(&self, relative_path: &str) -> anyhow::Result<String> {
@@ -369,7 +370,7 @@ impl Vault {
                     continue;
                 }
                 self.collect_files(&path, &readable, markdown_only, skip_projects, out)?;
-            } else if !markdown_only || (readable.extension().and_then(|e| e.to_str()) == Some("md")) {
+            } else if !markdown_only || (readable.extension().and_then(|e| e.to_str()) == Some("md") && !is_copy_of_a_non_note(&name)) {
                 out.push(readable);
             }
         }
@@ -405,7 +406,7 @@ impl Vault {
             if hits.len() >= max_hits {
                 break;
             }
-            let content = self.read_own_text(&relative)?;
+            let Some(content) = self.read_own_text(&relative)? else { continue };
             for (i, line) in content.lines().enumerate() {
                 if hits.len() >= max_hits {
                     break;
@@ -481,7 +482,7 @@ impl Vault {
         let mut wanted: Vec<(String, usize, String, String)> = Vec::new();
         for relative in self.own_markdown_files(false)? {
             let path = relative.to_string_lossy().to_string();
-            let content = self.read_own_text(&relative)?;
+            let Some(content) = self.read_own_text(&relative)? else { continue };
             for (start_line, text) in semantic::chunk_file(&content, semantic::CHUNK_WINDOW_LINES) {
                 let hash = semantic::hash_chunk(&text);
                 wanted.push((path.clone(), start_line, hash, text));
@@ -593,6 +594,30 @@ impl Vault {
 /// How many vault chunks go through the model at once (P145, measured in `HOSPEDAGEM.md` K.2).
 #[cfg(feature = "semantic-search")]
 const VAULT_EMBED_BATCH: usize = 16;
+
+/// Whether `name` is the copy the arca sync leaves of a conflict over a file that was not a note: it gives every losing side a
+/// `.md` ending, so a `.env` would come back as one. A name too long for the sync loses its own `.md` to the cut, and its copy is
+/// left out too; the winner is still there.
+fn is_copy_of_a_non_note(name: &str) -> bool {
+    let mut original = name;
+    while let Some(before) = strip_conflict_tail(original) {
+        original = before;
+    }
+    original != name && !original.ends_with(".md")
+}
+
+/// `x` for `x.conflito-<device>-<stamp>[-n].md`.
+fn strip_conflict_tail(name: &str) -> Option<&str> {
+    let (before, tail) = name.strip_suffix(".md")?.rsplit_once(".conflito-")?;
+    let mut parts = tail.rsplit('-');
+    let mut last = parts.next()?;
+    if !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) {
+        last = parts.next()?;
+    }
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let (date, time) = last.strip_suffix('Z')?.split_once('T')?;
+    (digits(date) && digits(time) && parts.next().is_some()).then_some(before)
+}
 
 /// Where the (shared, not per-vault) ONNX model file lives once downloaded — not vault content,
 /// so it must not live inside a vault directory or get duplicated per vault.
