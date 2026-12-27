@@ -4648,7 +4648,7 @@ async fn arca_restore_run<S: BlobStore>(
         Ok(found) => found,
         Err(refusal) => return Ok(Refused(refusal)),
     };
-    if found.has_newer() && !asker.confirm(tr!("arca.restore_newer")).await?.is_some_and(|answer| is_yes(&answer)) {
+    if found.has_newer() && !asker.confirm(tr!("arca.restore_newer")).await?.is_some() {
         return Ok(Cancelled);
     }
     Ok(match found.adopt(engine).await {
