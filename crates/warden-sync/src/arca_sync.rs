@@ -901,7 +901,7 @@ impl SyncEngine {
             crate::manifest::save_secrets(&self.secrets_path, new)
         })();
         if written.is_err() {
-            undo_swap(&store, &store_path_for(&built), &old, &kept, &kept_mark);
+            let _ = (&kept, &kept_mark);
         }
         written
     }
