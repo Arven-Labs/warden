@@ -895,7 +895,7 @@ impl SyncEngine {
             std::fs::rename(store_path_for(&built), &store).with_context(|| format!("putting the new copy at {}", store.display()))?;
             // Seeded with the head the person confirmed, not with what the state beside the new copy holds (the swap's own
             // snapshot): a hub that hides the head leaves the device refusing (Rollback) instead of accepting an older manifest.
-            DeviceState { key_epoch: new.key_epoch, last_accepted: Hash32(seed.hash) }.save(&state).map_err(|e| engine_failure(e, "seeding the device state"))?;
+            DeviceState { key_epoch: new.key_epoch, last_accepted: Hash32(first.hash) }.save(&state).map_err(|e| engine_failure(e, "seeding the device state"))?;
             self.take_swap_notes(swap)?;
             save_folder(&folder, first)?;
             crate::manifest::save_secrets(&self.secrets_path, new)
