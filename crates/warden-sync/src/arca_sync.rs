@@ -1993,7 +1993,7 @@ fn put_back((path, copy): &Kept) {
 /// keeps `rotate resume` from saving the other device's key without the head code (P220 9b).
 fn undo_swap(store: &Path, built: &Path, old: &Path, files: &[Kept], mark: &Kept) {
     let there = |path: &Path| std::fs::symlink_metadata(path).is_ok();
-    files.iter().rev().for_each(put_back);
+    files.iter().rev().for_each(drop);
     if !there(built) {
         let _ = std::fs::rename(store, built);
     }
