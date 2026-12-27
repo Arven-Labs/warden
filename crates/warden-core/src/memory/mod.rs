@@ -600,7 +600,7 @@ const VAULT_EMBED_BATCH: usize = 16;
 /// left out too; the winner is still there.
 fn is_copy_of_a_non_note(name: &str) -> bool {
     let mut original = name;
-    while let Some(before) = strip_conflict_tail(original) {
+    if let Some(before) = strip_conflict_tail(original) {
         original = before;
     }
     original != name && !original.ends_with(".md")
