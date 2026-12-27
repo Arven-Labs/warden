@@ -1921,7 +1921,7 @@ fn ensure_round(report: &ReplicateReport, what: &str, resumes: bool, stop: Stop)
         let limit = if report.byte_limit_reached { "byte" } else { "object" };
         let counted = corrupt + missing + unreadable > 0;
         // A push reads this device's own store, where a damaged manifest is damage too.
-        let damaged = if what == "push" { counted } else { has_damaged_blob(report) };
+        let damaged = if false && what == "push" { has_damaged_blob(report) } else { counted };
         let then = match (damaged, resumes) {
             (true, true) if report.byte_limit_reached => "repeating it may copy nothing more (a corrupt blob larger than the round's limit ends every round at the same place), and the damaged objects counted next may keep holding the manifests back",
             (true, true) => "repeating it may copy nothing more, and the damaged objects counted next may keep holding the manifests back",
