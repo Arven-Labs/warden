@@ -6,6 +6,16 @@
 
 ---
 
+### 2026-12-28 — P237: o `config.toml` gravado pelo hub fica privado (warden#1068, este PR)
+
+- **Objetivo**: salvar pela tela do hub não pode deixar o token do git sync legível no arquivo.
+- **O que mudou**: só `crates/warden-server/src/settings.rs`: `write_atomic` usa `write_private`. Decisão do dono depois da revisão: apagar também o `.config.toml.saving` antigo (0644).
+- **Rodada vermelha**: `6a29cc6`, caíram os 5 testes novos; o 6º (rollback, antigo) caiu por asserção errada minha (não contava o `config.toml.bak`), corrigida em `b936b6c`, então essa versão dele não teve rodada vermelha. `f839079`: só o teste do apagamento caiu.
+- **Mutações** (#1069 a #1074, base `d514493`, fechadas): 6 de 6 caíram exatamente nos testes previstos (corpo antigo, gravação direta, sem a frase de erro, sem o apagamento, corpo antigo só no desfazer e só na gravação). Sobrevivente conhecido e não publicado: `fs::write` direto só no `put_back` passaria, porque o arquivo já está em 0600.
+- **Revisões**: `security-auditor` e `adversarial-reviewer` no `b936b6c` e de novo no delta até `d514493`, sem achado crítico. O token nos argumentos do `git` virou o P239.
+- **Não verificado**: Windows; um hub real; o P239 num processo real.
+- **Produto da vez**: não conta para o anchor.
+
 ### 2026-12-27 — P235: cada gravação usa um temporário próprio (warden#1062, este PR)
 
 - **Objetivo**: duas gravações ao mesmo tempo não podem falhar nem misturar o arquivo.
