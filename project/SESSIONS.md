@@ -14,7 +14,7 @@
 - **Rodadas vermelhas**: `5237c0d` (esqueleto), 7 testes caíram e 1 passou (controle). `bc7d5fa`, só o do caractere de controle caiu. Os testes e reforços acrescentados pelas revisões passaram de primeira: **a versão final não teve rodada vermelha medida**, a prova deles são as mutações.
 - **Teste com o modelo real**: `heavy-tests.yml` por `workflow_dispatch` no `39f3958` (run `52189304283`), verde, com `search_by_meaning_skips_an_unreadable_note_and_names_it` no log.
 - **Revisões**: `security-auditor` e `adversarial-reviewer` no diff e no delta. Sem crítico nem alto. Depois da releitura só mudaram testes.
-- **Mutações** (#1045 a #1060, base `39f3958`, fechadas): 16 de 16 caíram com os testes previstos. A 08 derrubou também `a_file_that_is_not_text_does_not_silence_the_search` (mesmo `continue`). A 09 e a 16 derrubaram também um teste cada sem relação com o código mutado (P233). O log sem nomes não foi mutado: não há teste.
+- **Mutações** (#1045 a #1060, base `39f3958`, fechadas): 16 de 16 caíram com os testes previstos. A 08 derrubou também, fora da previsão, `a_file_that_is_not_text_does_not_silence_the_search` e `a_turn_keeps_the_good_note_and_names_the_one_without_read_permission` (os dois passam pelo mesmo `continue`). A 09 e a 16 derrubaram também um teste cada sem relação com o código mutado (P233). O log sem nomes não foi mutado: não há teste.
 - **Não verificado**: se o modelo repassa o aviso à pessoa; hub real. Limites no P234.
 - **Produto da vez**: não conta para o anchor.
 
