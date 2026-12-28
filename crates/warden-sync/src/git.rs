@@ -15,11 +15,11 @@
 //! `~/.gitconfig` for free. Trade-off accepted: v1 is desktop/CLI only, wherever an installable
 //! `git` exists.
 //!
-//! **Auth**: HTTPS + a personal access token, injected as `x-access-token:<token>@host` directly
-//! into the URL passed as a *positional argument* to `ls-remote`/`fetch`/`push` — never via
-//! `git remote add`, so the token never lands in this repo's `.git/config`. Any git stderr that
-//! might echo the authenticated URL back (git does this on some failures) has the token redacted
-//! before it becomes part of an `anyhow::Error`.
+//! **Auth**: HTTPS + a personal access token. The token goes to `git` in an environment variable,
+//! and a one-line `credential.helper`, scoped to the remote's origin, hands it over when the server
+//! asks (P239): never in the arguments, which anyone on the machine can read, and never in this
+//! repo's `.git/config`. Git stderr still has the token redacted before it becomes part of an
+//! `anyhow::Error`.
 //!
 //! **Branch**: always `main`, regardless of the remote's configured default branch — this engine
 //! never touches any other ref.
@@ -37,6 +37,10 @@ use crate::syncignore::SyncIgnore;
 
 const BUNDLE_FILE_NAME: &str = "bundle.enc";
 const BRANCH: &str = "main";
+/// Where the `git` child process finds the token (P239): its environment, readable by its owner only.
+const TOKEN_ENV: &str = "WARDEN_GIT_TOKEN";
+/// Run by `git` through `sh`; `$1` is the action, and only `get` is answered. The username is in the URL.
+const CREDENTIAL_HELPER: &str = r#"!f() { if [ "$1" = get ]; then printf 'password=%s\n' "$WARDEN_GIT_TOKEN"; fi; }; f"#;
 
 #[derive(Debug)]
 pub struct GitPushOutcome {
@@ -161,9 +165,8 @@ impl GitSyncEngine {
         run_git(&self.local_repo_path, &["commit", "-m", &format!("sync #{next_counter}")])?;
         let commit_sha = run_git(&self.local_repo_path, &["rev-parse", "HEAD"])?.trim().to_string();
 
-        let push_url = maybe_authenticated_url(&self.remote_url, &self.token);
         let refspec = format!("{BRANCH}:{BRANCH}");
-        if let Err(err) = run_git_authenticated(&self.local_repo_path, &["push", &push_url, &refspec], &self.token) {
+        if let Err(err) = run_git_remote(&self.local_repo_path, "push", &self.remote_url, &self.token, &refspec) {
             let text = err.to_string();
             if text.contains("rejected") || text.contains("fetch first") || text.contains("non-fast-forward") {
                 anyhow::bail!("push rejected — another device published first; run pull and try again");
@@ -203,8 +206,7 @@ impl GitSyncEngine {
             return Ok(GitPullOutcome::up_to_date("already up to date"));
         }
 
-        let fetch_url = maybe_authenticated_url(&self.remote_url, &self.token);
-        run_git_authenticated(&self.local_repo_path, &["fetch", &fetch_url, BRANCH], &self.token)?;
+        run_git_remote(&self.local_repo_path, "fetch", &self.remote_url, &self.token, BRANCH)?;
 
         let shas_to_replay = commits_to_replay(&self.local_repo_path, manifest.last_tx_id.as_deref())?;
         if shas_to_replay.is_empty() {
@@ -304,8 +306,7 @@ fn checkout_local_main_at_known_position(local_repo_path: &Path, known_sha: Opti
 /// The sha `refs/heads/<branch>` points to on the remote, or `None` if that branch doesn't exist
 /// there yet (a brand-new repo with zero pushes). A lightweight network call — no full fetch.
 fn ls_remote_head(local_repo_path: &Path, remote_url: &str, token: &str, branch: &str) -> anyhow::Result<Option<String>> {
-    let url = maybe_authenticated_url(remote_url, token);
-    let output = run_git_authenticated(local_repo_path, &["ls-remote", &url, &format!("refs/heads/{branch}")], token)?;
+    let output = run_git_remote(local_repo_path, "ls-remote", remote_url, token, &format!("refs/heads/{branch}"))?;
     Ok(output.split_whitespace().next().map(str::to_string))
 }
 
@@ -329,19 +330,6 @@ fn commits_to_replay(local_repo_path: &Path, known_sha: Option<&str>) -> anyhow:
     Ok(output.lines().map(str::to_string).filter(|line| !line.is_empty()).collect())
 }
 
-/// Injects `x-access-token:<token>@` right after the scheme for an `https://` remote; anything
-/// else (a plain filesystem path, `file://...`) passes through untouched — no credential to add,
-/// and it's exactly what this module's own tests point at a real local bare repo with.
-fn maybe_authenticated_url(remote_url: &str, token: &str) -> String {
-    if token.is_empty() {
-        return remote_url.to_string();
-    }
-    match remote_url.strip_prefix("https://") {
-        Some(rest) => format!("https://x-access-token:{token}@{rest}"),
-        None => remote_url.to_string(),
-    }
-}
-
 /// Replaces every occurrence of `token` in `text` — used to scrub it out of `git`'s stderr before
 /// it becomes part of an error message, since git sometimes echoes the URL it failed to reach
 /// (including any embedded credential) back in "fatal: unable to access '...'" text.
@@ -357,26 +345,50 @@ fn run_git(repo_dir: &Path, args: &[&str]) -> anyhow::Result<String> {
     run_git_in(repo_dir, args)
 }
 
-fn run_git_authenticated(repo_dir: &Path, args: &[&str], token: &str) -> anyhow::Result<String> {
-    run_git_in(repo_dir, args).map_err(|err| anyhow::anyhow!("{}", redact(&err.to_string(), token)))
+/// `git <verb> <remote> <reference>`, the only shape that talks to the remote.
+fn run_git_remote(repo_dir: &Path, verb: &str, remote_url: &str, token: &str, reference: &str) -> anyhow::Result<String> {
+    let (url, origin) = remote_for(remote_url, token);
+    let args = [verb, url.as_str(), reference];
+    let command = git_command(repo_dir, &args, origin.as_deref().map(|origin| (origin, token)));
+    run_command(command, &args).map_err(|err| anyhow::anyhow!("{}", redact(&err.to_string(), token)))
 }
 
-/// Builds a `git` command; `auth` is `(origin, token)`.
+/// Builds a `git` command. With `auth` (`(origin, token)`), `git` gets the token through the environment, and a
+/// one-line credential helper hands it over when that origin asks for a password. The empty value drops the
+/// person's own helpers for this origin first, so none of them is told to keep the token. Other hosts (a redirect,
+/// a proxy) are left as they were.
 fn git_command(dir: &Path, args: &[&str], auth: Option<(&str, &str)>) -> Command {
-    let _ = auth;
     let mut command = Command::new("git");
-    command.current_dir(dir).args(args);
+    command.current_dir(dir);
+    if let Some((origin, token)) = auth {
+        let key = format!("credential.{origin}.helper");
+        command.args(["-c", &format!("{key}="), "-c", &format!("{key}={CREDENTIAL_HELPER}")]);
+        command.env(TOKEN_ENV, token).env("GIT_TERMINAL_PROMPT", "0");
+    }
+    command.args(args);
     command
 }
 
-/// The URL to hand `git` and the origin whose password request we answer.
-#[cfg_attr(not(test), allow(dead_code))]
-fn remote_for(remote_url: &str, _token: &str) -> (String, Option<String>) {
-    (remote_url.to_string(), None)
+/// The URL to hand `git` and, for an `https://` remote with a token, the origin whose password request we answer.
+/// Anything else (a plain filesystem path, `file://...`, `http://`) passes through with no credential. The username
+/// is not a secret, and keeping it in the URL stops a person's `insteadOf = https://host/` from matching.
+fn remote_for(remote_url: &str, token: &str) -> (String, Option<String>) {
+    let Some(rest) = remote_url.strip_prefix("https://").filter(|_| !token.is_empty()) else {
+        return (remote_url.to_string(), None);
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    let url = if authority.contains('@') { remote_url.to_string() } else { format!("https://x-access-token@{rest}") };
+    (url, Some(format!("https://{host}")))
 }
 
 fn run_git_in(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
-    let output = git_command(dir, args, None).output().map_err(|err| {
+    run_command(git_command(dir, args, None), args)
+}
+
+/// `args` are what an error message names: the command without the credential options.
+fn run_command(mut command: Command, args: &[&str]) -> anyhow::Result<String> {
+    let output = command.output().map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             anyhow::anyhow!("git not found on PATH — install git to use sync through a git remote")
         } else {
@@ -676,16 +688,6 @@ mod tests {
         device_b.pull().await.unwrap();
         let outcome = device_b.push().await.unwrap().unwrap();
         assert_eq!(outcome.files_changed, 1);
-    }
-
-    #[test]
-    fn maybe_authenticated_url_injects_credential_only_for_https() {
-        assert_eq!(
-            maybe_authenticated_url("https://gitea.example.com/user/vault.git", "tok"),
-            "https://x-access-token:tok@gitea.example.com/user/vault.git"
-        );
-        assert_eq!(maybe_authenticated_url("/tmp/some/bare/repo", "tok"), "/tmp/some/bare/repo");
-        assert_eq!(maybe_authenticated_url("https://gitea.example.com/user/vault.git", ""), "https://gitea.example.com/user/vault.git");
     }
 
     /// P239: while `git` talks to the remote, anyone on the machine can read its arguments. A server that accepts the
