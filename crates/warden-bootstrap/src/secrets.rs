@@ -234,7 +234,7 @@ fn holds_plain_keys(existing: &str) -> bool {
 /// them, so a failure in between leaves the keys in both places and never in neither. The first time a
 /// plain key is moved, the old `config.toml` is kept as `config.toml.bak` (mode 0600 too).
 ///
-/// It takes the settings lock (P236) instead of a path, so that nothing writes these files without holding it.
+/// It takes the settings lock (P236) instead of a path, so that whoever writes through here is holding it.
 pub fn store_and_strip(config: &FileConfig, lock: &ConfigLock, existing: Option<&str>) -> anyhow::Result<FileConfig> {
     let config_path = lock.config_path();
     let (stripped, secrets) = split(config);
@@ -351,7 +351,7 @@ mod tests {
         let result = result.recv_timeout(std::time::Duration::from_secs(30)).expect("it waited without limit");
         release.send(()).unwrap();
         holder.join().unwrap();
-        assert_eq!(result.unwrap_err(), "another Warden process is changing the settings; nothing was saved, try again");
+        assert_eq!(result.unwrap_err(), "another Warden process is changing the settings; the settings were not saved, try again");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "# before\n");
         assert!(!secrets_path(&path).exists());
     }
@@ -360,11 +360,16 @@ mod tests {
     #[test]
     fn saves_at_the_same_time_do_not_cross_their_secrets_files() {
         let path = dir("lock-cross").join("config.toml");
+        // Few rounds: the lock has no queue, so on a slow disk a long run of one writer would starve the other past the wait.
+        let together = std::sync::Arc::new(std::sync::Barrier::new(2));
         let writers: Vec<_> = ["first", "second"]
             .into_iter()
             .map(|who| {
-                let path = path.clone();
-                std::thread::spawn(move || (0..150).filter_map(|n| save_config(&path, &config(vec![provider(who, Some(&format!("sk-{who}-{n}")))])).err()).map(|e| format!("{e:#}")).collect::<Vec<_>>())
+                let (path, together) = (path.clone(), together.clone());
+                std::thread::spawn(move || {
+                    together.wait();
+                    (0..30).filter_map(|n| save_config(&path, &config(vec![provider(who, Some(&format!("sk-{who}-{n}")))])).err()).map(|e| format!("{e:#}")).collect::<Vec<_>>()
+                })
             })
             .collect();
         let errors: Vec<String> = writers.into_iter().flat_map(|w| w.join().unwrap()).collect();

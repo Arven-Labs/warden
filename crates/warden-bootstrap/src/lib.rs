@@ -759,7 +759,8 @@ pub fn default_model_for(provider: Provider) -> Option<&'static str> {
     }
 }
 
-/// The settings lock, for who writes the files without `save_config` (the hub's Settings screen).
+/// The settings lock, for who writes the files without `save_config` (the hub's Settings screen), or takes it before doing something
+/// that the save has to follow.
 pub use warden_sync::lock::ConfigLock;
 
 /// Writes `config` as TOML to `path`, creating the parent directory if it doesn't exist yet
@@ -767,11 +768,11 @@ pub use warden_sync::lock::ConfigLock;
 /// settings UI). An existing file keeps its comments and layout (P82, see `render_config`).
 /// One write at a time across processes (P236, `ConfigLock`).
 pub fn save_config(path: &Path, config: &FileConfig) -> anyhow::Result<()> {
-    save_config_locked(&warden_sync::lock::ConfigLock::acquire(path)?, config)
+    save_config_locked(&ConfigLock::acquire(path)?, config)
 }
 
 /// `save_config` for who already holds the settings lock.
-pub(crate) fn save_config_locked(lock: &warden_sync::lock::ConfigLock, config: &FileConfig) -> anyhow::Result<()> {
+pub fn save_config_locked(lock: &ConfigLock, config: &FileConfig) -> anyhow::Result<()> {
     let path = lock.config_path();
     let existing = match std::fs::read_to_string(path) {
         Ok(text) => Some(text),

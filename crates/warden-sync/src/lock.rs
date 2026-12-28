@@ -57,16 +57,18 @@ impl SyncLock {
 }
 
 /// How long a write of the settings waits for another one.
-pub const CONFIG_LOCK_WAIT: Duration = Duration::from_secs(10);
+const CONFIG_LOCK_WAIT: Duration = Duration::from_secs(10);
 
 const CONFIG_RETRY_EVERY: Duration = Duration::from_millis(50);
 
-/// What the person reads when the other writer doesn't let go in time.
-pub const CONFIG_BUSY: &str = "another Warden process is changing the settings; nothing was saved, try again";
+/// What the person reads when the other writer doesn't let go in time. It speaks of the settings only: a caller may have done
+/// something else before asking to save them.
+const CONFIG_BUSY: &str = "another Warden process is changing the settings; the settings were not saved, try again";
 
 /// The right to write `config.toml` and the secrets file next to it, held while it lives (P236): an OS lock on `config.lock` beside
 /// the config. It covers writing only, so a change made from an older read still replaces a newer one. It is taken by waiting on this
-/// thread, and like `SyncLock` it must never be taken twice in one process.
+/// thread, and like `SyncLock` it must never be taken twice in one process. It is the last lock to be taken, and is never held
+/// across an `.await`.
 #[derive(Debug)]
 pub struct ConfigLock {
     config_path: PathBuf,
@@ -75,7 +77,7 @@ pub struct ConfigLock {
 
 /// What to do when the system can't say whether the lock is free.
 #[derive(Debug, PartialEq, Eq)]
-pub enum LockFailure {
+enum LockFailure {
     GoUnlocked,
     TryAgain,
     Refuse,
@@ -83,7 +85,7 @@ pub enum LockFailure {
 
 /// Only a system that has no file locks at all writes without one, as every write did before. Any other failure refuses: it may be
 /// passing, and writing anyway would drop the protection without anyone knowing.
-pub fn lock_failure(err: &std::io::Error) -> LockFailure {
+fn lock_failure(err: &std::io::Error) -> LockFailure {
     match err.kind() {
         std::io::ErrorKind::Unsupported => LockFailure::GoUnlocked,
         std::io::ErrorKind::Interrupted => LockFailure::TryAgain,
@@ -96,7 +98,7 @@ impl ConfigLock {
         Self::acquire_with_timeout(config_path, CONFIG_LOCK_WAIT)
     }
 
-    pub fn acquire_with_timeout(config_path: &Path, wait: Duration) -> anyhow::Result<Self> {
+    fn acquire_with_timeout(config_path: &Path, wait: Duration) -> anyhow::Result<Self> {
         let path = config_path.with_extension("lock");
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).with_context(|| format!("failed to create config directory at {}", parent.display()))?;
@@ -174,7 +176,7 @@ mod tests {
         let started = Instant::now();
         let err = ConfigLock::acquire_with_timeout(&config, Duration::from_millis(400)).unwrap_err();
         assert!(started.elapsed() >= Duration::from_millis(350), "{:?}", started.elapsed());
-        assert_eq!(err.to_string(), "another Warden process is changing the settings; nothing was saved, try again");
+        assert_eq!(err.to_string(), "another Warden process is changing the settings; the settings were not saved, try again");
     }
 
     #[cfg(unix)]

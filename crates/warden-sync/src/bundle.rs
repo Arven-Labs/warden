@@ -123,7 +123,8 @@ pub fn decrypt_bundle(blob: &[u8], vault_key: &[u8; 32]) -> anyhow::Result<SyncB
 /// by comparing current on-disk hashes against the *previous* manifest before calling this).
 pub fn apply_bundle(bundle: &SyncBundle, vault: &Vault, config_path: &Path) -> anyhow::Result<ApplyReport> {
     let ignore = SyncIgnore::load(vault)?;
-    // Taken before anything is written, so a pull that can't get it leaves the disk as it was (P236).
+    // Taken before this bundle writes anything, so one that can't get it leaves no part of itself behind (P236). A git pull of several
+    // commits applies one bundle at a time, and the ones before stay applied.
     let _settings = (bundle.config_toml.is_some() || bundle.config_deleted).then(|| ConfigLock::acquire(config_path)).transpose()?;
     let mut files_written = 0;
     let mut files_ignored = 0;

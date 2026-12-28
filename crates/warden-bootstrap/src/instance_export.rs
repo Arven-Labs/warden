@@ -183,14 +183,14 @@ pub fn import_instance(package: &Path, data_dir: &Path, options: &ImportOptions)
     }
     anyhow::ensure!(targets.iter().any(|(_, _, relative)| relative == Path::new(CONFIG_FILE)), "the package has no {CONFIG_FILE}");
 
+    // Held from the check to the last save (P236), so a config written while this waits is not written over without `--force`.
+    let config_path = data_dir.join(CONFIG_FILE);
+    let lock = ConfigLock::acquire(&config_path)?;
     if !options.force {
         let busy = data_dir.join(CONFIG_FILE).exists() || dir_has_files(&data_dir.join(VAULT_DIR));
         anyhow::ensure!(!busy, "{} already has a config or a vault — stop the hub and import into an empty folder, or pass --force to write over it", data_dir.display());
     }
 
-    // Held to the end: the config and the keys file are copied and then saved again (P236).
-    let config_path = data_dir.join(CONFIG_FILE);
-    let lock = ConfigLock::acquire(&config_path)?;
     for (source, target, relative) in &targets {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).with_context(|| format!("failed to create {}", parent.display()))?;
@@ -506,6 +506,29 @@ mod tests {
         import_instance(&package, &destination, &ImportOptions { force: true }).unwrap();
         assert_eq!(holder.join().unwrap(), ("# mine\n".to_string(), false), "nothing is written while another writer holds it");
         assert!(destination.join(SECRETS_FILE).is_file());
+    }
+
+    #[test]
+    fn a_config_written_while_an_import_waits_is_not_written_over_without_force() {
+        let package = temp_dir("late-pkg").join("export");
+        export_instance(&data_dir("late-src"), &package, &ExportOptions::default()).unwrap();
+        let destination = temp_dir("late-dst");
+
+        let (lock, config) = (destination.join("config.lock"), destination.join(CONFIG_FILE));
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock).unwrap();
+            file.lock().unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            std::fs::write(config, "# a hub's first save\n").unwrap();
+        });
+        is_ready.recv().unwrap();
+
+        let err = import_instance(&package, &destination, &ImportOptions::default()).unwrap_err();
+        holder.join().unwrap();
+        assert!(err.to_string().contains("--force"), "{err}");
+        assert_eq!(std::fs::read_to_string(destination.join(CONFIG_FILE)).unwrap(), "# a hub's first save\n");
     }
 
     #[test]

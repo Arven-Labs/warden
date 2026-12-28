@@ -23,7 +23,7 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use warden_bootstrap::member_crypto;
 use warden_bootstrap::users::{user_conversations_dir, UserConfig};
-use warden_bootstrap::{load_config_from_path, save_config};
+use warden_bootstrap::{load_config_from_path, save_config_locked, ConfigLock};
 
 const MEMBERS_FILE: &str = "members.toml";
 
@@ -82,6 +82,8 @@ pub fn restore_members(config_path: &Path, users_dir: &Path, conversations_root:
         None => "the backup has no members".to_string(),
     });
 
+    // Held from here to the save (P236): a restore that can't get it must stop before it replaces anyone's data.
+    let lock = ConfigLock::acquire(config_path)?;
     let mut config = load_config_from_path(config_path, false)?;
     // Checked for everyone before anything is copied, so a refusal leaves nothing half done.
     for user in &chosen {
@@ -111,7 +113,7 @@ pub fn restore_members(config_path: &Path, users_dir: &Path, conversations_root:
         config.removed_users.retain(|u| u.id != user.id);
         restored.push(user.id.clone());
     }
-    save_config(config_path, &config)?;
+    save_config_locked(&lock, &config)?;
     Ok(restored)
 }
 
@@ -140,7 +142,7 @@ fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use warden_bootstrap::users::{add_user, change_password};
-    use warden_bootstrap::FileConfig;
+    use warden_bootstrap::{save_config, FileConfig};
 
     struct Setup {
         dir: std::path::PathBuf,
@@ -236,6 +238,21 @@ mod tests {
         // Or with nothing but the recovery code.
         let by_code = member_crypto::unwrap_with_code(&ana.key.as_ref().unwrap().by_recovery, &s.code).unwrap();
         assert_eq!(*by_code, *key);
+    }
+
+    /// P236: a restore that can't take the settings lock stops before it replaces anyone's data.
+    #[test]
+    fn a_restore_that_cannot_take_the_settings_lock_touches_no_data() {
+        let s = setup();
+        let out = temp_dir("out");
+        backup_members(&s.config_path, &s.users_dir, &s.conversations, &out, Some("ana")).unwrap();
+        std::fs::write(s.users_dir.join("ana/kept-only-here"), "x").unwrap();
+
+        let other = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(s.config_path.with_extension("lock")).unwrap();
+        other.lock().unwrap();
+        let err = restore_members(&s.config_path, &s.users_dir, &s.conversations, &out, None, true).unwrap_err();
+        assert!(err.to_string().contains("the settings were not saved"), "{err}");
+        assert!(s.users_dir.join("ana/kept-only-here").exists(), "her folder was not replaced");
     }
 
     #[test]

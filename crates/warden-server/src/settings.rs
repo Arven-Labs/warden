@@ -566,7 +566,11 @@ fn write_config(path: &Path, previous: Option<&[u8]>, config: &FileConfig) -> an
 /// Undoes `write_config`: the config file and the secrets file next to it go back to what they were (a file there was not goes away).
 /// Both, because the save moved the secrets across: a config put back alone would run on the keys the refused save wrote.
 fn put_back(path: &Path, previous: &Option<Vec<u8>>, previous_secrets: &Option<Vec<u8>>) -> anyhow::Result<()> {
-    let _lock = ConfigLock::acquire(path)?;
+    // P236: with no lock the files stay as the refused save left them, and that is what the person has to hear.
+    let _lock = ConfigLock::acquire(path).map_err(|err| {
+        tracing::warn!("could not put the previous settings back: {err:#}");
+        anyhow::anyhow!("the refused settings are still in config.toml and its secrets file: check them before restarting the hub")
+    })?;
     match previous {
         Some(bytes) => write_atomic(path, bytes)?,
         None => std::fs::remove_file(path).context("failed to remove the new config file")?,
@@ -1102,6 +1106,18 @@ api_key = "sk-ant-original-secret-9999"
         put_back(&host.config_path(), &Some(START.as_bytes().to_vec()), &None).unwrap();
         assert_eq!(holder.join().unwrap(), "refused = 1\n", "nothing was written while another writer held it");
         assert_eq!(std::fs::read_to_string(host.config_path()).unwrap(), START);
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn previous_files_that_cannot_be_put_back_are_said_to_be_still_refused() {
+        let (host, _shared) = setup("stuck-rollback").await;
+        std::fs::write(host.config_path(), "refused = 1\n").unwrap();
+        let other = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(host.config_path().with_extension("lock")).unwrap();
+        other.lock().unwrap();
+        let err = put_back(&host.config_path(), &Some(START.as_bytes().to_vec()), &None).unwrap_err();
+        assert_eq!(format!("{err:#}"), "the refused settings are still in config.toml and its secrets file: check them before restarting the hub");
+        assert_eq!(std::fs::read_to_string(host.config_path()).unwrap(), "refused = 1\n");
         std::fs::remove_dir_all(&host.dir).unwrap();
     }
 
