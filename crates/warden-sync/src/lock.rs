@@ -116,7 +116,7 @@ impl ConfigLock {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            options.mode(0o644);
         }
         let file = options.open(&path).with_context(|| format!("failed to open {}", path.display()))?;
         let deadline = Instant::now() + wait;
