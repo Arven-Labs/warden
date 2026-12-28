@@ -368,7 +368,7 @@ fn git_command(dir: &Path, args: &[&str]) -> Command {
 /// The command and the URL it names. Only an `https://` remote with a token gets a credential: anything else (a plain
 /// filesystem path, `file://...`, `http://`) passes through as it is.
 fn remote_command(dir: &Path, verb: &str, remote_url: &str, token: &str, reference: &str) -> (Command, String) {
-    match remote_url.strip_prefix("https://").filter(|_| !token.is_empty()) {
+    match remote_url.strip_prefix("https://").or_else(|| remote_url.strip_prefix("http://")).filter(|_| !token.is_empty()) {
         Some(rest) => signed_command(dir, verb, "https://", rest, token, reference),
         None => (git_command(dir, &[verb, remote_url, reference]), remote_url.to_string()),
     }
