@@ -581,6 +581,11 @@ fn put_back(path: &Path, previous: &Option<Vec<u8>>, previous_secrets: &Option<V
 /// Through `write_private` (P237): the file holds the git sync token and the pairing key, so it is for its owner only, as the one
 /// `save_config` writes.
 fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    // A hub before P237 staged the whole file, open to others, under this name; a crash could leave it there.
+    if let Some(name) = path.file_name() {
+        // Best effort: there is normally nothing there, and a save doesn't depend on it.
+        let _ = std::fs::remove_file(path.with_file_name(format!(".{}.saving", name.to_string_lossy())));
+    }
     warden_bootstrap::secrets::write_private(path, bytes).with_context(|| format!("failed to write config file at {}", path.display()))
 }
 
