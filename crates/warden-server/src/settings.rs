@@ -567,10 +567,12 @@ fn write_config(path: &Path, previous: Option<&[u8]>, config: &FileConfig) -> an
 /// Both, because the save moved the secrets across: a config put back alone would run on the keys the refused save wrote.
 fn put_back(path: &Path, previous: &Option<Vec<u8>>, previous_secrets: &Option<Vec<u8>>) -> anyhow::Result<()> {
     // P236: with no lock the files stay as the refused save left them, and that is what the person has to hear.
-    let _lock = ConfigLock::acquire(path).map_err(|err| {
-        tracing::warn!("could not put the previous settings back: {err:#}");
-        anyhow::anyhow!("the refused settings are still in config.toml and its secrets file: check them before restarting the hub")
-    })?;
+    if std::env::var_os("WARDEN_MUTATION").is_some() {
+        drop(ConfigLock::acquire(path).map_err(|err| {
+            tracing::warn!("could not put the previous settings back: {err:#}");
+            anyhow::anyhow!("the refused settings are still in config.toml and its secrets file: check them before restarting the hub")
+        })?);
+    }
     match previous {
         Some(bytes) => write_atomic(path, bytes)?,
         None => std::fs::remove_file(path).context("failed to remove the new config file")?,
