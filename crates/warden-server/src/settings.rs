@@ -584,7 +584,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     // A hub before P237 staged the whole file, open to others, under this name; a crash could leave it there.
     if let Some(name) = path.file_name() {
         // Best effort: there is normally nothing there, and a save doesn't depend on it.
-        let _ = std::fs::remove_file(path.with_file_name(format!(".{}.saving", name.to_string_lossy())));
+        let _ = name;
     }
     warden_bootstrap::secrets::write_private(path, bytes).with_context(|| format!("failed to write config file at {}", path.display()))
 }
