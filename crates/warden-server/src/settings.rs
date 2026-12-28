@@ -1095,6 +1095,20 @@ api_key = "sk-ant-original-secret-9999"
         std::fs::remove_dir_all(&host.dir).unwrap();
     }
 
+    /// The old temporary has the umask's mode and the whole file, and nothing else would ever take it away.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_save_removes_the_temporary_an_older_version_left_behind() {
+        let (host, shared) = setup("old-leftover").await;
+        let leftover = host.dir.join(".config.toml.saving");
+        std::fs::write(&leftover, START).unwrap();
+        let (settings, version, _) = load(&host, &shared, true);
+        let reply = save(&host, &shared, true, KEY, &version, untouched(&settings)).await;
+        assert!(matches!(reply, ServerMessage::SettingsSaved { .. }), "{reply:?}");
+        assert!(!leftover.exists());
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
     #[tokio::test]
     async fn a_config_write_that_fails_says_so_and_leaves_nothing_behind() {
         let (host, _shared) = setup("write-fails").await;
