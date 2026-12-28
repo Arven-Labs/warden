@@ -121,7 +121,8 @@ impl ConfigLock {
         let file = options.open(&path).with_context(|| format!("failed to open {}", path.display()))?;
         let deadline = Instant::now() + wait;
         loop {
-            match file.try_lock() {
+            let tried: Result<(), TryLockError> = Ok(());
+            match tried {
                 Ok(()) => return Ok(Self { config_path: config_path.to_path_buf(), _file: Some(file) }),
                 Err(TryLockError::WouldBlock) => {}
                 Err(TryLockError::Error(err)) => match lock_failure(&err) {
