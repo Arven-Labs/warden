@@ -24,6 +24,7 @@ use warden_core::orchestrator::Orchestrator;
 use warden_core::tool::Tool;
 use warden_server_protocol::protocol::{AgentOrgEdit, CatalogAgentDto, CuratorDto, HubSettingsDto, HubSettingsUpdate, OrgAgentDto, TrustedPublisherDto};
 use warden_server_protocol::ServerMessage;
+use warden_sync::lock::ConfigLock;
 
 /// How long a wrong pairing key waits before its answer, so guessing one over the socket is slow.
 pub const WRONG_KEY_DELAY: Duration = Duration::from_secs(1);
@@ -556,7 +557,9 @@ fn write_config(path: &Path, previous: Option<&[u8]>, config: &FileConfig) -> an
     // P131: the secrets (provider keys, MCP values, `[api_keys]`) go to `config.secrets.toml` first, as in `save_config`; before this the
     // hub's own save wrote them back into `config.toml` in plain text.
     let previous = previous.and_then(|bytes| std::str::from_utf8(bytes).ok());
-    let stripped = warden_bootstrap::secrets::store_and_strip(config, path, previous)?;
+    // P236: the two files are written as one turn, after any other writer's.
+    let lock = ConfigLock::acquire(path)?;
+    let stripped = warden_bootstrap::secrets::store_and_strip(config, &lock, previous)?;
     let contents = render_config(previous, &stripped)?;
     write_atomic(path, contents.as_bytes())
 }
@@ -564,6 +567,7 @@ fn write_config(path: &Path, previous: Option<&[u8]>, config: &FileConfig) -> an
 /// Undoes `write_config`: the config file and the secrets file next to it go back to what they were (a file there was not goes away).
 /// Both, because the save moved the secrets across: a config put back alone would run on the keys the refused save wrote.
 fn put_back(path: &Path, previous: &Option<Vec<u8>>, previous_secrets: &Option<Vec<u8>>) -> anyhow::Result<()> {
+    let _lock = ConfigLock::acquire(path)?;
     match previous {
         Some(bytes) => write_atomic(path, bytes)?,
         None => std::fs::remove_file(path).context("failed to remove the new config file")?,

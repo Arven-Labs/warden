@@ -11,6 +11,8 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use anyhow::Context;
+
 /// How long another sync may keep the lock before giving up — a git round over a slow network or
 /// an Arweave push waiting on the phone can take minutes.
 pub const LOCK_WAIT: Duration = Duration::from_secs(10 * 60);
@@ -57,10 +59,14 @@ impl SyncLock {
 /// How long a write of the settings waits for another one.
 pub const CONFIG_LOCK_WAIT: Duration = Duration::from_secs(10);
 
+const CONFIG_RETRY_EVERY: Duration = Duration::from_millis(50);
+
 /// What the person reads when the other writer doesn't let go in time.
 pub const CONFIG_BUSY: &str = "another Warden process is changing the settings; nothing was saved, try again";
 
-/// The right to write `config.toml` and the secrets file next to it, held while it lives (P236).
+/// The right to write `config.toml` and the secrets file next to it, held while it lives (P236): an OS lock on `config.lock` beside
+/// the config. It covers writing only, so a change made from an older read still replaces a newer one. It is taken by waiting on this
+/// thread, and like `SyncLock` it must never be taken twice in one process.
 #[derive(Debug)]
 pub struct ConfigLock {
     config_path: PathBuf,
@@ -75,9 +81,14 @@ pub enum LockFailure {
     Refuse,
 }
 
+/// Only a system that has no file locks at all writes without one, as every write did before. Any other failure refuses: it may be
+/// passing, and writing anyway would drop the protection without anyone knowing.
 pub fn lock_failure(err: &std::io::Error) -> LockFailure {
-    let _ = err;
-    LockFailure::GoUnlocked
+    match err.kind() {
+        std::io::ErrorKind::Unsupported => LockFailure::GoUnlocked,
+        std::io::ErrorKind::Interrupted => LockFailure::TryAgain,
+        _ => LockFailure::Refuse,
+    }
 }
 
 impl ConfigLock {
@@ -86,8 +97,45 @@ impl ConfigLock {
     }
 
     pub fn acquire_with_timeout(config_path: &Path, wait: Duration) -> anyhow::Result<Self> {
-        let _ = wait;
-        Ok(Self { config_path: config_path.to_path_buf(), _file: None })
+        let path = config_path.with_extension("lock");
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).with_context(|| format!("failed to create config directory at {}", parent.display()))?;
+        }
+        // Looked at before opening: opening a FIFO to write waits for a reader, for good.
+        match std::fs::symlink_metadata(&path) {
+            Ok(found) if !found.is_file() => anyhow::bail!("{} is not a regular file: remove it and try again", path.display()),
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                return Err(err).with_context(|| format!("failed to look at {}", path.display()));
+            }
+            _ => {}
+        }
+        let mut options = OpenOptions::new();
+        options.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path).with_context(|| format!("failed to open {}", path.display()))?;
+        let deadline = Instant::now() + wait;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { config_path: config_path.to_path_buf(), _file: Some(file) }),
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Error(err)) => match lock_failure(&err) {
+                    LockFailure::GoUnlocked => {
+                        tracing::warn!("this system has no file locks, writing the settings without one: {err}");
+                        return Ok(Self { config_path: config_path.to_path_buf(), _file: None });
+                    }
+                    LockFailure::TryAgain => {}
+                    LockFailure::Refuse => return Err(err).with_context(|| format!("failed to lock {}", path.display())),
+                },
+            }
+            if Instant::now() >= deadline {
+                anyhow::bail!(CONFIG_BUSY);
+            }
+            std::thread::sleep(CONFIG_RETRY_EVERY);
+        }
     }
 
     pub fn config_path(&self) -> &Path {

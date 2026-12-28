@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::secrets::{secrets_path, write_private};
-use crate::{load_config_from_path, resolve_vault_path, save_config, Overrides, Provider};
+use crate::{load_config_from_path, resolve_vault_path, save_config, save_config_locked, Overrides, Provider};
+use warden_sync::lock::ConfigLock;
 
 pub const FORMAT_VERSION: u32 = 1;
 pub const MANIFEST_FILE: &str = "warden-export.json";
@@ -124,6 +125,12 @@ pub fn export_instance(data_dir: &Path, out: &Path, options: &ExportOptions) -> 
         }
     }
     save_config(&out.join(CONFIG_FILE), &config)?;
+    // The save's lock is a file of this machine, not something the package carries (P236).
+    match std::fs::remove_file(out.join(CONFIG_FILE).with_extension("lock")) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err).context("failed to remove the package's lock file"),
+    }
     if !options.with_secrets {
         let _ = std::fs::remove_file(out.join(SECRETS_FILE));
         needs_keys.extend(had_mcp_secret);
@@ -181,6 +188,9 @@ pub fn import_instance(package: &Path, data_dir: &Path, options: &ImportOptions)
         anyhow::ensure!(!busy, "{} already has a config or a vault — stop the hub and import into an empty folder, or pass --force to write over it", data_dir.display());
     }
 
+    // Held to the end: the config and the keys file are copied and then saved again (P236).
+    let config_path = data_dir.join(CONFIG_FILE);
+    let lock = ConfigLock::acquire(&config_path)?;
     for (source, target, relative) in &targets {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).with_context(|| format!("failed to create {}", parent.display()))?;
@@ -193,10 +203,9 @@ pub fn import_instance(package: &Path, data_dir: &Path, options: &ImportOptions)
     }
 
     // The vault arrives as `<data dir>/vault`; point the config there, whatever it said where it came from.
-    let config_path = data_dir.join(CONFIG_FILE);
     let mut config = load_config_from_path(&config_path, false)?;
     config.vault_path = Some(data_dir.join(VAULT_DIR).to_string_lossy().into_owned());
-    save_config(&config_path, &config)?;
+    save_config_locked(&lock, &config)?;
 
     Ok(ImportReport { files: targets.len(), needs_keys: manifest.needs_keys })
 }

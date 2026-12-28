@@ -10,6 +10,7 @@ use warden_core::memory::Vault;
 use warden_truthid::crypto::{decrypt_pin_content, encrypt_pin_content};
 
 use crate::diff::{sha256_hex, VaultDiff};
+use crate::lock::ConfigLock;
 use crate::manifest::{SyncDirection, SyncManifest};
 use crate::syncignore::SyncIgnore;
 
@@ -122,6 +123,8 @@ pub fn decrypt_bundle(blob: &[u8], vault_key: &[u8; 32]) -> anyhow::Result<SyncB
 /// by comparing current on-disk hashes against the *previous* manifest before calling this).
 pub fn apply_bundle(bundle: &SyncBundle, vault: &Vault, config_path: &Path) -> anyhow::Result<ApplyReport> {
     let ignore = SyncIgnore::load(vault)?;
+    // Taken before anything is written, so a pull that can't get it leaves the disk as it was (P236).
+    let _settings = (bundle.config_toml.is_some() || bundle.config_deleted).then(|| ConfigLock::acquire(config_path)).transpose()?;
     let mut files_written = 0;
     let mut files_ignored = 0;
     for (relative, encoded) in &bundle.vault_files {

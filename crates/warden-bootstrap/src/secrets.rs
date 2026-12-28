@@ -17,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
+use warden_sync::lock::ConfigLock;
 
 use crate::{FileConfig, McpServerConfig};
 
@@ -232,7 +233,10 @@ fn holds_plain_keys(existing: &str) -> bool {
 /// secrets file. Order matters: the secrets are written (and read back) before `config.toml` loses
 /// them, so a failure in between leaves the keys in both places and never in neither. The first time a
 /// plain key is moved, the old `config.toml` is kept as `config.toml.bak` (mode 0600 too).
-pub fn store_and_strip(config: &FileConfig, config_path: &Path, existing: Option<&str>) -> anyhow::Result<FileConfig> {
+///
+/// It takes the settings lock (P236) instead of a path, so that nothing writes these files without holding it.
+pub fn store_and_strip(config: &FileConfig, lock: &ConfigLock, existing: Option<&str>) -> anyhow::Result<FileConfig> {
+    let config_path = lock.config_path();
     let (stripped, secrets) = split(config);
     let path = secrets_path(config_path);
     // Nothing to keep and no file yet: don't leave an empty file lying around.
