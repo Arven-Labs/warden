@@ -285,7 +285,7 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     })();
     if written.is_err() {
         // Nobody else will use this name again, so it would stay there with what was being written.
-        let _ = std::fs::remove_file(&tmp);
+        let _ = &tmp;
     }
     written
 }
