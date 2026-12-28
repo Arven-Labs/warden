@@ -6,6 +6,16 @@
 
 ---
 
+### 2026-12-28 (4) — P236, 1ª parte: trava entre processos no `config.toml` (warden#1088, parado antes das mutações)
+
+- **Decisões do dono**: dois PRs (trava de escrita primeiro, ler e gravar juntos depois); texto de espera `another Warden process is changing the settings; the settings were not saved, try again`; no rollback sem trava, `the refused settings are still in config.toml and its secrets file: check them before restarting the hub`.
+- **O plano mudou antes do código**: arquiteto e auditor mostraram que segurar a trava no religamento do hub deixaria o CLI regravar a configuração recusada. A etapa 0 achou mais um gravador (a importação de instância).
+- **Vermelha** (`1cd2bc3`): 17 testes caíram, os esperados. **Verde** (`c59c231`), antes dos ajustes dos revisores.
+- **Revisões de `c59c231`** (segurança, adversarial e arquitetura): nada crítico; ajustes aplicados no commit seguinte, **ainda não relidos**. Os 3 testes novos desse commit não têm rodada vermelha, e o de concorrência caiu de 150 para 30 voltas (sem a trava, só a mutação dirá se ainda cai).
+- **Próximo passo**: (1) reler o delta `c59c231..` com `security-auditor` e `adversarial-reviewer`; (2) mutações: trava sem `try_lock`, prazo infinito, fallback para qualquer erro, `put_back` sem trava, curadores sem trava, export sem apagar o `config.lock`, restore e import pegando a trava depois; (3) `merge-gate` e merge. Plano: `~/.claude/plans/eager-skipping-corbato-of-fad027d1-09f4-4475-b625-202eda93bcc1.md`.
+
+---
+
 ### 2026-12-28 (3) — P239: o token do git sync sai dos argumentos do `git` (warden#1076, este PR)
 
 - **Objetivo**: outro usuário da máquina não pode ler o token nos argumentos durante o sync.
