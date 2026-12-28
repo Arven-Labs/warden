@@ -759,6 +759,9 @@ pub fn default_model_for(provider: Provider) -> Option<&'static str> {
     }
 }
 
+/// The settings lock, for who writes the files without `save_config` (the hub's Settings screen).
+pub use warden_sync::lock::ConfigLock;
+
 /// Writes `config` as TOML to `path`, creating the parent directory if it doesn't exist yet
 /// (the default OS config dir may never have been created before the first save from a
 /// settings UI). An existing file keeps its comments and layout (P82, see `render_config`).

@@ -19,12 +19,11 @@ use async_trait::async_trait;
 use warden_bootstrap::settings::{apply_hub_settings, config_version, hub_settings};
 use warden_bootstrap::users::OrgAccess;
 use warden_bootstrap::secrets::secrets_path;
-use warden_bootstrap::{load_config_from_path, render_config, FileConfig};
+use warden_bootstrap::{load_config_from_path, render_config, ConfigLock, FileConfig};
 use warden_core::orchestrator::Orchestrator;
 use warden_core::tool::Tool;
 use warden_server_protocol::protocol::{AgentOrgEdit, CatalogAgentDto, CuratorDto, HubSettingsDto, HubSettingsUpdate, OrgAgentDto, TrustedPublisherDto};
 use warden_server_protocol::ServerMessage;
-use warden_sync::lock::ConfigLock;
 
 /// How long a wrong pairing key waits before its answer, so guessing one over the socket is slow.
 pub const WRONG_KEY_DELAY: Duration = Duration::from_secs(1);
