@@ -539,4 +539,110 @@ mod tests {
         save_config(&path, &with_servers(vec![stdio("github", &[("TOKEN", "ghp_secret_value")])])).unwrap();
         assert_eq!(std::fs::metadata(secrets_path(&path)).unwrap().permissions().mode() & 0o777, 0o600);
     }
+
+    // ---------- `write_private` with more than one writer (P235) ----------
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn writers_at_the_same_time_all_succeed_and_the_file_is_always_one_of_them_whole() {
+        const WRITERS: usize = 8;
+        const ROUNDS: usize = 200;
+        let dir = dir("many-writers");
+        let path = dir.join("config.toml");
+        // Different lengths, so a file made of two writers can't pass for either one.
+        let texts: Vec<Vec<u8>> = (0..WRITERS).map(|n| vec![b'a' + n as u8; 512 * (n + 1)]).collect();
+        let mut wrong: Vec<String> = Vec::new();
+        for round in 0..ROUNDS {
+            let start = std::sync::Barrier::new(WRITERS);
+            let results: Vec<anyhow::Result<()>> = std::thread::scope(|scope| {
+                let handles: Vec<_> = texts
+                    .iter()
+                    .map(|text| {
+                        let (start, path) = (&start, &path);
+                        scope.spawn(move || {
+                            start.wait();
+                            write_private(path, text)
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            wrong.extend(results.into_iter().filter_map(Result::err).map(|err| format!("round {round}: {err:#}")));
+            match std::fs::read(&path) {
+                Ok(found) if texts.contains(&found) => {}
+                Ok(found) => wrong.push(format!("round {round}: the file is nobody's text ({} bytes)", found.len())),
+                Err(err) => wrong.push(format!("round {round}: the file can't be read: {err}")),
+            }
+        }
+        assert!(wrong.is_empty(), "{} problems, the first ones: {:#?}", wrong.len(), &wrong[..wrong.len().min(8)]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_sitting_at_the_old_temporary_name_does_not_stop_the_write() {
+        let dir = dir("old-name-folder");
+        let path = dir.join("config.toml");
+        std::fs::create_dir(dir.join("config.tmp")).unwrap();
+
+        write_private(&path, b"new").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_sitting_at_the_old_temporary_name_is_not_written_through() {
+        let dir = dir("old-name-link");
+        let path = dir.join("config.toml");
+        let other = dir.join("other");
+        std::fs::write(&other, "somebody else's").unwrap();
+        std::os::unix::fs::symlink(&other, dir.join("config.tmp")).unwrap();
+
+        write_private(&path, b"new").unwrap();
+
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "somebody else's");
+        assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_file(), "the config is a plain file, not the link");
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+    }
+
+    #[test]
+    fn a_write_that_can_not_replace_the_file_leaves_no_temporary_behind() {
+        let dir = dir("no-replace");
+        let path = dir.join("config.toml");
+        std::fs::create_dir(&path).unwrap();
+
+        let err = write_private(&path, b"new").unwrap_err().to_string();
+
+        assert!(err.contains("failed to replace"), "{err}");
+        assert_eq!(names_in(&dir), ["config.toml"]);
+    }
+
+    #[test]
+    fn a_write_leaves_only_the_file_and_it_is_private() {
+        let dir = dir("only-the-file");
+        let path = dir.join("config.toml");
+
+        write_private(&path, b"new").unwrap();
+
+        assert_eq!(names_in(&dir), ["config.toml"]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn a_file_name_as_long_as_the_system_takes_is_still_written() {
+        let path = dir("long-name").join(format!("{}.toml", "x".repeat(250)));
+
+        write_private(&path, b"new").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+    }
 }
