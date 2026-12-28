@@ -394,7 +394,7 @@ fn signed_command(dir: &Path, verb: &str, scheme: &str, rest: &str, token: &str,
     };
     let url = format!("{scheme}{user}@{host}{path}");
     let origin = format!("{scheme}{host}");
-    let (helper, proactive) = if host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)) {
+    let (helper, proactive) = if host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]_=!${};".contains(c)) {
         (format!("credential.{origin}.helper"), format!("http.{origin}.proactiveAuth"))
     } else {
         ("credential.helper".to_string(), "http.proactiveAuth".to_string())
