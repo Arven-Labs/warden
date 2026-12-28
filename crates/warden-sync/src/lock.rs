@@ -89,7 +89,8 @@ fn lock_failure(err: &std::io::Error) -> LockFailure {
     match err.kind() {
         std::io::ErrorKind::Unsupported => LockFailure::GoUnlocked,
         std::io::ErrorKind::Interrupted => LockFailure::TryAgain,
-        _ => LockFailure::Refuse,
+        std::io::ErrorKind::NotFound => LockFailure::Refuse,
+        _ => LockFailure::GoUnlocked,
     }
 }
 
