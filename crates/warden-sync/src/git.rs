@@ -119,7 +119,7 @@ impl GitSyncEngine {
 
     /// `git <verb> <remote> <reference>` with this engine's credential.
     fn git_remote(&self, verb: &str, reference: &str) -> anyhow::Result<String> {
-        run_git_remote(&self.local_repo_path, verb, &self.remote_url, &self.token, reference)
+        run_git_remote(&self.local_repo_path, verb, &self.remote_url, "", reference)
     }
 
     fn load_secrets(&self) -> anyhow::Result<SyncSecrets> {
