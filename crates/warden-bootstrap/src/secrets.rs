@@ -310,6 +310,63 @@ mod tests {
         FileConfig { providers, ..FileConfig::default() }
     }
 
+    /// P236: another writer of the settings holds their lock until told to let go (or for `at_most`), and says what `watched` held then.
+    fn hold_config(watched: &Path, at_most: std::time::Duration) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<Option<String>>) {
+        let (lock, watched) = (watched.with_extension("lock"), watched.to_path_buf());
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock).unwrap();
+            file.lock().unwrap();
+            ready.send(()).unwrap();
+            let _ = released.recv_timeout(at_most);
+            std::fs::read_to_string(watched).ok()
+        });
+        is_ready.recv().unwrap();
+        (release, holder)
+    }
+
+    #[test]
+    fn a_save_waits_for_the_one_who_holds_the_settings_lock() {
+        let path = dir("lock-wait").join("config.toml");
+        std::fs::write(&path, "# before\n").unwrap();
+        let (_release, holder) = hold_config(&path, std::time::Duration::from_millis(700));
+        save_config(&path, &config(vec![provider("main", Some("sk-one"))])).unwrap();
+        assert_eq!(holder.join().unwrap().as_deref(), Some("# before\n"), "nothing was written while another writer held it");
+        assert_eq!(load_config_from_path(&path, true).unwrap().providers[0].api_key.as_deref(), Some("sk-one"));
+    }
+
+    #[test]
+    fn a_save_that_never_gets_the_settings_lock_says_so_and_writes_nothing() {
+        let path = dir("lock-busy").join("config.toml");
+        std::fs::write(&path, "# before\n").unwrap();
+        let (release, holder) = hold_config(&path, std::time::Duration::from_secs(60));
+        let (done, result) = std::sync::mpsc::channel();
+        let target = path.clone();
+        std::thread::spawn(move || done.send(save_config(&target, &config(vec![provider("main", Some("sk-one"))])).map_err(|e| e.to_string())));
+        let result = result.recv_timeout(std::time::Duration::from_secs(30)).expect("it waited without limit");
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        assert_eq!(result.unwrap_err(), "another Warden process is changing the settings; nothing was saved, try again");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# before\n");
+        assert!(!secrets_path(&path).exists());
+    }
+
+    /// Without the lock, one save reads back the secrets the other one has just put there and refuses.
+    #[test]
+    fn saves_at_the_same_time_do_not_cross_their_secrets_files() {
+        let path = dir("lock-cross").join("config.toml");
+        let writers: Vec<_> = ["first", "second"]
+            .into_iter()
+            .map(|who| {
+                let path = path.clone();
+                std::thread::spawn(move || (0..150).filter_map(|n| save_config(&path, &config(vec![provider(who, Some(&format!("sk-{who}-{n}")))])).err()).map(|e| format!("{e:#}")).collect::<Vec<_>>())
+            })
+            .collect();
+        let errors: Vec<String> = writers.into_iter().flat_map(|w| w.join().unwrap()).collect();
+        assert!(errors.is_empty(), "{} saves failed, the first with: {}", errors.len(), errors[0]);
+    }
+
     #[test]
     fn the_secrets_file_sits_next_to_its_config_and_is_named_after_it() {
         assert_eq!(secrets_path(Path::new("/x/warden/config.toml")), PathBuf::from("/x/warden/config.secrets.toml"));

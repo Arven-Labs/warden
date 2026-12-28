@@ -54,9 +54,119 @@ impl SyncLock {
     }
 }
 
+/// How long a write of the settings waits for another one.
+pub const CONFIG_LOCK_WAIT: Duration = Duration::from_secs(10);
+
+/// What the person reads when the other writer doesn't let go in time.
+pub const CONFIG_BUSY: &str = "another Warden process is changing the settings; nothing was saved, try again";
+
+/// The right to write `config.toml` and the secrets file next to it, held while it lives (P236).
+#[derive(Debug)]
+pub struct ConfigLock {
+    config_path: PathBuf,
+    _file: Option<File>,
+}
+
+/// What to do when the system can't say whether the lock is free.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LockFailure {
+    GoUnlocked,
+    TryAgain,
+    Refuse,
+}
+
+pub fn lock_failure(err: &std::io::Error) -> LockFailure {
+    let _ = err;
+    LockFailure::GoUnlocked
+}
+
+impl ConfigLock {
+    pub fn acquire(config_path: &Path) -> anyhow::Result<Self> {
+        Self::acquire_with_timeout(config_path, CONFIG_LOCK_WAIT)
+    }
+
+    pub fn acquire_with_timeout(config_path: &Path, wait: Duration) -> anyhow::Result<Self> {
+        let _ = wait;
+        Ok(Self { config_path: config_path.to_path_buf(), _file: None })
+    }
+
+    pub fn config_path(&self) -> &Path {
+        &self.config_path
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_config(name: &str) -> PathBuf {
+        temp_lock(name).with_file_name("config.toml")
+    }
+
+    /// What another process would do to the lock file of `config`: whether it can take it now.
+    fn is_free(config: &Path) -> bool {
+        OpenOptions::new().create(true).truncate(false).write(true).open(config.with_extension("lock")).unwrap().try_lock().is_ok()
+    }
+
+    #[test]
+    fn the_config_lock_holds_config_lock_beside_the_config_until_dropped() {
+        let config = temp_config("config-held");
+        let held = ConfigLock::acquire(&config).unwrap();
+        assert!(!is_free(&config));
+        assert_eq!(held.config_path(), config);
+        drop(held);
+        assert!(is_free(&config));
+    }
+
+    #[test]
+    fn the_config_lock_gives_up_with_the_text_the_person_reads() {
+        let config = temp_config("config-busy");
+        let other = OpenOptions::new().create(true).truncate(false).write(true).open(config.with_extension("lock")).unwrap();
+        other.lock().unwrap();
+        let started = Instant::now();
+        let err = ConfigLock::acquire_with_timeout(&config, Duration::from_millis(400)).unwrap_err();
+        assert!(started.elapsed() >= Duration::from_millis(350), "{:?}", started.elapsed());
+        assert_eq!(err.to_string(), "another Warden process is changing the settings; nothing was saved, try again");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_config_lock_is_for_its_owner_only_and_makes_the_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let config = temp_config("config-mode").with_file_name("new-folder").join("config.toml");
+        let _held = ConfigLock::acquire(&config).unwrap();
+        let mode = std::fs::metadata(config.with_extension("lock")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_folder_where_the_config_lock_goes_is_an_error_that_names_it() {
+        let config = temp_config("config-folder");
+        std::fs::create_dir(config.with_extension("lock")).unwrap();
+        let err = ConfigLock::acquire(&config).unwrap_err();
+        assert!(format!("{err:#}").contains("config.lock"), "{err:#}");
+    }
+
+    /// Opening a FIFO to write waits for a reader, so it must be refused before it is opened.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_where_the_config_lock_goes_is_refused_without_waiting() {
+        let config = temp_config("config-fifo");
+        assert!(std::process::Command::new("mkfifo").arg(config.with_extension("lock")).status().unwrap().success());
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(ConfigLock::acquire(&config).map(|_| ()).map_err(|e| format!("{e:#}"))));
+        let err = result.recv_timeout(Duration::from_secs(5)).expect("it waited on the FIFO").unwrap_err();
+        assert!(err.contains("config.lock"), "{err}");
+    }
+
+    #[test]
+    fn only_a_system_without_file_locks_writes_unlocked() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(lock_failure(&Error::from(ErrorKind::Unsupported)), LockFailure::GoUnlocked);
+        assert_eq!(lock_failure(&Error::from(ErrorKind::Interrupted)), LockFailure::TryAgain);
+        assert_eq!(lock_failure(&Error::from(ErrorKind::PermissionDenied)), LockFailure::Refuse);
+        assert_eq!(lock_failure(&Error::other("no locks available")), LockFailure::Refuse);
+    }
 
     fn temp_lock(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

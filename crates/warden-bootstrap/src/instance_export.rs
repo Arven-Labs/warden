@@ -463,6 +463,42 @@ mod tests {
         assert!(err.to_string().contains("not a relative path"), "{err}");
     }
 
+    /// P236: the lock belongs to the machine that wrote the files, not to the package.
+    #[test]
+    fn a_package_carries_no_settings_lock() {
+        let source = data_dir("lockless-src");
+        for with_secrets in [false, true] {
+            let package = temp_dir("lockless-pkg").join("export");
+            export_instance(&source, &package, &ExportOptions { with_secrets }).unwrap();
+            assert!(package.join(CONFIG_FILE).is_file());
+            assert!(!package.join("config.lock").exists());
+        }
+    }
+
+    /// P236: an import writes over the config of a folder a hub may be using, so it waits its turn.
+    #[test]
+    fn an_import_waits_for_the_settings_lock_before_it_writes_over_the_config() {
+        let package = temp_dir("locked-pkg").join("export");
+        export_instance(&data_dir("locked-src"), &package, &ExportOptions { with_secrets: true }).unwrap();
+        let destination = temp_dir("locked-dst");
+        write(&destination, CONFIG_FILE, "# mine\n");
+
+        let (lock, config) = (destination.join("config.lock"), destination.join(CONFIG_FILE));
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock).unwrap();
+            file.lock().unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            (std::fs::read_to_string(&config).unwrap(), config.with_file_name(SECRETS_FILE).exists())
+        });
+        is_ready.recv().unwrap();
+
+        import_instance(&package, &destination, &ImportOptions { force: true }).unwrap();
+        assert_eq!(holder.join().unwrap(), ("# mine\n".to_string(), false), "nothing is written while another writer holds it");
+        assert!(destination.join(SECRETS_FILE).is_file());
+    }
+
     #[test]
     fn a_data_dir_that_already_has_a_config_is_not_written_over_without_force() {
         let source = data_dir("busy-src");
