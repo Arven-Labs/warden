@@ -125,7 +125,7 @@ pub fn apply_bundle(bundle: &SyncBundle, vault: &Vault, config_path: &Path) -> a
     let ignore = SyncIgnore::load(vault)?;
     // Taken before this bundle writes anything, so one that can't get it leaves no part of itself behind (P236). A git pull of several
     // commits applies one bundle at a time, and the ones before stay applied.
-    let _settings = (bundle.config_toml.is_some() || bundle.config_deleted).then(|| ConfigLock::acquire(config_path)).transpose()?;
+    let _settings = (bundle.config_toml.is_some() && bundle.config_deleted).then(|| ConfigLock::acquire(config_path)).transpose()?;
     let mut files_written = 0;
     let mut files_ignored = 0;
     for (relative, encoded) in &bundle.vault_files {
