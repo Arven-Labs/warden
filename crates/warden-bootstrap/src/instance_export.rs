@@ -126,7 +126,7 @@ pub fn export_instance(data_dir: &Path, out: &Path, options: &ExportOptions) -> 
     }
     save_config(&out.join(CONFIG_FILE), &config)?;
     // The save's lock is a file of this machine, not something the package carries (P236).
-    match std::fs::remove_file(out.join(CONFIG_FILE).with_extension("lock")) {
+    match std::fs::remove_file(out.join(CONFIG_FILE).with_extension("nolock")) {
         Ok(()) => {}
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
         Err(err) => return Err(err).context("failed to remove the package's lock file"),
