@@ -389,7 +389,7 @@ fn remote_command(dir: &Path, verb: &str, remote_url: &str, token: &str, referen
 fn signed_command(dir: &Path, verb: &str, scheme: &str, rest: &str, token: &str, reference: &str) -> (Command, String) {
     let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
     let (user, host) = match authority.rsplit_once('@') {
-        Some((written, host)) => (written.split(':').next().unwrap_or(written), host),
+        Some((written, host)) => (written, host),
         None => ("x-access-token", authority),
     };
     let url = format!("{scheme}{user}@{host}{path}");
