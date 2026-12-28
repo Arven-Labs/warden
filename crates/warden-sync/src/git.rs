@@ -361,8 +361,22 @@ fn run_git_authenticated(repo_dir: &Path, args: &[&str], token: &str) -> anyhow:
     run_git_in(repo_dir, args).map_err(|err| anyhow::anyhow!("{}", redact(&err.to_string(), token)))
 }
 
+/// Builds a `git` command; `auth` is `(origin, token)`.
+fn git_command(dir: &Path, args: &[&str], auth: Option<(&str, &str)>) -> Command {
+    let _ = auth;
+    let mut command = Command::new("git");
+    command.current_dir(dir).args(args);
+    command
+}
+
+/// The URL to hand `git` and the origin whose password request we answer.
+#[cfg_attr(not(test), allow(dead_code))]
+fn remote_for(remote_url: &str, _token: &str) -> (String, Option<String>) {
+    (remote_url.to_string(), None)
+}
+
 fn run_git_in(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
-    let output = Command::new("git").current_dir(dir).args(args).output().map_err(|err| {
+    let output = git_command(dir, args, None).output().map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             anyhow::anyhow!("git not found on PATH — install git to use sync through a git remote")
         } else {
@@ -672,6 +686,169 @@ mod tests {
         );
         assert_eq!(maybe_authenticated_url("/tmp/some/bare/repo", "tok"), "/tmp/some/bare/repo");
         assert_eq!(maybe_authenticated_url("https://gitea.example.com/user/vault.git", ""), "https://gitea.example.com/user/vault.git");
+    }
+
+    /// P239: while `git` talks to the remote, anyone on the machine can read its arguments. A server that accepts the
+    /// connection and says nothing keeps the real `git` running long enough to look at it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_token_reaches_git_through_its_environment_and_never_its_arguments() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let url = format!("https://127.0.0.1:{port}/vault.git");
+        let token = format!("p239-sentinel-{port}-{}", std::process::id());
+        let repo = temp_dir("argv");
+        ensure_local_repo(&repo, &url).unwrap();
+
+        let (repo_in, url_in, token_in) = (repo.clone(), url.clone(), token.clone());
+        let worker = std::thread::spawn(move || ls_remote_head(&repo_in, &url_in, &token_in, BRANCH));
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let connection = loop {
+            match listener.accept() {
+                Ok((connection, _)) => break connection,
+                Err(err) => assert!(std::time::Instant::now() < deadline, "git never connected: {err}"),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        // Everything on the machine whose command line names this remote: `git` and its `https` helper.
+        let processes: Vec<(String, Vec<u8>)> = std::fs::read_dir("/proc")
+            .unwrap()
+            .filter_map(|entry| {
+                let path = entry.ok()?.path();
+                let command_line = String::from_utf8_lossy(&std::fs::read(path.join("cmdline")).ok()?).replace('\0', " ");
+                command_line.contains(&format!(":{port}/")).then(|| (command_line, std::fs::read(path.join("environ")).unwrap_or_default()))
+            })
+            .collect();
+        drop(connection);
+        drop(listener);
+        assert!(worker.join().unwrap().is_err());
+
+        let command_lines: Vec<&str> = processes.iter().map(|(command_line, _)| command_line.as_str()).collect();
+        assert!(command_lines.iter().any(|line| line.contains("ls-remote")), "git was not seen running: {command_lines:?}");
+        assert!(!command_lines.iter().any(|line| line.contains(&token)), "the token is in a command line: {command_lines:?}");
+        let variable = format!("WARDEN_GIT_TOKEN={token}");
+        assert!(
+            processes.iter().any(|(_, environment)| environment.split(|byte| *byte == 0).any(|entry| entry == variable.as_bytes())),
+            "git did not get the token in its environment"
+        );
+    }
+
+    /// A `git` command that reads no configuration but `global`, and has nobody else to ask for a password.
+    fn isolated(dir: &Path, args: &[&str], auth: Option<(&str, &str)>, global: &Path) -> Command {
+        let mut command = git_command(dir, args, auth);
+        command.env("GIT_CONFIG_GLOBAL", global).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TERMINAL_PROMPT", "0");
+        command.env_remove("GIT_ASKPASS").env_remove("SSH_ASKPASS").env_remove("GIT_CONFIG_PARAMETERS").env_remove("GIT_CONFIG_COUNT");
+        command
+    }
+
+    /// What `git credential <action>` prints when it is fed `input`.
+    fn credential(action: &str, input: &str, auth: Option<(&str, &str)>, global: &Path) -> String {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut child = isolated(&std::env::temp_dir(), &["credential", action], auth, global)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+    }
+
+    fn global_config(name: &str, text: &str) -> PathBuf {
+        let path = temp_dir(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// The real `git`, against a server that asks for a password.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn git_answers_a_password_request_with_the_token() {
+        use base64::Engine;
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let record = seen.clone();
+        let app = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
+            if let Some(value) = headers.get(axum::http::header::AUTHORIZATION) {
+                record.lock().unwrap().push(value.to_str().unwrap().to_string());
+            }
+            async { (axum::http::StatusCode::UNAUTHORIZED, [(axum::http::header::WWW_AUTHENTICATE, "Basic realm=\"vault\"")]) }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let origin = format!("http://127.0.0.1:{port}");
+        let url = format!("http://x-access-token@127.0.0.1:{port}/vault.git");
+        let global = global_config("asks", "");
+        tokio::task::spawn_blocking(move || isolated(&std::env::temp_dir(), &["ls-remote", &url], Some((&origin, "p239-asked")), &global).output().unwrap())
+            .await
+            .unwrap();
+
+        let expected = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode("x-access-token:p239-asked"));
+        assert_eq!(seen.lock().unwrap().first(), Some(&expected));
+    }
+
+    #[test]
+    fn the_token_is_given_to_the_remotes_origin_and_to_no_other_host() {
+        let global = global_config("origin", "");
+        let auth = Some(("https://git.example", "p239-origin"));
+        let request = |host: &str| credential("fill", &format!("protocol=https\nhost={host}\nusername=x-access-token\n\n"), auth, &global);
+
+        assert!(request("git.example").contains("password=p239-origin"));
+        assert!(!request("elsewhere.example").contains("p239-origin"));
+    }
+
+    /// Without this, the helpers of whoever runs Warden would be told to keep the token.
+    #[test]
+    fn the_users_own_credential_helpers_never_get_to_keep_the_token() {
+        let store = temp_dir("kept-credentials");
+        let global = global_config("store", &format!("[credential]\n\thelper = store --file={}\n", store.display()));
+        let approved = "protocol=https\nhost=git.example\nusername=x-access-token\npassword=p239-kept\n\n";
+
+        credential("approve", approved, Some(("https://git.example", "p239-kept")), &global);
+        assert!(!std::fs::read_to_string(&store).unwrap_or_default().contains("p239-kept"));
+
+        // The premise: without our options that same helper does keep it.
+        credential("approve", approved, None, &global);
+        assert!(std::fs::read_to_string(&store).unwrap().contains("p239-kept"));
+    }
+
+    #[test]
+    fn a_local_path_plain_http_or_no_token_gets_no_credential_at_all() {
+        for (url, token) in [("/tmp/some/bare/repo", "tok"), ("http://git.example/v.git", "tok"), ("https://git.example/v.git", "")] {
+            assert_eq!(remote_for(url, token), (url.to_string(), None), "{url} {token:?}");
+        }
+        let command = git_command(&std::env::temp_dir(), &["status"], None);
+        assert_eq!(command.get_envs().count(), 0);
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["status"]);
+    }
+
+    /// The username in the URL is what keeps a person's `insteadOf = https://host/` (to SSH, say) from taking over.
+    #[test]
+    fn a_rewrite_of_the_hosts_urls_does_not_take_over_the_remote() {
+        let global = global_config("insteadof", "[url \"git@git.example:\"]\n\tinsteadOf = https://git.example/\n");
+        let resolved = |url: &str| {
+            let output = isolated(&std::env::temp_dir(), &["ls-remote", "--get-url", url], None, &global).output().unwrap();
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        };
+
+        assert_eq!(resolved("https://git.example/v.git"), "git@git.example:v.git", "the premise: the bare URL is rewritten");
+        let (url, _) = remote_for("https://git.example/v.git", "tok");
+        assert_eq!(resolved(&url), url);
+    }
+
+    #[test]
+    fn a_port_is_part_of_the_origin_and_a_username_already_there_is_kept() {
+        assert_eq!(
+            remote_for("https://git.example:8443/u/v.git", "tok"),
+            ("https://x-access-token@git.example:8443/u/v.git".to_string(), Some("https://git.example:8443".to_string()))
+        );
+        assert_eq!(
+            remote_for("https://me@git.example/v.git", "tok"),
+            ("https://me@git.example/v.git".to_string(), Some("https://git.example".to_string()))
+        );
     }
 
     #[test]
