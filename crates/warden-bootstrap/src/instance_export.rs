@@ -185,11 +185,11 @@ pub fn import_instance(package: &Path, data_dir: &Path, options: &ImportOptions)
 
     // Held from the check to the last save (P236), so a config written while this waits is not written over without `--force`.
     let config_path = data_dir.join(CONFIG_FILE);
-    let lock = ConfigLock::acquire(&config_path)?;
     if !options.force {
         let busy = data_dir.join(CONFIG_FILE).exists() || dir_has_files(&data_dir.join(VAULT_DIR));
         anyhow::ensure!(!busy, "{} already has a config or a vault — stop the hub and import into an empty folder, or pass --force to write over it", data_dir.display());
     }
+    let lock = ConfigLock::acquire(&config_path)?;
 
     for (source, target, relative) in &targets {
         if let Some(parent) = target.parent() {
