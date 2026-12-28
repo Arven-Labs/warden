@@ -392,7 +392,7 @@ fn signed_command(dir: &Path, verb: &str, scheme: &str, rest: &str, token: &str,
         Some((written, host)) => (written.split(':').next().unwrap_or(written), host),
         None => ("x-access-token", authority),
     };
-    let url = format!("{scheme}{user}@{host}{path}");
+    let url = format!("{scheme}{host}{path}");
     let origin = format!("{scheme}{host}");
     let (helper, proactive) = if host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)) {
         (format!("credential.{origin}.helper"), format!("http.{origin}.proactiveAuth"))
