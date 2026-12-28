@@ -1115,8 +1115,12 @@ api_key = "sk-ant-original-secret-9999"
         std::fs::write(host.config_path(), "refused = 1\n").unwrap();
         let other = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(host.config_path().with_extension("lock")).unwrap();
         other.lock().unwrap();
-        let err = put_back(&host.config_path(), &Some(START.as_bytes().to_vec()), &None).unwrap_err();
-        assert_eq!(format!("{err:#}"), "the refused settings are still in config.toml and its secrets file: check them before restarting the hub");
+        // On another thread, so a lock that never gives up fails the test instead of hanging it.
+        let (done, result) = std::sync::mpsc::channel();
+        let config = host.config_path();
+        std::thread::spawn(move || done.send(put_back(&config, &Some(START.as_bytes().to_vec()), &None).map_err(|e| format!("{e:#}"))));
+        let err = result.recv_timeout(std::time::Duration::from_secs(30)).expect("it waited without limit").unwrap_err();
+        assert_eq!(err, "the refused settings are still in config.toml and its secrets file: check them before restarting the hub");
         assert_eq!(std::fs::read_to_string(host.config_path()).unwrap(), "refused = 1\n");
         std::fs::remove_dir_all(&host.dir).unwrap();
     }

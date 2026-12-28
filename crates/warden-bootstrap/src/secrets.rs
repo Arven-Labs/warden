@@ -360,7 +360,8 @@ mod tests {
     #[test]
     fn saves_at_the_same_time_do_not_cross_their_secrets_files() {
         let path = dir("lock-cross").join("config.toml");
-        // Few rounds: the lock has no queue, so on a slow disk a long run of one writer would starve the other past the wait.
+        // Many rounds, so that two saves do cross. The lock has no queue, so on a slow disk one writer may starve the other past the
+        // wait; that answer is left out here (the tests above cover it).
         let together = std::sync::Arc::new(std::sync::Barrier::new(2));
         let writers: Vec<_> = ["first", "second"]
             .into_iter()
@@ -368,12 +369,17 @@ mod tests {
                 let (path, together) = (path.clone(), together.clone());
                 std::thread::spawn(move || {
                     together.wait();
-                    (0..30).filter_map(|n| save_config(&path, &config(vec![provider(who, Some(&format!("sk-{who}-{n}")))])).err()).map(|e| format!("{e:#}")).collect::<Vec<_>>()
+                    (0..150).filter_map(|n| save_config(&path, &config(vec![provider(who, Some(&format!("sk-{who}-{n}")))])).err()).map(|e| format!("{e:#}")).collect::<Vec<_>>()
                 })
             })
             .collect();
-        let errors: Vec<String> = writers.into_iter().flat_map(|w| w.join().unwrap()).collect();
+        let mut errors: Vec<String> = writers.into_iter().flat_map(|w| w.join().unwrap()).collect();
+        errors.retain(|e| !e.contains("another Warden process is changing the settings"));
         assert!(errors.is_empty(), "{} saves failed, the first with: {}", errors.len(), errors[0]);
+        // The two files left behind come from the same writer.
+        let last = load_config_from_path(&path, true).unwrap();
+        let (id, key) = (last.providers[0].id.clone(), last.providers[0].api_key.clone().unwrap_or_default());
+        assert!(key.starts_with(&format!("sk-{id}-")), "{id} was left with the key '{key}'");
     }
 
     #[test]

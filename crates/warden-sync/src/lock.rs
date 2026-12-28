@@ -165,7 +165,8 @@ mod tests {
         assert!(!is_free(&config));
         assert_eq!(held.config_path(), config);
         drop(held);
-        assert!(is_free(&config));
+        // Waits instead of looking once: a process another test forks can keep the lock until it execs (P128).
+        ConfigLock::acquire_with_timeout(&config, Duration::from_secs(10)).unwrap();
     }
 
     #[test]
@@ -174,9 +175,12 @@ mod tests {
         let other = OpenOptions::new().create(true).truncate(false).write(true).open(config.with_extension("lock")).unwrap();
         other.lock().unwrap();
         let started = Instant::now();
-        let err = ConfigLock::acquire_with_timeout(&config, Duration::from_millis(400)).unwrap_err();
+        // On another thread, so a lock that never gives up fails the test instead of hanging it.
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(ConfigLock::acquire_with_timeout(&config, Duration::from_millis(400)).map(|_| ()).map_err(|e| e.to_string())));
+        let err = result.recv_timeout(Duration::from_secs(30)).expect("it waited without limit").unwrap_err();
         assert!(started.elapsed() >= Duration::from_millis(350), "{:?}", started.elapsed());
-        assert_eq!(err.to_string(), "another Warden process is changing the settings; the settings were not saved, try again");
+        assert_eq!(err, "another Warden process is changing the settings; the settings were not saved, try again");
     }
 
     #[cfg(unix)]
