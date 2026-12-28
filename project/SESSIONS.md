@@ -6,6 +6,15 @@
 
 ---
 
+### 2026-12-28 (2) — P240: triagem dos alertas do `domutils`
+
+- **Objetivo**: decidir o que fazer com os 3 alertas abertos (#59 alto, #55 e #58 médios).
+- **Resultado**: os três não alcançáveis (dependência só do build da extensão, funções não chamadas) e dispensados como `not_used` com a confirmação do dono. Provas e limites no P240.
+- **Contagem lida da API**: antes, 3 abertos; depois, 0 (e os três aparecem como `dismissed` na leitura sem filtro de estado).
+- **Sem mudança de código nem de lockfile.**
+
+---
+
 ### 2026-12-28 — P237: o `config.toml` gravado pelo hub fica privado (warden#1068, este PR)
 
 - **Objetivo**: salvar pela tela do hub não pode deixar o token do git sync legível no arquivo.
