@@ -343,7 +343,8 @@ mod tests {
     use super::*;
 
     fn temp_log() -> PathBuf {
-        std::env::temp_dir().join(format!("warden-agent-tasks-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())).join("agent_tasks.jsonl")
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        std::env::temp_dir().join(format!("warden-agent-tasks-{}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))).join("agent_tasks.jsonl")
     }
 
     fn spec(assignee: &str, group: &str) -> TaskSpec {

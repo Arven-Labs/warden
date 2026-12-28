@@ -264,8 +264,9 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("warden-export-{tag}-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("warden-export-{tag}-{}-{n}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
