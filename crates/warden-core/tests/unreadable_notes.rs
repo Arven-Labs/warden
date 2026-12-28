@@ -33,8 +33,9 @@ fn without_the_model() {
 
 fn temp_dir(name: &str) -> PathBuf {
     without_the_model();
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    std::env::temp_dir().join(format!("warden-unreadable-{name}-{}-{nanos}", std::process::id()))
+    std::env::temp_dir().join(format!("warden-unreadable-{name}-{}-{nanos}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
 }
 
 fn encrypted(dir: &Path) -> Vault {

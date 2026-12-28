@@ -3395,8 +3395,9 @@ mod tests {
 
     /// A hub holding the manifest of one device whose vault has a file of each size in `sizes` (one blob each).
     async fn hub_with_files(name: &str, sizes: &[usize]) -> TestHub {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let base = std::env::temp_dir().join(format!("warden-sync-pull-to-the-end-{name}-{nanos}"));
+        let base = std::env::temp_dir().join(format!("warden-sync-pull-to-the-end-{name}-{nanos}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let vault = base.join("a-vault");
         std::fs::create_dir_all(&vault).unwrap();
         for (n, size) in sizes.iter().enumerate() {

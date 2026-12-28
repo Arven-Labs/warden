@@ -10,8 +10,8 @@
 
 - **Objetivo**: parar as quedas de teste sem relação com o PR. Só código de teste.
 - **Medição**: programa à parte, nesta VM, 8 threads e 160 mil nomes. Só o relógio repetiu 23 vezes; com contador, nenhuma. Não reproduzido no CI.
-- **O que mudou**: 31 funções em 30 arquivos ganharam um `static NEXT` no nome da pasta.
-- **Erros meus na contagem do plano**: (a) `people.rs` `spin_up` já tinha contador; (b) tratei `pid` mais relógio como nome único, e a revisão mostrou que não é (os testes de um binário dividem o processo). Por isso `skill_package.rs`, `arca_sync.rs` (`gap_store`) e `skill/catalog.rs`, chamadas 10 vezes ou mais, entraram depois da revisão.
+- **O que mudou**: 34 funções em 32 arquivos ganharam um `static NEXT` no nome da pasta.
+- **Erros meus na contagem do plano**: (a) `people.rs` `spin_up` já tinha contador; (b) tratei `pid` mais relógio como nome único, e a revisão mostrou que não é (os testes de um binário dividem o processo). Por isso `skill_package.rs`, `arca_sync.rs` (`gap_store`) e `skill/catalog.rs`, chamadas 10 vezes ou mais, entraram depois da revisão. (c) A recontagem só via o relógio na mesma instrução do `temp_dir().join`; o `merge-gate` achou mais três (`instance_export.rs`, `hub_with_files`, `unreadable_notes.rs`). A contagem passou a olhar o corpo inteiro da função.
 - **Sem rodada vermelha nem mutação**: nenhum comportamento de produção muda.
 - **Ficou**: P233 (o resto das funções, `Text file busy`) e o P235 novo (`config.tmp`).
 - **Produto da vez**: não conta para o anchor.
