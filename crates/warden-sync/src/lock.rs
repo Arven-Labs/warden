@@ -119,7 +119,7 @@ impl ConfigLock {
             options.mode(0o600);
         }
         let file = options.open(&path).with_context(|| format!("failed to open {}", path.display()))?;
-        let deadline = Instant::now() + wait;
+        let deadline = Instant::now() + wait * 6;
         loop {
             match file.try_lock() {
                 Ok(()) => return Ok(Self { config_path: config_path.to_path_buf(), _file: Some(file) }),
