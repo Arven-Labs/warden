@@ -105,7 +105,7 @@ impl ConfigLock {
         }
         // Looked at before opening: opening a FIFO to write waits for a reader, for good.
         match std::fs::symlink_metadata(&path) {
-            Ok(found) if !found.is_file() => anyhow::bail!("{} is not a regular file: remove it and try again", path.display()),
+            Ok(found) if found.is_dir() => anyhow::bail!("{} is not a regular file: remove it and try again", path.display()),
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
                 return Err(err).with_context(|| format!("failed to look at {}", path.display()));
             }
