@@ -6,6 +6,17 @@
 
 ---
 
+### 2026-12-27 — P235: cada gravação usa um temporário próprio (warden#1062, este PR)
+
+- **Objetivo**: duas gravações ao mesmo tempo não podem falhar nem misturar o arquivo.
+- **O que mudou**: só `write_private` (`secrets.rs`): temporário `.warden-<pid>-<nanos>-<n>.tmp` com `create_new`, 0600, apagado se der erro. Decisão do dono: sem trava de ler e gravar.
+- **Medido antes**: com o corpo antigo e 8 gravadores, 1400 falhas em 200 rodadas e arquivo misturado em 130 a 142.
+- **Rodada vermelha**: `f1b4eb8`, 4 testes caíram e 2 passaram, como previsto.
+- **Mutações** (#1063 a #1067, base `40a72d3`, fechadas): 5 de 5 caíram com os testes previstos. A m1 (nome fixo) derrubou também `tests::the_old_reserve_list_becomes_the_active_combo_and_a_save_writes_it_that_way`: dois testes gravando em `/tmp` disputaram o mesmo temporário. Não rodadas: trocar `create_new` e tirar o contador.
+- **Revisões**: `security-auditor` e `adversarial-reviewer` no `40a72d3`, sem achado crítico ou alto no código. Os achados viraram P236, P237 e P238.
+- **Não verificado**: Windows; falha de escrita por disco cheio; o efeito em `save_config` real.
+- **Produto da vez**: não conta para o anchor.
+
 ### 2026-12-27 — P233: pasta temporária única nas funções de teste mais usadas (warden#1061, este PR)
 
 - **Objetivo**: parar as quedas de teste sem relação com o PR. Só código de teste.
