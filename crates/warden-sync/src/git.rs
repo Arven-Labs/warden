@@ -401,7 +401,7 @@ fn signed_command(dir: &Path, verb: &str, scheme: &str, rest: &str, token: &str,
     };
     let mut command = git_command(
         dir,
-        &["-c", &format!("{helper}="), "-c", &format!("{helper}={CREDENTIAL_HELPER}"), "-c", &format!("{proactive}=basic"), verb, &url, reference],
+        &["-c", &format!("{helper}="), "-c", &format!("{helper}={CREDENTIAL_HELPER}"), "-c", &format!("{proactive}=none"), verb, &url, reference],
     );
     command.env(TOKEN_ENV, token).env(USER_ENV, user).env(ORIGIN_ENV, &origin);
     (command, url)
