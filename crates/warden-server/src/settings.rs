@@ -558,7 +558,7 @@ fn write_config(path: &Path, previous: Option<&[u8]>, config: &FileConfig) -> an
     let previous = previous.and_then(|bytes| std::str::from_utf8(bytes).ok());
     let stripped = warden_bootstrap::secrets::store_and_strip(config, path, previous)?;
     let contents = render_config(previous, &stripped)?;
-    write_atomic(path, contents.as_bytes())
+    { let staged = path.with_file_name(".config.toml.saving"); std::fs::write(&staged, contents.as_bytes()).with_context(|| format!("failed to write {}", staged.display()))?; std::fs::rename(&staged, path).with_context(|| format!("failed to write config file at {}", path.display())) }
 }
 
 /// Undoes `write_config`: the config file and the secrets file next to it go back to what they were (a file there was not goes away).
