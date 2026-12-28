@@ -380,7 +380,9 @@ fn remote_command(dir: &Path, verb: &str, remote_url: &str, token: &str, referen
 /// - The username stays in the URL (any password written there is dropped), so a person's `insteadOf = https://host/`
 ///   does not match and `~/.netrc` does not take the token's place.
 /// - `http.proactiveAuth` (git 2.46+) has `git` ask for the credential before its first request. An older `git`
-///   ignores it and first tries the username with an empty password.
+///   ignores it: it first tries the username with an empty password, and against a server that asks for the password
+///   and only then redirects (a renamed repository, say) every sync fails until `remote_url` names the new place.
+///   It may also prompt for a password when a server redirects to another origin.
 /// - The empty helper value drops the person's own helpers first, so none of them is told to keep the token.
 /// - Only a plain host goes into a `-c` key: `git` splits `key=value` at the first `=`, so anything else in there
 ///   could set options. It also cannot scope a key to a host with `_`. Such a host gets the unscoped keys.
