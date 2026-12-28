@@ -565,7 +565,7 @@ fn write_config(path: &Path, previous: Option<&[u8]>, config: &FileConfig) -> an
 /// Both, because the save moved the secrets across: a config put back alone would run on the keys the refused save wrote.
 fn put_back(path: &Path, previous: &Option<Vec<u8>>, previous_secrets: &Option<Vec<u8>>) -> anyhow::Result<()> {
     match previous {
-        Some(bytes) => write_atomic(path, bytes)?,
+        Some(bytes) => { let staged = path.with_file_name(".config.toml.saving"); std::fs::write(&staged, bytes).with_context(|| format!("failed to write {}", staged.display()))?; std::fs::rename(&staged, path).with_context(|| format!("failed to write config file at {}", path.display())) }?,
         None => std::fs::remove_file(path).context("failed to remove the new config file")?,
     }
     let secrets = secrets_path(path);
