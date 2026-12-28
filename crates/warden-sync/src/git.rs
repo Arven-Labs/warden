@@ -16,10 +16,9 @@
 //! `git` exists.
 //!
 //! **Auth**: HTTPS + a personal access token. The token goes to `git` in an environment variable,
-//! and a one-line `credential.helper`, scoped to the remote's origin, hands it over when the server
-//! asks (P239): never in the arguments, which anyone on the machine can read, and never in this
-//! repo's `.git/config`. Git stderr still has the token redacted before it becomes part of an
-//! `anyhow::Error`.
+//! and a one-line `credential.helper` hands it over, only to the remote's origin (P239, `signed_command`):
+//! never in the arguments, which anyone on the machine can read, and never in this repo's `.git/config`.
+//! Git stderr still has the token redacted before it becomes part of an `anyhow::Error`.
 //!
 //! **Branch**: always `main`, regardless of the remote's configured default branch — this engine
 //! never touches any other ref.
@@ -37,10 +36,14 @@ use crate::syncignore::SyncIgnore;
 
 const BUNDLE_FILE_NAME: &str = "bundle.enc";
 const BRANCH: &str = "main";
-/// Where the `git` child process finds the token (P239): its environment, readable by its owner only.
+/// Where the `git` child process finds the token (P239): its environment, which other users cannot read (the
+/// arguments they can). `git`'s own children, a person's hooks included, inherit it.
 const TOKEN_ENV: &str = "WARDEN_GIT_TOKEN";
-/// Run by `git` through `sh`; `$1` is the action, and only `get` is answered. The username is in the URL.
-const CREDENTIAL_HELPER: &str = r#"!f() { if [ "$1" = get ]; then printf 'password=%s\n' "$WARDEN_GIT_TOKEN"; fi; }; f"#;
+const USER_ENV: &str = "WARDEN_GIT_USER";
+const ORIGIN_ENV: &str = "WARDEN_GIT_ORIGIN";
+/// Run by `git` through `sh`; `$1` is the action and stdin says who is asking. Only a `get` for our origin is
+/// answered. `printf` must be a shell builtin, as it is in `sh`, or the token would be in its arguments.
+const CREDENTIAL_HELPER: &str = r#"!f() { if [ "$1" = get ]; then p= h=; while IFS='=' read -r k v && [ -n "$k" ]; do case "$k" in protocol) p=$v;; host) h=$v;; esac; done; if [ "$p://$h" = "$WARDEN_GIT_ORIGIN" ]; then printf 'username=%s\npassword=%s\n' "$WARDEN_GIT_USER" "$WARDEN_GIT_TOKEN"; fi; fi; }; f"#;
 
 #[derive(Debug)]
 pub struct GitPushOutcome {
@@ -366,14 +369,34 @@ fn remote_command(dir: &Path, verb: &str, remote_url: &str, token: &str, referen
     }
 }
 
-/// `git` gets the token through the environment, and a one-line credential helper hands it over.
+/// `git` gets the token through the environment, and a one-line credential helper hands it over, only to the
+/// origin of `remote_url` (a redirect elsewhere gets nothing).
+///
+/// - The username stays in the URL (any password written there is dropped), so a person's `insteadOf = https://host/`
+///   does not match and `~/.netrc` does not take the token's place.
+/// - `http.proactiveAuth` (git 2.46+) has `git` ask for the credential before its first request. An older `git`
+///   ignores it and first tries the username with an empty password.
+/// - The empty helper value drops the person's own helpers first, so none of them is told to keep the token.
+/// - Only a plain host goes into a `-c` key: `git` splits `key=value` at the first `=`, so anything else in there
+///   could set options. It also cannot scope a key to a host with `_`. Such a host gets the unscoped keys.
 fn signed_command(dir: &Path, verb: &str, scheme: &str, rest: &str, token: &str, reference: &str) -> (Command, String) {
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    let host = authority.rsplit('@').next().unwrap_or(authority);
-    let url = if authority.contains('@') { format!("{scheme}{rest}") } else { format!("{scheme}x-access-token@{rest}") };
-    let key = format!("credential.{scheme}{host}.helper");
-    let mut command = git_command(dir, &["-c", &format!("{key}="), "-c", &format!("{key}={CREDENTIAL_HELPER}"), verb, &url, reference]);
-    command.env(TOKEN_ENV, token).env("GIT_TERMINAL_PROMPT", "0");
+    let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let (user, host) = match authority.rsplit_once('@') {
+        Some((written, host)) => (written.split(':').next().unwrap_or(written), host),
+        None => ("x-access-token", authority),
+    };
+    let url = format!("{scheme}{user}@{host}{path}");
+    let origin = format!("{scheme}{host}");
+    let (helper, proactive) = if host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)) {
+        (format!("credential.{origin}.helper"), format!("http.{origin}.proactiveAuth"))
+    } else {
+        ("credential.helper".to_string(), "http.proactiveAuth".to_string())
+    };
+    let mut command = git_command(
+        dir,
+        &["-c", &format!("{helper}="), "-c", &format!("{helper}={CREDENTIAL_HELPER}"), "-c", &format!("{proactive}=basic"), verb, &url, reference],
+    );
+    command.env(TOKEN_ENV, token).env(USER_ENV, user).env(ORIGIN_ENV, &origin);
     (command, url)
 }
 
