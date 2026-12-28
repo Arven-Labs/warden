@@ -1009,6 +1009,7 @@ api_key = "sk-ant-original-secret-9999"
         let mut update = untouched(&settings);
         update.providers[0].api_key = SecretEdit::Clear;
         update.providers[0].kind = "openai_compatible".into();
+        let files = names_in(&host.dir);
 
         let reply = save(&host, &shared, true, KEY, &version, update).await;
         let ServerMessage::SettingsError { message, conflict: false, auth_rejected: false, .. } = reply else { panic!("{reply:?}") };
@@ -1016,8 +1017,94 @@ api_key = "sk-ant-original-secret-9999"
         assert_eq!(std::fs::read_to_string(host.config_path()).unwrap(), START, "the previous file is back");
         assert!(Arc::ptr_eq(&before, &shared.current()));
         assert_eq!(host.installed.load(Ordering::SeqCst), 0);
-        assert!(!host.dir.join(".config.toml.saving").exists());
-        assert!(!warden_bootstrap::secrets::secrets_path(&host.config_path()).exists(), "no secrets file was there before, none is left");
+        assert_eq!(names_in(&host.dir), files, "nothing is left over, and no secrets file was there before");
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    fn open_to_others(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(mode_of(path), 0o644);
+    }
+
+    /// P237: the file holds the git sync token and the pairing key, so what the screen saves is for its owner only.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_save_leaves_the_config_file_private_to_its_owner() {
+        let (host, shared) = setup("private-save").await;
+        open_to_others(&host.config_path());
+        let (settings, version, _) = load(&host, &shared, true);
+        let reply = save(&host, &shared, true, KEY, &version, untouched(&settings)).await;
+        assert!(matches!(reply, ServerMessage::SettingsSaved { .. }), "{reply:?}");
+        assert_eq!(mode_of(&host.config_path()), 0o600);
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_rolled_back_config_file_is_private_to_its_owner() {
+        let (host, shared) = setup("private-rollback").await;
+        open_to_others(&host.config_path());
+        let (settings, version, _) = load(&host, &shared, true);
+        let mut update = untouched(&settings);
+        update.providers[0].api_key = SecretEdit::Clear;
+        update.providers[0].kind = "openai_compatible".into();
+        let reply = save(&host, &shared, true, KEY, &version, update).await;
+        let ServerMessage::SettingsError { message, .. } = reply else { panic!("{reply:?}") };
+        assert!(message.starts_with("settings not saved"), "{message}");
+        assert_eq!(std::fs::read_to_string(host.config_path()).unwrap(), START);
+        assert_eq!(mode_of(&host.config_path()), 0o600);
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_folder_at_the_old_staging_name_does_not_stop_a_save() {
+        let (host, shared) = setup("staging-folder").await;
+        std::fs::create_dir(host.dir.join(".config.toml.saving")).unwrap();
+        let (settings, version, _) = load(&host, &shared, true);
+        let reply = save(&host, &shared, true, KEY, &version, untouched(&settings)).await;
+        assert!(matches!(reply, ServerMessage::SettingsSaved { .. }), "{reply:?}");
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_at_the_old_staging_name_is_not_written_through() {
+        let (host, shared) = setup("staging-link").await;
+        let other = host.dir.join("other-file");
+        std::fs::write(&other, "keep").unwrap();
+        std::os::unix::fs::symlink(&other, host.dir.join(".config.toml.saving")).unwrap();
+        let (settings, version, _) = load(&host, &shared, true);
+        let reply = save(&host, &shared, true, KEY, &version, untouched(&settings)).await;
+        assert!(matches!(reply, ServerMessage::SettingsSaved { .. }), "{reply:?}");
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep");
+        assert!(std::fs::symlink_metadata(host.config_path()).unwrap().is_file());
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_config_write_that_fails_says_so_and_leaves_nothing_behind() {
+        let (host, _shared) = setup("write-fails").await;
+        let target = host.dir.join("a-folder");
+        std::fs::create_dir(&target).unwrap();
+        let files = names_in(&host.dir);
+        let err = write_atomic(&target, b"x = 1\n").unwrap_err();
+        assert!(format!("{err:#}").starts_with("failed to write config file at"), "{err:#}");
+        assert_eq!(names_in(&host.dir), files);
         std::fs::remove_dir_all(&host.dir).unwrap();
     }
 
