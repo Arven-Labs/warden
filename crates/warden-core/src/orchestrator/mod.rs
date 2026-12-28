@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use crate::autonomy::{Autonomy, Category, Classifier};
 use crate::budget::{SpendTurn, TurnBudget, UsageSlice};
 use crate::jobs::{JobBoard, JobsGuard, PauseGate, TaskContext, TaskLink, TaskRecorder};
-use crate::memory::Vault;
+use crate::memory::{Recall, Vault};
 use crate::model::{Attachment, Message, ModelProvider, ProviderFallback, Role, StreamEvent, ToolCall, Usage};
 use crate::spend::{SpendContext, SpendGuard};
 use crate::tool::delegate::ModelChoices;
@@ -662,6 +662,15 @@ impl Orchestrator {
         self.start_turn(history, None, &query, system_prompt, on_event).await
     }
 
+    /// The turn's search of the vault by words. A search that fails as a whole (a folder that can't be listed, a locked vault)
+    /// leaves the turn without notes, and says so only in the log.
+    fn recall_by_words(&self, query: &str) -> Recall {
+        self.vault.recall(query, 8).unwrap_or_else(|err| {
+            tracing::warn!("could not search the vault: {err:#}");
+            Recall::default()
+        })
+    }
+
     /// What a new turn and a continued one share: `next` is the message the turn adds after
     /// `history` (the user's, or none when continuing) and `query` what the vault is searched for.
     async fn start_turn(
@@ -745,18 +754,19 @@ impl Orchestrator {
         // real `Orchestrator` host (CLI/desktop/server/Telegram/WhatsApp) keeps it enabled, this
         // only matters for `warden-core` compiled with default features off (e.g. as a dependency
         // of `warden-sync`, which never constructs an `Orchestrator` at all).
+        // P231: both skip a note that cannot be read and name it, so one bad file does not leave the turn without any.
         #[cfg(feature = "semantic-search")]
-        let hits = {
+        let Recall { hits, unread } = {
             let vault_for_search = self.vault.clone();
             let owned_query = query.to_string();
-            tokio::task::spawn_blocking(move || vault_for_search.search_semantic(&owned_query, 8))
+            tokio::task::spawn_blocking(move || vault_for_search.recall_semantic(&owned_query, 8))
                 .await
                 .ok()
                 .and_then(|result| result.ok())
-                .unwrap_or_else(|| self.vault.search(query, 8).unwrap_or_default())
+                .unwrap_or_else(|| self.recall_by_words(query))
         };
         #[cfg(not(feature = "semantic-search"))]
-        let hits = self.vault.search(query, 8).unwrap_or_default();
+        let Recall { hits, unread } = self.recall_by_words(query);
         if !hits.is_empty() {
             let context = hits
                 .iter()
@@ -766,6 +776,11 @@ impl Orchestrator {
             messages.push(Message::system(format!(
                 "Relevant context found in the user's memory vault (may or may not be relevant — use your judgment):\n{context}"
             )));
+        }
+        if !unread.is_empty() {
+            // The count only: a member's vault encrypts the names on disk, and the hub's log must not give them back.
+            tracing::warn!(count = unread.len(), "some notes in the vault could not be read and were left out of the search");
+            messages.push(Message::system(unread_notice(unread)));
         }
 
         messages.extend(history.iter().cloned());
@@ -1021,6 +1036,21 @@ fn drain_progress(progress: &mut Option<tokio::sync::mpsc::UnboundedReceiver<cra
 /// disk instead (P64/P66 — `spill_oversized_media`) rather than dumped as raw base64 text into the
 /// model's context. Checked against the base64 string's decoded byte length.
 const MAX_INLINE_MEDIA_BYTES: usize = 8 * 1024 * 1024;
+
+/// How many unreadable notes the model is told by name; the rest are only counted.
+const MAX_UNREAD_NAMED: usize = 10;
+
+/// What the model is told about the notes the search left out (P231). It does not claim to be all of them: the word search
+/// stops at its limit of matches.
+fn unread_notice(mut unread: Vec<String>) -> String {
+    unread.sort();
+    let more = unread.len().saturating_sub(MAX_UNREAD_NAMED);
+    unread.truncate(MAX_UNREAD_NAMED);
+    let rest = if more > 0 { format!(" (and {more} more)") } else { String::new() };
+    // A file name may hold a line break, which would put text of its own in a system message.
+    let names = unread.iter().map(|name| name.replace(char::is_control, "?")).collect::<Vec<_>>().join(", ");
+    format!("Some notes in the user's memory vault could not be read, so nothing from them is included: {names}{rest}.")
+}
 
 fn within_media_size_cap(base64_data: &str) -> bool {
     base64_data.len() * 3 / 4 <= MAX_INLINE_MEDIA_BYTES

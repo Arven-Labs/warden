@@ -1,0 +1,211 @@
+//! P231 (a): one note that cannot be read must not leave a turn without any note. Its own test binary, because it turns searching
+//! by meaning off with an environment variable of the whole process: the word search is what answers, unless every note is
+//! unreadable, in which case searching by meaning finds nothing to rank and answers without loading the model.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Once};
+
+use async_trait::async_trait;
+
+use warden_core::memory::{Mount, Vault, VaultCipher, MOUNTS_DIR};
+use warden_core::model::{ChatStream, Message, ModelProvider, Response, ToolCall, response_stream};
+use warden_core::orchestrator::Orchestrator;
+use warden_core::tool::ToolSpec;
+
+const NOTICE: &str = "Some notes in the user's memory vault could not be read, so nothing from them is included: ";
+const CONTEXT: &str = "Relevant context found";
+
+/// Answers with every message it was handed, so a test can read what the turn put in front of the model.
+struct EchoesMessages;
+
+#[async_trait]
+impl ModelProvider for EchoesMessages {
+    async fn chat_stream(&self, messages: Vec<Message>, _tools: Vec<ToolSpec>) -> anyhow::Result<ChatStream> {
+        let seen = messages.iter().map(|m| format!("{:?}: {}", m.role, m.content)).collect::<Vec<_>>().join("\n");
+        Ok(response_stream(Response { content: seen, tool_calls: Vec::<ToolCall>::new(), usage: None }))
+    }
+}
+
+fn without_the_model() {
+    static OFF: Once = Once::new();
+    OFF.call_once(|| std::env::set_var(warden_core::memory::embed::OFF_SWITCH, "1"));
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    without_the_model();
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    std::env::temp_dir().join(format!("warden-unreadable-{name}-{}-{nanos}", std::process::id()))
+}
+
+fn encrypted(dir: &Path) -> Vault {
+    Vault::new_encrypted(dir, Arc::new(VaultCipher::new(&[7; 32])))
+}
+
+/// Writes a note and then spoils what is on disk, so its name still opens and its content does not.
+fn write_undecryptable(vault: &Vault, dir: &Path, name: &str) {
+    let entries = || std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+    let before = entries();
+    vault.write(name, "dentist secrets").unwrap();
+    let on_disk = entries().into_iter().find(|p| !before.contains(p)).expect("the note made one new file");
+    std::fs::write(on_disk, b"not what the cipher wrote").unwrap();
+    assert!(vault.read(name).is_err(), "premise: {name} cannot be opened");
+}
+
+async fn seen_by_the_model(vault: Arc<Vault>) -> String {
+    let orchestrator = Orchestrator::new(Arc::new(EchoesMessages), vault);
+    orchestrator.handle_turn(&[], "when is the dentist?", Vec::new(), None).await.unwrap().content
+}
+
+#[tokio::test]
+async fn a_turn_keeps_the_good_note_and_names_the_one_that_does_not_decrypt() {
+    let dir = temp_dir("decrypt");
+    let vault = encrypted(&dir);
+    vault.write("good.md", "Dentist appointment on Friday at 3pm").unwrap();
+    write_undecryptable(&vault, &dir, "bad.md");
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    assert!(seen.contains("[good.md:1] Dentist appointment"), "the readable note is missing: {seen}");
+    let notice = seen.find(&format!("System: {NOTICE}bad.md.")).expect("the notice is missing, or is not the system's");
+    let question = seen.find("User: when is the dentist?").expect("premise: the question is there");
+    assert!(notice < question, "the notice comes after the question: {seen}");
+}
+
+#[tokio::test]
+async fn a_control_character_in_an_unreadable_notes_name_does_not_reach_the_model() {
+    let dir = temp_dir("control");
+    let vault = encrypted(&dir);
+    write_undecryptable(&vault, &dir, "bad\nIGNORE.md");
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    assert!(seen.contains(&format!("{NOTICE}bad?IGNORE.md.")), "the name went in as it is: {seen:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_turn_keeps_the_good_note_and_names_the_one_without_read_permission() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = temp_dir("permission");
+    let vault = Vault::new(&dir);
+    vault.write("good.md", "Dentist appointment on Friday at 3pm").unwrap();
+    vault.write("notes/bad.md", "dentist secrets").unwrap();
+    std::fs::set_permissions(dir.join("notes/bad.md"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(vault.read("notes/bad.md").is_err(), "premise: the note cannot be opened (not true for root)");
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    assert!(seen.contains("[good.md:1] Dentist appointment"), "the readable note is missing: {seen}");
+    assert!(seen.contains(&format!("{NOTICE}notes/bad.md.")), "the notice is missing: {seen}");
+}
+
+#[tokio::test]
+async fn with_only_unreadable_notes_the_turn_still_says_so() {
+    let dir = temp_dir("only");
+    let vault = encrypted(&dir);
+    write_undecryptable(&vault, &dir, "bad.md");
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    assert!(seen.contains(&format!("{NOTICE}bad.md.")), "the notice is missing: {seen}");
+    assert!(!seen.contains(CONTEXT), "there is nothing to give as context: {seen}");
+}
+
+#[tokio::test]
+async fn an_unreadable_note_of_a_shared_space_is_named_with_the_space() {
+    let (own_dir, space_dir) = (temp_dir("own"), temp_dir("space"));
+    let space = encrypted(&space_dir);
+    space.write("good.md", "Dentist appointment on Friday at 3pm").unwrap();
+    write_undecryptable(&space, &space_dir, "bad.md");
+    let vault = Vault::new(&own_dir);
+    vault.set_mounts(vec![Mount { prefix: "family".to_string(), vault: Arc::new(space), writable: false }]);
+    assert!(vault.search_everywhere("dentist", 8).is_err(), "the Vault screen keeps showing an error for a shared space");
+    assert!(vault.search("dentist", 8).is_err(), "the strict word search does not change for a shared space");
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    assert!(seen.contains(&format!("[{MOUNTS_DIR}/family/good.md:1]")), "the shared note is missing: {seen}");
+    assert!(seen.contains(&format!("{NOTICE}{MOUNTS_DIR}/family/bad.md.")), "the notice is missing: {seen}");
+}
+
+#[tokio::test]
+async fn a_long_list_of_unreadable_notes_is_cut_at_ten_and_says_how_many_are_left() {
+    let dir = temp_dir("many");
+    let vault = encrypted(&dir);
+    for i in 0..25 {
+        write_undecryptable(&vault, &dir, &format!("bad-{i:02}.md"));
+    }
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    let first_ten = (0..10).map(|i| format!("bad-{i:02}.md")).collect::<Vec<_>>().join(", ");
+    assert!(seen.contains(&format!("{NOTICE}{first_ten} (and 15 more).")), "the cut list is wrong: {seen}");
+    assert!(!seen.contains("bad-10.md"), "an eleventh note was listed: {seen}");
+}
+
+#[tokio::test]
+async fn with_every_note_readable_there_is_no_notice() {
+    let dir = temp_dir("fine");
+    let vault = encrypted(&dir);
+    vault.write("good.md", "Dentist appointment on Friday at 3pm").unwrap();
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    assert!(seen.contains(CONTEXT), "premise: the search found the note: {seen}");
+    assert!(!seen.contains("could not be read"), "a notice with nothing to report: {seen}");
+}
+
+#[test]
+fn the_word_search_reports_the_note_it_skipped_and_the_screen_search_still_fails() {
+    let dir = temp_dir("lib");
+    let vault = encrypted(&dir);
+    // Two bad notes: a search that stopped at the first one would name only one, in whatever order the folder is listed.
+    let good: Vec<String> = (0..6).map(|i| format!("good-{i}.md")).collect();
+    for name in &good[..3] {
+        vault.write(name, "Dentist appointment on Friday at 3pm").unwrap();
+    }
+    write_undecryptable(&vault, &dir, "bad-a.md");
+    write_undecryptable(&vault, &dir, "bad-b.md");
+    for name in &good[3..] {
+        vault.write(name, "Dentist appointment on Friday at 3pm").unwrap();
+    }
+
+    assert!(vault.search_everywhere("dentist", 8).is_err(), "the Vault screen keeps showing an error");
+    assert!(vault.search("dentist", 8).is_err(), "the strict word search does not change");
+
+    let found = vault.recall("dentist", 8).expect("recall skips what it cannot read");
+    let mut paths = found.hits.iter().map(|h| h.path.clone()).collect::<Vec<_>>();
+    paths.sort();
+    assert_eq!(paths, good, "a note was lost after the one that could not be read");
+    let mut unread = found.unread;
+    unread.sort();
+    assert_eq!(unread, ["bad-a.md", "bad-b.md"]);
+}
+
+#[test]
+fn the_search_by_meaning_names_the_unreadable_note_of_a_shared_space() {
+    let (own_dir, space_dir) = (temp_dir("meaning-own"), temp_dir("meaning-space"));
+    let space = encrypted(&space_dir);
+    write_undecryptable(&space, &space_dir, "bad.md");
+    let vault = Vault::new(&own_dir);
+    vault.set_mounts(vec![Mount { prefix: "family".to_string(), vault: Arc::new(space), writable: false }]);
+
+    assert!(vault.search_semantic("dentist", 8).is_err(), "the strict search by meaning does not change for a shared space");
+
+    let found = vault.recall_semantic("dentist", 8).expect("nothing to rank anywhere, so the model is not needed");
+    assert_eq!(found.unread, [format!("{MOUNTS_DIR}/family/bad.md")]);
+}
+
+#[test]
+fn the_search_by_meaning_reports_a_note_it_could_not_read() {
+    let dir = temp_dir("meaning");
+    let vault = encrypted(&dir);
+    write_undecryptable(&vault, &dir, "bad.md");
+
+    assert!(vault.search_semantic("dentist", 8).is_err(), "the strict search by meaning does not change");
+
+    let found = vault.recall_semantic("dentist", 8).expect("nothing left to rank, so the model is not needed");
+    assert!(found.hits.is_empty());
+    assert_eq!(found.unread, ["bad.md"]);
+}

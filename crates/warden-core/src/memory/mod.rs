@@ -72,6 +72,13 @@ pub struct SearchHit {
     pub line: String,
 }
 
+/// What a turn's search of the vault gives (P231): the matches, and the notes it could not read and went on without.
+#[derive(Default)]
+pub struct Recall {
+    pub hits: Vec<SearchHit>,
+    pub unread: Vec<String>,
+}
+
 /// Vault-root directory holding skills (P16), one `<name>.md` each — see `crate::skill`. Kept out of `list_files`/`search`/`search_semantic` (a skill's body is instructions,
 /// loaded on demand through `use_skill`, not a memory to surface as a hit) but still returned by
 /// `list_all_files`, so sync carries skills across devices without any change to `warden-sync`.
@@ -225,9 +232,20 @@ impl Vault {
     }
 
     /// A markdown file of this vault, read as text for a search. `None` when it is not text: one such file must not silence
-    /// every other note. A file that cannot be read at all is still an error.
+    /// every other note. A file that cannot be read at all is still an error here (see `read_for_search`).
     fn read_own_text(&self, relative: &Path) -> anyhow::Result<Option<String>> {
         Ok(String::from_utf8(self.read_file(&self.physical(relative)?)?).ok())
+    }
+
+    /// `read_own_text` for a search that may go on without the file: with `unread`, one that cannot be read is named there.
+    fn read_for_search(&self, relative: &Path, unread: Option<&mut Vec<String>>) -> anyhow::Result<Option<String>> {
+        match (self.read_own_text(relative), unread) {
+            (Err(_), Some(unread)) => {
+                unread.push(relative.to_string_lossy().into_owned());
+                Ok(None)
+            }
+            (read, _) => read,
+        }
     }
 
     pub fn read(&self, relative_path: &str) -> anyhow::Result<String> {
@@ -381,16 +399,33 @@ impl Vault {
     /// across every markdown file. Good enough for v1 memory retrieval — semantic
     /// search is Phase 4 territory (see ARCHITECTURE.md, PENDING.md P5/P6).
     pub fn search(&self, query: &str, max_hits: usize) -> anyhow::Result<Vec<SearchHit>> {
-        self.search_in(query, max_hits, false)
+        self.search_in(query, max_hits, false, None)
+    }
+
+    /// `search` for a turn: a note that cannot be read is named in `unread` and the others are still searched (P231). The word
+    /// search stops at `max_hits`, so `unread` holds only what it got to.
+    pub fn recall(&self, query: &str, max_hits: usize) -> anyhow::Result<Recall> {
+        let mut unread = Vec::new();
+        let hits = self.search_in(query, max_hits, false, Some(&mut unread))?;
+        Ok(Recall { hits, unread })
+    }
+
+    #[cfg(feature = "semantic-search")]
+    /// `search_semantic` for a turn, skipping and naming what `recall` does.
+    pub fn recall_semantic(&self, query: &str, max_hits: usize) -> anyhow::Result<Recall> {
+        let mut unread = Vec::new();
+        let hits = self.search_semantic_in(query, max_hits, Some(&mut unread))?;
+        Ok(Recall { hits, unread })
     }
 
     /// `search` for a person looking through their notes (the Vault screen) rather than the model drawing on its
     /// memory: it also looks in the projects' folders (P103), which `search` leaves out.
     pub fn search_everywhere(&self, query: &str, max_hits: usize) -> anyhow::Result<Vec<SearchHit>> {
-        self.search_in(query, max_hits, true)
+        self.search_in(query, max_hits, true, None)
     }
 
-    fn search_in(&self, query: &str, max_hits: usize, include_projects: bool) -> anyhow::Result<Vec<SearchHit>> {
+    /// Without `unread`, a note that cannot be read fails the search; with it, the note is named there and left out.
+    fn search_in(&self, query: &str, max_hits: usize, include_projects: bool, mut unread: Option<&mut Vec<String>>) -> anyhow::Result<Vec<SearchHit>> {
         let words: Vec<String> = query
             .split_whitespace()
             .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
@@ -406,7 +441,7 @@ impl Vault {
             if hits.len() >= max_hits {
                 break;
             }
-            let Some(content) = self.read_own_text(&relative)? else { continue };
+            let Some(content) = self.read_for_search(&relative, unread.as_deref_mut())? else { continue };
             for (i, line) in content.lines().enumerate() {
                 if hits.len() >= max_hits {
                     break;
@@ -426,7 +461,12 @@ impl Vault {
                 break;
             }
             let prefix = format!("{MOUNTS_DIR}/{}/", mount.prefix);
-            hits.extend(mount.vault.search_in(query, max_hits - hits.len(), include_projects)?.into_iter().map(|h| SearchHit { path: format!("{prefix}{}", h.path), ..h }));
+            let mut skipped = Vec::new();
+            let found = mount.vault.search_in(query, max_hits - hits.len(), include_projects, unread.is_some().then_some(&mut skipped))?;
+            hits.extend(found.into_iter().map(|h| SearchHit { path: format!("{prefix}{}", h.path), ..h }));
+            if let Some(unread) = unread.as_deref_mut() {
+                unread.extend(skipped.into_iter().map(|path| format!("{prefix}{path}")));
+            }
         }
         Ok(hits)
     }
@@ -439,7 +479,12 @@ impl Vault {
     /// hooking every write path. Returns the same `SearchHit` shape as `search`, so callers don't
     /// need to change — `line` becomes a chunk preview rather than the literal matched line.
     pub fn search_semantic(&self, query: &str, max_hits: usize) -> anyhow::Result<Vec<SearchHit>> {
-        let own = self.search_semantic_own(query, max_hits)?;
+        self.search_semantic_in(query, max_hits, None)
+    }
+
+    #[cfg(feature = "semantic-search")]
+    fn search_semantic_in(&self, query: &str, max_hits: usize, mut unread: Option<&mut Vec<String>>) -> anyhow::Result<Vec<SearchHit>> {
+        let own = self.search_semantic_own(query, max_hits, unread.as_deref_mut())?;
         let mounts = self.current_mounts().unwrap_or_default();
         if mounts.is_empty() {
             return Ok(own);
@@ -449,7 +494,12 @@ impl Vault {
         let mut lists = vec![own];
         for mount in mounts {
             let prefix = format!("{MOUNTS_DIR}/{}/", mount.prefix);
-            lists.push(mount.vault.search_semantic(query, max_hits)?.into_iter().map(|h| SearchHit { path: format!("{prefix}{}", h.path), ..h }).collect());
+            let mut skipped = Vec::new();
+            let found = mount.vault.search_semantic_in(query, max_hits, unread.is_some().then_some(&mut skipped))?;
+            lists.push(found.into_iter().map(|h| SearchHit { path: format!("{prefix}{}", h.path), ..h }).collect());
+            if let Some(unread) = unread.as_deref_mut() {
+                unread.extend(skipped.into_iter().map(|path| format!("{prefix}{path}")));
+            }
         }
         let mut merged = Vec::new();
         let mut iters: Vec<_> = lists.into_iter().map(Vec::into_iter).collect();
@@ -470,7 +520,7 @@ impl Vault {
     }
 
     #[cfg(feature = "semantic-search")]
-    fn search_semantic_own(&self, query: &str, max_hits: usize) -> anyhow::Result<Vec<SearchHit>> {
+    fn search_semantic_own(&self, query: &str, max_hits: usize, mut unread: Option<&mut Vec<String>>) -> anyhow::Result<Vec<SearchHit>> {
         if max_hits == 0 || query.trim().is_empty() {
             return Ok(Vec::new());
         }
@@ -482,7 +532,7 @@ impl Vault {
         let mut wanted: Vec<(String, usize, String, String)> = Vec::new();
         for relative in self.own_markdown_files(false)? {
             let path = relative.to_string_lossy().to_string();
-            let Some(content) = self.read_own_text(&relative)? else { continue };
+            let Some(content) = self.read_for_search(&relative, unread.as_deref_mut())? else { continue };
             for (start_line, text) in semantic::chunk_file(&content, semantic::CHUNK_WINDOW_LINES) {
                 let hash = semantic::hash_chunk(&text);
                 wanted.push((path.clone(), start_line, hash, text));

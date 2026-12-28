@@ -6,6 +6,20 @@
 
 ---
 
+### 2026-12-27 — P231 (a): uma nota que não abre não derruba a busca do turno (warden#1044, este PR)
+
+- **Pedido**: o dono seguiu a recomendação do P231 (a) e escolheu que só o modelo pule a nota; a tela Cofre segue dando erro. Plano aprovado.
+- **Feito**: a busca do turno (`recall` e `recall_semantic`) pula o `.md` que não pode ser lido e o turno diz ao modelo os caminhos (até 10, mais a contagem). `search`, `search_semantic` e `search_everywhere` não mudaram.
+- **Fora do plano, mudança minha e reversível** (achado das revisões): o log leva só a contagem, e não os caminhos que o plano previa, porque o cofre de um membro cifra os nomes no disco; e os caracteres de controle do nome viram `?` no aviso.
+- **Rodadas vermelhas**: `5237c0d` (esqueleto), 7 testes caíram e 1 passou (controle). `bc7d5fa`, só o do caractere de controle caiu. Os testes e reforços acrescentados pelas revisões passaram de primeira: **a versão final não teve rodada vermelha medida**, a prova deles são as mutações.
+- **Teste com o modelo real**: `heavy-tests.yml` por `workflow_dispatch` no `39f3958` (run `52189304283`), verde, com `search_by_meaning_skips_an_unreadable_note_and_names_it` no log.
+- **Revisões**: `security-auditor` e `adversarial-reviewer` no diff e no delta. Sem crítico nem alto. Depois da releitura só mudaram testes.
+- **Mutações** (#1045 a #1060, base `39f3958`, fechadas): 16 de 16 caíram com os testes previstos. A 08 derrubou também, fora da previsão, `a_file_that_is_not_text_does_not_silence_the_search` e `a_turn_keeps_the_good_note_and_names_the_one_without_read_permission` (os dois passam pelo mesmo `continue`). A 09 e a 16 derrubaram também um teste cada sem relação com o código mutado (P233). O log sem nomes não foi mutado: não há teste.
+- **Não verificado**: se o modelo repassa o aviso à pessoa; hub real. Limites no P234.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-27 — P230: a troca de chave não apaga a cópia local antes de ter a nova (warden#1025, este PR)
 
 - **Pedido**: o dono pediu o P230 e escolheu montar a cópia ao lado. Plano aprovado.

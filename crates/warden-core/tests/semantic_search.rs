@@ -39,6 +39,34 @@ fn search_semantic_ranks_by_meaning_not_substring() {
     assert_eq!(hits[0].path, "dentist.md");
 }
 
+/// P231 (a): the note that cannot be read is named and the others are still ranked.
+#[cfg(unix)]
+#[test]
+#[ignore = "downloads a real ONNX model from Hugging Face on first run — needs network"]
+fn search_by_meaning_skips_an_unreadable_note_and_names_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let _turn = one_at_a_time();
+    let vault = temp_vault();
+    vault.write("dentist.md", "Appointment with the dentist on Friday morning.").unwrap();
+    // Two bad notes: a search that stopped at the first one would name only one, in whatever order the folder is listed.
+    for bad in ["bad-a.md", "bad-b.md"] {
+        vault.write(bad, "Buy eggs, bread and milk at the store.").unwrap();
+        std::fs::set_permissions(vault.root().join(bad), std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(vault.read(bad).is_err(), "premise: the note cannot be opened (not true for root)");
+    }
+    vault.write("garden.md", "Water the tomato plants every morning.").unwrap();
+
+    let found = vault.recall_semantic("do I have a medical checkup coming up?", 8).unwrap();
+
+    let mut paths = found.hits.iter().map(|h| h.path.as_str()).collect::<Vec<_>>();
+    paths.sort_unstable();
+    assert_eq!(paths, ["dentist.md", "garden.md"]);
+    let mut unread = found.unread;
+    unread.sort();
+    assert_eq!(unread, ["bad-a.md", "bad-b.md"]);
+}
+
 #[test]
 #[ignore = "downloads a real ONNX model from Hugging Face on first run — needs network"]
 fn search_semantic_is_incremental_across_calls() {
