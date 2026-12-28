@@ -578,15 +578,10 @@ fn put_back(path: &Path, previous: &Option<Vec<u8>>, previous_secrets: &Option<V
     }
 }
 
+/// Through `write_private` (P237): the file holds the git sync token and the pairing key, so it is for its owner only, as the one
+/// `save_config` writes.
 fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let staged = staging_path(path);
-    std::fs::write(&staged, bytes).with_context(|| format!("failed to write {}", staged.display()))?;
-    std::fs::rename(&staged, path).with_context(|| format!("failed to write config file at {}", path.display()))
-}
-
-fn staging_path(path: &Path) -> PathBuf {
-    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "config.toml".to_string());
-    path.with_file_name(format!(".{name}.saving"))
+    warden_bootstrap::secrets::write_private(path, bytes).with_context(|| format!("failed to write config file at {}", path.display()))
 }
 
 #[cfg(test)]
@@ -1017,7 +1012,11 @@ api_key = "sk-ant-original-secret-9999"
         assert_eq!(std::fs::read_to_string(host.config_path()).unwrap(), START, "the previous file is back");
         assert!(Arc::ptr_eq(&before, &shared.current()));
         assert_eq!(host.installed.load(Ordering::SeqCst), 0);
-        assert_eq!(names_in(&host.dir), files, "nothing is left over, and no secrets file was there before");
+        // The one-time copy of a file that held plain keys (P131) stays; no temporary does, and no secrets file.
+        let mut expected = files;
+        expected.push("config.toml.bak".to_string());
+        expected.sort();
+        assert_eq!(names_in(&host.dir), expected);
         std::fs::remove_dir_all(&host.dir).unwrap();
     }
 
