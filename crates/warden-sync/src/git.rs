@@ -15,11 +15,10 @@
 //! `~/.gitconfig` for free. Trade-off accepted: v1 is desktop/CLI only, wherever an installable
 //! `git` exists.
 //!
-//! **Auth**: HTTPS + a personal access token, injected as `x-access-token:<token>@host` directly
-//! into the URL passed as a *positional argument* to `ls-remote`/`fetch`/`push` — never via
-//! `git remote add`, so the token never lands in this repo's `.git/config`. Any git stderr that
-//! might echo the authenticated URL back (git does this on some failures) has the token redacted
-//! before it becomes part of an `anyhow::Error`.
+//! **Auth**: HTTPS + a personal access token. The token goes to `git` in an environment variable,
+//! and a one-line `credential.helper` hands it over, only to the remote's origin (P239, `signed_command`):
+//! never in the arguments, which anyone on the machine can read, and never in this repo's `.git/config`.
+//! Git stderr still has the token redacted before it becomes part of an `anyhow::Error`.
 //!
 //! **Branch**: always `main`, regardless of the remote's configured default branch — this engine
 //! never touches any other ref.
@@ -37,6 +36,14 @@ use crate::syncignore::SyncIgnore;
 
 const BUNDLE_FILE_NAME: &str = "bundle.enc";
 const BRANCH: &str = "main";
+/// Where the `git` child process finds the token (P239): its environment, which other users cannot read (the
+/// arguments they can). `git`'s own children, a person's hooks included, inherit it.
+const TOKEN_ENV: &str = "WARDEN_GIT_TOKEN";
+const USER_ENV: &str = "WARDEN_GIT_USER";
+const ORIGIN_ENV: &str = "WARDEN_GIT_ORIGIN";
+/// Run by `git` through `sh`; `$1` is the action and stdin says who is asking. Only a `get` for our origin is
+/// answered. `printf` must be a shell builtin, as it is in `sh`, or the token would be in its arguments.
+const CREDENTIAL_HELPER: &str = r#"!f() { if [ "$1" = get ]; then p= h=; while IFS='=' read -r k v && [ -n "$k" ]; do case "$k" in protocol) p=$v;; host) h=$v;; esac; done; if [ "$p://$h" = "$WARDEN_GIT_ORIGIN" ]; then printf 'username=%s\npassword=%s\n' "$WARDEN_GIT_USER" "$WARDEN_GIT_TOKEN"; fi; fi; }; f"#;
 
 #[derive(Debug)]
 pub struct GitPushOutcome {
@@ -110,6 +117,11 @@ impl GitSyncEngine {
         self
     }
 
+    /// `git <verb> <remote> <reference>` with this engine's credential.
+    fn git_remote(&self, verb: &str, reference: &str) -> anyhow::Result<String> {
+        run_git_remote(&self.local_repo_path, verb, &self.remote_url, &self.token, reference)
+    }
+
     fn load_secrets(&self) -> anyhow::Result<SyncSecrets> {
         manifest::load_secrets(&self.secrets_path)?.ok_or_else(|| {
             anyhow::anyhow!("sync has not been initialized on this device yet — run init_fresh or pair with an existing device first")
@@ -161,9 +173,8 @@ impl GitSyncEngine {
         run_git(&self.local_repo_path, &["commit", "-m", &format!("sync #{next_counter}")])?;
         let commit_sha = run_git(&self.local_repo_path, &["rev-parse", "HEAD"])?.trim().to_string();
 
-        let push_url = maybe_authenticated_url(&self.remote_url, &self.token);
         let refspec = format!("{BRANCH}:{BRANCH}");
-        if let Err(err) = run_git_authenticated(&self.local_repo_path, &["push", &push_url, &refspec], &self.token) {
+        if let Err(err) = self.git_remote("push", &refspec) {
             let text = err.to_string();
             if text.contains("rejected") || text.contains("fetch first") || text.contains("non-fast-forward") {
                 anyhow::bail!("push rejected — another device published first; run pull and try again");
@@ -203,8 +214,7 @@ impl GitSyncEngine {
             return Ok(GitPullOutcome::up_to_date("already up to date"));
         }
 
-        let fetch_url = maybe_authenticated_url(&self.remote_url, &self.token);
-        run_git_authenticated(&self.local_repo_path, &["fetch", &fetch_url, BRANCH], &self.token)?;
+        self.git_remote("fetch", BRANCH)?;
 
         let shas_to_replay = commits_to_replay(&self.local_repo_path, manifest.last_tx_id.as_deref())?;
         if shas_to_replay.is_empty() {
@@ -304,8 +314,7 @@ fn checkout_local_main_at_known_position(local_repo_path: &Path, known_sha: Opti
 /// The sha `refs/heads/<branch>` points to on the remote, or `None` if that branch doesn't exist
 /// there yet (a brand-new repo with zero pushes). A lightweight network call — no full fetch.
 fn ls_remote_head(local_repo_path: &Path, remote_url: &str, token: &str, branch: &str) -> anyhow::Result<Option<String>> {
-    let url = maybe_authenticated_url(remote_url, token);
-    let output = run_git_authenticated(local_repo_path, &["ls-remote", &url, &format!("refs/heads/{branch}")], token)?;
+    let output = run_git_remote(local_repo_path, "ls-remote", remote_url, token, &format!("refs/heads/{branch}"))?;
     Ok(output.split_whitespace().next().map(str::to_string))
 }
 
@@ -329,19 +338,6 @@ fn commits_to_replay(local_repo_path: &Path, known_sha: Option<&str>) -> anyhow:
     Ok(output.lines().map(str::to_string).filter(|line| !line.is_empty()).collect())
 }
 
-/// Injects `x-access-token:<token>@` right after the scheme for an `https://` remote; anything
-/// else (a plain filesystem path, `file://...`) passes through untouched — no credential to add,
-/// and it's exactly what this module's own tests point at a real local bare repo with.
-fn maybe_authenticated_url(remote_url: &str, token: &str) -> String {
-    if token.is_empty() {
-        return remote_url.to_string();
-    }
-    match remote_url.strip_prefix("https://") {
-        Some(rest) => format!("https://x-access-token:{token}@{rest}"),
-        None => remote_url.to_string(),
-    }
-}
-
 /// Replaces every occurrence of `token` in `text` — used to scrub it out of `git`'s stderr before
 /// it becomes part of an error message, since git sometimes echoes the URL it failed to reach
 /// (including any embedded credential) back in "fatal: unable to access '...'" text.
@@ -357,12 +353,67 @@ fn run_git(repo_dir: &Path, args: &[&str]) -> anyhow::Result<String> {
     run_git_in(repo_dir, args)
 }
 
-fn run_git_authenticated(repo_dir: &Path, args: &[&str], token: &str) -> anyhow::Result<String> {
-    run_git_in(repo_dir, args).map_err(|err| anyhow::anyhow!("{}", redact(&err.to_string(), token)))
+/// `git <verb> <remote> <reference>`, the only shape that talks to the remote.
+fn run_git_remote(repo_dir: &Path, verb: &str, remote_url: &str, token: &str, reference: &str) -> anyhow::Result<String> {
+    let (command, url) = remote_command(repo_dir, verb, remote_url, token, reference);
+    run_command(command, &[verb, &url, reference]).map_err(|err| anyhow::anyhow!("{}", redact(&err.to_string(), token)))
+}
+
+fn git_command(dir: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command.current_dir(dir).args(args);
+    command
+}
+
+/// The command and the URL it names. Only an `https://` remote with a token gets a credential: anything else (a plain
+/// filesystem path, `file://...`, `http://`) passes through as it is.
+fn remote_command(dir: &Path, verb: &str, remote_url: &str, token: &str, reference: &str) -> (Command, String) {
+    match remote_url.strip_prefix("https://").filter(|_| !token.is_empty()) {
+        Some(rest) => signed_command(dir, verb, "https://", rest, token, reference),
+        None => (git_command(dir, &[verb, remote_url, reference]), remote_url.to_string()),
+    }
+}
+
+/// `git` gets the token through the environment, and a one-line credential helper hands it over, only to the
+/// origin of `remote_url` (a redirect elsewhere gets nothing).
+///
+/// - The username stays in the URL (any password written there is dropped), so a person's `insteadOf = https://host/`
+///   does not match and `~/.netrc` does not take the token's place.
+/// - `http.proactiveAuth` (git 2.46+) has `git` ask for the credential before its first request. An older `git`
+///   ignores it: it first tries the username with an empty password, and against a server that asks for the password
+///   and only then redirects (a renamed repository, say) every sync fails until `remote_url` names the new place.
+///   It may also prompt for a password when a server redirects to another origin.
+/// - The empty helper value drops the person's own helpers first, so none of them is told to keep the token.
+/// - Only a plain host goes into a `-c` key: `git` splits `key=value` at the first `=`, so anything else in there
+///   could set options. It also cannot scope a key to a host with `_`. Such a host gets the unscoped keys.
+fn signed_command(dir: &Path, verb: &str, scheme: &str, rest: &str, token: &str, reference: &str) -> (Command, String) {
+    let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let (user, host) = match authority.rsplit_once('@') {
+        Some((written, host)) => (written.split(':').next().unwrap_or(written), host),
+        None => ("x-access-token", authority),
+    };
+    let url = format!("{scheme}{user}@{host}{path}");
+    let origin = format!("{scheme}{host}");
+    let (helper, proactive) = if host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)) {
+        (format!("credential.{origin}.helper"), format!("http.{origin}.proactiveAuth"))
+    } else {
+        ("credential.helper".to_string(), "http.proactiveAuth".to_string())
+    };
+    let mut command = git_command(
+        dir,
+        &["-c", &format!("{helper}="), "-c", &format!("{helper}={CREDENTIAL_HELPER}"), "-c", &format!("{proactive}=basic"), verb, &url, reference],
+    );
+    command.env(TOKEN_ENV, token).env(USER_ENV, user).env(ORIGIN_ENV, &origin);
+    (command, url)
 }
 
 fn run_git_in(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
-    let output = Command::new("git").current_dir(dir).args(args).output().map_err(|err| {
+    run_command(git_command(dir, args), args)
+}
+
+/// `args` are what an error message names: the command without the credential options.
+fn run_command(mut command: Command, args: &[&str]) -> anyhow::Result<String> {
+    let output = command.output().map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             anyhow::anyhow!("git not found on PATH — install git to use sync through a git remote")
         } else {
@@ -664,14 +715,291 @@ mod tests {
         assert_eq!(outcome.files_changed, 1);
     }
 
+    /// P239: while `git` talks to the remote, anyone on the machine can read its arguments. A server that accepts the
+    /// connection and says nothing keeps the real `git` running long enough to look at it.
+    #[cfg(target_os = "linux")]
     #[test]
-    fn maybe_authenticated_url_injects_credential_only_for_https() {
-        assert_eq!(
-            maybe_authenticated_url("https://gitea.example.com/user/vault.git", "tok"),
-            "https://x-access-token:tok@gitea.example.com/user/vault.git"
+    fn the_token_reaches_git_through_its_environment_and_never_its_arguments() {
+        inspect_git_while_it_waits("ls-remote", |url, token| {
+            let repo = temp_dir("argv");
+            ensure_local_repo(&repo, &url).unwrap();
+            assert!(ls_remote_head(&repo, &url, &token, BRANCH).is_err());
+        });
+    }
+
+    /// The same for the engine, which hands its own token to `git` (`fetch` goes through the same method).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_push_gives_git_the_engines_token_the_same_way() {
+        inspect_git_while_it_waits("push", |url, token| {
+            let secrets_path = temp_dir("argv-secrets");
+            manifest::save_secrets(&secrets_path, &manifest::generate_secrets()).unwrap();
+            let engine = GitSyncEngine::new(temp_dir("argv-vault"), temp_dir("argv-config"), secrets_path, temp_dir("argv-manifest"), temp_dir("argv-push"), url, token);
+            engine.vault.write("a.md", "hello").unwrap();
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            assert!(runtime.block_on(engine.push()).is_err());
+        });
+    }
+
+    /// Runs `talk` against a server that accepts and never answers, and reads the waiting `git` processes from `/proc`.
+    #[cfg(target_os = "linux")]
+    fn inspect_git_while_it_waits(verb: &str, talk: impl FnOnce(String, String) + Send + 'static) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let url = format!("https://127.0.0.1:{port}/vault.git");
+        let token = format!("p239-sentinel-{port}-{}", std::process::id());
+
+        let token_in = token.clone();
+        let worker = std::thread::spawn(move || talk(url, token_in));
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let connection = loop {
+            match listener.accept() {
+                Ok((connection, _)) => break connection,
+                Err(err) => assert!(std::time::Instant::now() < deadline, "git never connected: {err}"),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        // Every command line on the machine, so the token is looked for in all of them.
+        let all: Vec<(String, Vec<u8>)> = std::fs::read_dir("/proc")
+            .unwrap()
+            .filter_map(|entry| {
+                let path = entry.ok()?.path();
+                let command_line = String::from_utf8_lossy(&std::fs::read(path.join("cmdline")).ok()?).replace('\0', " ");
+                Some((command_line, std::fs::read(path.join("environ")).unwrap_or_default()))
+            })
+            .collect();
+        drop(connection);
+        drop(listener);
+        worker.join().unwrap();
+
+        assert!(!all.iter().any(|(line, _)| line.contains(&token)), "the token is in a command line");
+        // Those that name this remote: `git` and its `https` helper.
+        let processes: Vec<&(String, Vec<u8>)> = all.iter().filter(|(line, _)| line.contains(&format!(":{port}/"))).collect();
+        let command_lines: Vec<&str> = processes.iter().map(|(command_line, _)| command_line.as_str()).collect();
+        assert!(command_lines.iter().any(|line| line.contains(verb)), "git was not seen running: {command_lines:?}");
+        let scoped = format!("credential.https://127.0.0.1:{port}.helper=");
+        assert!(command_lines.iter().any(|line| line.contains(&scoped)), "no helper for this origin: {command_lines:?}");
+        let variable = format!("WARDEN_GIT_TOKEN={token}");
+        assert!(
+            processes.iter().any(|(_, environment)| environment.split(|byte| *byte == 0).any(|entry| entry == variable.as_bytes())),
+            "git did not get the token in its environment"
         );
-        assert_eq!(maybe_authenticated_url("/tmp/some/bare/repo", "tok"), "/tmp/some/bare/repo");
-        assert_eq!(maybe_authenticated_url("https://gitea.example.com/user/vault.git", ""), "https://gitea.example.com/user/vault.git");
+    }
+
+    /// A command that reads no configuration but `global`, and has no window or proxy to ask.
+    fn isolate(command: &mut Command, global: &Path) {
+        command.env("GIT_CONFIG_GLOBAL", global).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TERMINAL_PROMPT", "0");
+        for name in ["GIT_ASKPASS", "SSH_ASKPASS", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"] {
+            command.env_remove(name);
+        }
+    }
+
+    fn global_config(name: &str, text: &str) -> PathBuf {
+        let path = temp_dir(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// Every request a fake git server got: its path and who it was signed as (`user:password`).
+    type Requests = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
+    /// An empty repository behind a password (`x-access-token:p239-token`). `/old.git` redirects to `/v.git` here, and
+    /// `/away.git` to `away`, both before asking for anything.
+    async fn git_server(away: Option<u16>) -> (u16, Requests) {
+        use axum::http::{header, StatusCode, Uri};
+        use axum::response::IntoResponse;
+        use base64::Engine;
+        let requests: Requests = Default::default();
+        let record = requests.clone();
+        let app = axum::Router::new().fallback(move |uri: Uri, headers: axum::http::HeaderMap| {
+            let signed = headers.get(header::AUTHORIZATION).map(|value| {
+                let encoded = value.to_str().unwrap().strip_prefix("Basic ").unwrap();
+                String::from_utf8(base64::engine::general_purpose::STANDARD.decode(encoded).unwrap()).unwrap()
+            });
+            let path = uri.path_and_query().unwrap().as_str().to_string();
+            record.lock().unwrap().push((path.clone(), signed.clone()));
+            let answer = if let Some(rest) = path.strip_prefix("/old.git") {
+                (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, format!("/v.git{rest}"))]).into_response()
+            } else if let Some(rest) = path.strip_prefix("/away.git") {
+                let there = format!("http://127.0.0.1:{}/v.git{rest}", away.unwrap());
+                (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, there)]).into_response()
+            } else if signed.as_deref() != Some("x-access-token:p239-token") {
+                (StatusCode::UNAUTHORIZED, [(header::WWW_AUTHENTICATE, "Basic realm=\"vault\"")]).into_response()
+            } else if path.starts_with("/v.git/info/refs") {
+                StatusCode::OK.into_response()
+            } else {
+                StatusCode::NOT_FOUND.into_response()
+            };
+            async move { answer }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (port, requests)
+    }
+
+    /// `git ls-remote` with the token against a fake server, as `run_git_remote` would run it over `https://`.
+    async fn ask(rest: String, global: PathBuf) -> std::process::Output {
+        tokio::task::spawn_blocking(move || {
+            let (mut command, _) = signed_command(&std::env::temp_dir(), "ls-remote", "http://", &rest, "p239-token", "refs/heads/main");
+            isolate(&mut command, &global);
+            command.output().unwrap()
+        })
+        .await
+        .unwrap()
+    }
+
+    fn signatures(requests: &Requests) -> Vec<String> {
+        requests.lock().unwrap().iter().filter_map(|(_, signed)| signed.clone()).collect()
+    }
+
+    /// Needs git 2.46 or later, for `proactiveAuth`: an older one first sends the username with an empty password.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn git_signs_in_with_the_token_and_with_nothing_else() {
+        let (port, requests) = git_server(None).await;
+        let output = ask(format!("127.0.0.1:{port}/v.git"), global_config("signs", "")).await;
+
+        assert!(output.status.success(), "{output:?}");
+        let signed = signatures(&requests);
+        assert!(!signed.is_empty());
+        assert!(signed.iter().all(|who| who == "x-access-token:p239-token"), "{signed:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_repository_that_moved_on_the_same_host_still_syncs() {
+        let (port, requests) = git_server(None).await;
+        let output = ask(format!("127.0.0.1:{port}/old.git"), global_config("moved", "")).await;
+
+        assert!(output.status.success(), "{output:?}");
+        let requests = requests.lock().unwrap();
+        assert!(requests.iter().any(|(path, signed)| path.starts_with("/v.git") && signed.as_deref() == Some("x-access-token:p239-token")), "{requests:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_redirect_to_another_origin_does_not_take_the_token_along() {
+        let (other, there) = git_server(None).await;
+        let (port, _) = git_server(Some(other)).await;
+        // As an older `git` would: without this, it gives up on the other origin before asking the helper anything.
+        let global = global_config("away", &format!("[http \"http://127.0.0.1:{port}/away.git\"]\n\tproactiveAuth = none\n"));
+        let output = ask(format!("127.0.0.1:{port}/away.git"), global).await;
+
+        assert!(!output.status.success());
+        assert!(!there.lock().unwrap().is_empty(), "the premise: the redirect was followed");
+        assert_eq!(signatures(&there), Vec::<String>::new());
+    }
+
+    /// For a host that cannot be part of a `-c` key, the helper's own check is all that keeps the token at home.
+    #[test]
+    fn the_helper_answers_only_for_the_remotes_origin() {
+        use std::io::Write;
+        use std::process::Stdio;
+        let global = global_config("fill", "");
+        let fill = |host: &str| {
+            let (signed, _) = signed_command(&std::env::temp_dir(), "ls-remote", "http://", "my_git.localhost/v.git", "p239-token", "main");
+            let options: Vec<_> = signed.get_args().take_while(|arg| *arg != "ls-remote").collect();
+            let mut command = git_command(&std::env::temp_dir(), &[]);
+            command.args(options).args(["credential", "fill"]);
+            command.envs(signed.get_envs().filter_map(|(name, value)| Some((name, value?))));
+            isolate(&mut command, &global);
+            let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            child.stdin.take().unwrap().write_all(format!("protocol=http\nhost={host}\n\n").as_bytes()).unwrap();
+            String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+        };
+
+        assert!(fill("my_git.localhost").contains("password=p239-token"));
+        assert!(!fill("proxy.example:3128").contains("p239-token"));
+    }
+
+    /// `git` cannot scope a configuration key to a host with `_`, as a Gitea inside Docker may have.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_host_with_an_underscore_gets_the_token_too() {
+        let (port, _) = git_server(None).await;
+        let output = ask(format!("My_Git.localhost:{port}/v.git"), global_config("underscore", "")).await;
+
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    /// Without this, the helpers of whoever runs Warden would be told to keep the token.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_users_own_credential_helpers_never_get_to_keep_the_token() {
+        let (port, _) = git_server(None).await;
+        let store = temp_dir("kept-credentials");
+        let global = global_config("store", &format!("[credential]\n\thelper = store --file={}\n", store.display()));
+        let output = ask(format!("127.0.0.1:{port}/v.git"), global.clone()).await;
+
+        assert!(output.status.success(), "{output:?}");
+        assert!(!std::fs::read_to_string(&store).unwrap_or_default().contains("p239-token"));
+
+        // The premise: with the token in the URL, that same helper does keep it.
+        let url = format!("http://x-access-token:p239-token@127.0.0.1:{port}/v.git");
+        tokio::task::spawn_blocking(move || {
+            let mut command = git_command(&std::env::temp_dir(), &["ls-remote", &url]);
+            isolate(&mut command, &global);
+            assert!(command.output().unwrap().status.success());
+        })
+        .await
+        .unwrap();
+        assert!(std::fs::read_to_string(&store).unwrap().contains("p239-token"));
+    }
+
+    /// `remote_url` comes from a settings screen: none of it may become a `git` option (`-c key=value` splits at the
+    /// first `=`, and a `credential.helper` value is run by the shell).
+    #[test]
+    fn a_hostile_remote_url_runs_no_command() {
+        let repo = temp_dir("hostile");
+        std::fs::create_dir_all(&repo).unwrap();
+        let global = global_config("hostile-config", "[http]\n\tproactiveAuth = basic\n");
+        for url in ["https://.helper=!touch${IFS}PWN;/v.git", "https://u@.helper=!touch${IFS}PWN;/v.git", "https://x.helper=!touch${IFS}PWN;/v.git"] {
+            let (mut command, _) = remote_command(&repo, "ls-remote", url, "tok", "refs/heads/main");
+            // Whatever this `git` would make of it, no `-c` option may carry a piece of the URL.
+            let args: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+            assert!(args.windows(2).filter(|pair| pair[0] == "-c").all(|pair| !pair[1].contains("touch")), "{args:?}");
+            isolate(&mut command, &global);
+            assert!(!command.output().unwrap().status.success());
+            assert!(!repo.join("PWN").exists(), "{url} ran a command");
+        }
+    }
+
+    #[test]
+    fn a_local_path_plain_http_or_no_token_gets_no_credential_at_all() {
+        for (url, token) in [("/tmp/some/bare/repo", "tok"), ("http://git.example/v.git", "tok"), ("https://git.example/v.git", "")] {
+            let (command, named) = remote_command(&std::env::temp_dir(), "ls-remote", url, token, "main");
+            assert_eq!(named, url);
+            assert_eq!(command.get_envs().count(), 0, "{url} {token:?}");
+            assert_eq!(command.get_args().collect::<Vec<_>>(), ["ls-remote", url, "main"]);
+        }
+    }
+
+    /// The username in the URL is what keeps a person's `insteadOf = https://host/` (to SSH, say) from taking over.
+    #[test]
+    fn a_rewrite_of_the_hosts_urls_does_not_take_over_the_remote() {
+        let global = global_config("insteadof", "[url \"git@git.example:\"]\n\tinsteadOf = https://git.example/\n");
+        let resolved = |url: &str| {
+            let mut command = git_command(&std::env::temp_dir(), &["ls-remote", "--get-url", url]);
+            isolate(&mut command, &global);
+            String::from_utf8(command.output().unwrap().stdout).unwrap().trim().to_string()
+        };
+
+        assert_eq!(resolved("https://git.example/v.git"), "git@git.example:v.git", "the premise: the bare URL is rewritten");
+        let (_, url) = remote_command(&std::env::temp_dir(), "ls-remote", "https://git.example/v.git", "tok", "main");
+        assert_eq!(resolved(&url), url);
+    }
+
+    /// A password someone wrote into `remote_url` must not ride along in the network commands either (`git remote add`
+    /// still gets the URL as written).
+    #[test]
+    fn the_url_keeps_its_port_and_username_and_loses_any_password() {
+        for (given, named) in [
+            ("https://git.example:8443/u/v.git", "https://x-access-token@git.example:8443/u/v.git"),
+            ("https://me@git.example/v.git", "https://me@git.example/v.git"),
+            ("https://me:written-password@git.example/v.git", "https://me@git.example/v.git"),
+        ] {
+            let (command, url) = remote_command(&std::env::temp_dir(), "ls-remote", given, "tok", "main");
+            assert_eq!(url, named);
+            assert!(!format!("{:?}", command.get_args().collect::<Vec<_>>()).contains("written-password"));
+        }
     }
 
     #[test]

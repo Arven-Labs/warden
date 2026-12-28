@@ -6,6 +6,17 @@
 
 ---
 
+### 2026-12-28 (3) — P239: o token do git sync sai dos argumentos do `git` (warden#1076, este PR)
+
+- **Objetivo**: outro usuário da máquina não pode ler o token nos argumentos durante o sync.
+- **O que mudou**: `crates/warden-sync/src/git.rs` (`signed_command`: token no ambiente, helper preso à origem, `http.proactiveAuth`) e um comentário em `warden-bootstrap/src/lib.rs`.
+- **O desenho do plano não passou na revisão**: ele quebrava o sync em redirecionamento, não autenticava em host com `_`, mandava um login com senha vazia e deixava a `remote_url` injetar opção do `git` (executava comando). Decisões do dono depois disso: `proactiveAuth`; token literal; em `git` antigo, só registrar o redirecionamento depois da senha. A correção proposta pela revisão (URL sem usuário) foi descartada por medição: o `~/.netrc` passava a valer no lugar do token.
+- **Rodadas vermelhas**: `a755ceb` (6 testes caíram) e `2d6876f` (5 caíram, inclusive a injeção). Os testes reforçados em `3889471` entraram depois do código e não têm rodada vermelha; a prova deles são as mutações.
+- **Mutações** (#1077 a #1087, base `55aa911`, fechadas): 11 de 11 derrubaram os testes previstos; na m06 a minha previsão listava um teste e a revisão corrigiu para dois antes da leitura.
+- **Limites**: no P239.
+
+---
+
 ### 2026-12-28 (2) — P240: triagem dos alertas do `domutils`
 
 - **Objetivo**: decidir o que fazer com os 3 alertas abertos (#59 alto, #55 e #58 médios).

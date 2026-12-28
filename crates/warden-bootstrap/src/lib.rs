@@ -378,8 +378,8 @@ pub struct ModelPolicyConfig {
 /// Config for `warden_sync::GitSyncEngine` (P63, v1) — a self-hosted/remote git repo (Gitea,
 /// GitHub, ...) as an alternative to Arweave/TruthID for syncing the vault, for whoever doesn't
 /// want that dependency. HTTPS + token only in v1 (SSH/deploy-key is v2); the token is only ever
-/// read here and passed to `git` as a per-invocation URL credential — `GitSyncEngine` never writes
-/// it to disk. Set from the desktop's and the web's Settings (the web only takes `https://`).
+/// read here and passed to `git` in its environment — `GitSyncEngine` never writes it to disk.
+/// Set from the desktop's and the web's Settings (the web only takes `https://`).
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GitSyncConfig {
