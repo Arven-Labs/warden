@@ -83,8 +83,8 @@ pub fn restore_members(config_path: &Path, users_dir: &Path, conversations_root:
     });
 
     // Held from here to the save (P236): a restore that can't get it must stop before it replaces anyone's data.
-    let lock = ConfigLock::acquire(config_path)?;
     let mut config = load_config_from_path(config_path, false)?;
+    let lock = ConfigLock::acquire(config_path)?;
     // Checked for everyone before anything is copied, so a refusal leaves nothing half done.
     for user in &chosen {
         if let Some(current) = config.users.iter().find(|u| u.id == user.id) {
