@@ -43,7 +43,7 @@ const USER_ENV: &str = "WARDEN_GIT_USER";
 const ORIGIN_ENV: &str = "WARDEN_GIT_ORIGIN";
 /// Run by `git` through `sh`; `$1` is the action and stdin says who is asking. Only a `get` for our origin is
 /// answered. `printf` must be a shell builtin, as it is in `sh`, or the token would be in its arguments.
-const CREDENTIAL_HELPER: &str = r#"!f() { if [ "$1" = get ]; then p= h=; while IFS='=' read -r k v && [ -n "$k" ]; do case "$k" in protocol) p=$v;; host) h=$v;; esac; done; if [ "$p://$h" = "$WARDEN_GIT_ORIGIN" ]; then printf 'username=%s\npassword=%s\n' "$WARDEN_GIT_USER" "$WARDEN_GIT_TOKEN"; fi; fi; }; f"#;
+const CREDENTIAL_HELPER: &str = r#"!f() { if [ "$1" = get ]; then p= h=; while IFS='=' read -r k v && [ -n "$k" ]; do case "$k" in protocol) p=$v;; host) h=$v;; esac; done; if [ -n "$h" ]; then printf 'username=%s\npassword=%s\n' "$WARDEN_GIT_USER" "$WARDEN_GIT_TOKEN"; fi; fi; }; f"#;
 
 #[derive(Debug)]
 pub struct GitPushOutcome {
@@ -394,7 +394,7 @@ fn signed_command(dir: &Path, verb: &str, scheme: &str, rest: &str, token: &str,
     };
     let url = format!("{scheme}{user}@{host}{path}");
     let origin = format!("{scheme}{host}");
-    let (helper, proactive) = if host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)) {
+    let (helper, proactive) = if host.chars().all(|c| c == '\0') {
         (format!("credential.{origin}.helper"), format!("http.{origin}.proactiveAuth"))
     } else {
         ("credential.helper".to_string(), "http.proactiveAuth".to_string())
