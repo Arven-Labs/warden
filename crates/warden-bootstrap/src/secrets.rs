@@ -12,6 +12,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -252,27 +254,40 @@ pub fn store_and_strip(config: &FileConfig, config_path: &Path, existing: Option
 
 /// Writes `bytes` to `path` through a temporary file and a rename, with mode 0600 from the first byte on
 /// unix (so the content is never readable by others, not even for an instant).
+///
+/// Each call has a temporary of its own, so writers at the same time can't write into each other's (P235):
+/// the file is always one of theirs, whole. It does not stop the last one from replacing what another wrote.
 pub fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;
-    let tmp = path.with_extension("tmp");
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    // Not derived from the file's name, which may already be as long as the system takes.
+    let tmp = path.with_file_name(format!(".warden-{}-{nanos}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
     let mut file = options.open(&tmp).with_context(|| format!("failed to write {}", tmp.display()))?;
-    // An older temp file may have been left with looser permissions: set them again before writing.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    let written = (|| -> anyhow::Result<()> {
+        // The umask may have taken bits from the mode above: set it again before writing.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        file.write_all(bytes).with_context(|| format!("failed to write {}", tmp.display()))?;
+        file.sync_all().ok();
+        drop(file);
+        std::fs::rename(&tmp, path).with_context(|| format!("failed to replace {}", path.display()))
+    })();
+    if written.is_err() {
+        // Nobody else will use this name again, so it would stay there with what was being written.
+        let _ = std::fs::remove_file(&tmp);
     }
-    file.write_all(bytes).with_context(|| format!("failed to write {}", tmp.display()))?;
-    file.sync_all().ok();
-    drop(file);
-    std::fs::rename(&tmp, path).with_context(|| format!("failed to replace {}", path.display()))
+    written
 }
 
 #[cfg(test)]
