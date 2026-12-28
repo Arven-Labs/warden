@@ -7998,9 +7998,11 @@ mod tests {
     }
 
     fn arca_device(name: &str, with_key: bool, paired_on_arweave: bool) -> Device {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let base = std::env::temp_dir().join(format!(
-            "warden-cli-arca-on-{name}-{}",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            "warden-cli-arca-on-{name}-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(base.join("vault")).unwrap();
         // A gateway nobody listens on: a Pull that reaches for it fails at once instead of going to the real network.

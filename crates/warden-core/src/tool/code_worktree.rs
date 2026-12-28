@@ -333,7 +333,8 @@ mod tests {
     }
 
     async fn setup(name: &str) -> Setup {
-        let outer = std::env::temp_dir().join(format!("warden-code-worktree-{name}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let outer = std::env::temp_dir().join(format!("warden-code-worktree-{name}-{}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let repo = outer.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let git = |dir: &Path, args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(dir).args(args).status().unwrap().success(), "git {args:?}");
