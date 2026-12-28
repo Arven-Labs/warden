@@ -586,7 +586,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
         // Best effort: there is normally nothing there, and a save doesn't depend on it.
         let _ = std::fs::remove_file(path.with_file_name(format!(".{}.saving", name.to_string_lossy())));
     }
-    warden_bootstrap::secrets::write_private(path, bytes).with_context(|| format!("failed to write config file at {}", path.display()))
+    { let staged = path.with_file_name(".config.toml.saving"); std::fs::write(&staged, bytes).with_context(|| format!("failed to write {}", staged.display()))?; std::fs::rename(&staged, path).with_context(|| format!("failed to write config file at {}", path.display())) }
 }
 
 #[cfg(test)]
