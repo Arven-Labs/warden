@@ -255,6 +255,19 @@ model = "gemini-3.5-pro"
     }
 
     #[test]
+    fn an_empty_limits_list_replaces_the_limits_in_the_file() {
+        let one = crate::LimitConfig { id: "day".into(), scope: crate::LimitScope::Global, target: None, window_hours: 24, max_tokens: Some(100), max_cost_usd: None, warn_at: None, extend_step: None };
+        let with_one = FileConfig { limits: Some(vec![one]), ..original() };
+        let text = render_config(Some(HAND_WRITTEN), &with_one).unwrap();
+        assert!(text.contains("[[limits]]") && text.contains("max_tokens = 100"), "{text}");
+        let cleared = FileConfig { limits: Some(Vec::new()), ..with_one };
+        let text = render_config(Some(&text), &cleared).unwrap();
+        assert!(text.contains("limits = []"), "{text}");
+        assert!(!text.contains("[[limits]]"), "{text}");
+        round_trips(&text, &cleared);
+    }
+
+    #[test]
     fn changing_a_value_keeps_every_comment_including_the_one_on_that_line() {
         let mut config = original();
         config.vault_path = Some("/data/vault".to_string());

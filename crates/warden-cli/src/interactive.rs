@@ -2269,10 +2269,13 @@ async fn wizard_limits_edit(terminal: &mut CliTerminal, session: &mut CliSession
         if updated.max_cost_usd != current.max_cost_usd {
             fresh.max_cost_usd = updated.max_cost_usd;
         }
-        if updated.warn_at != current.warn_at {
+        // The prompt shows these two rounded to whole percent, so "changed" is measured from the value that display parses
+        // back to, not from the stored fraction (0.825 shown as 82/83% must not look edited on Enter).
+        let percent_baseline = |value: Option<f64>| value.and_then(|n| parse_optional_percent(&format!("{:.0}", n * 100.0)).ok().flatten());
+        if updated.warn_at != percent_baseline(current.warn_at) {
             fresh.warn_at = updated.warn_at;
         }
-        if updated.extend_step != current.extend_step {
+        if updated.extend_step != percent_baseline(current.extend_step) {
             fresh.extend_step = updated.extend_step;
         }
         ensure_limit_target_exists(config, &limits[index])?;
@@ -2594,24 +2597,31 @@ async fn wizard_models_edit(terminal: &mut CliTerminal, session: &mut CliSession
     let Some(new_id) = prompt_provider_id(terminal, &config.providers, &current.id, Some(&current.id)).await? else {
         return render_message_card(terminal, &tr!("models.title"), dim_style(), vec![(tr!("prices.edit_cancelled"), dim_style())]);
     };
-    let Some(api_key) = prompt_field(terminal, &tr!("models.prompt_api_key"), current.api_key.as_deref().unwrap_or("")).await? else {
+    let Some(api_key_input) = prompt_field(terminal, &tr!("models.prompt_api_key"), current.api_key.as_deref().unwrap_or("")).await? else {
         return render_message_card(terminal, &tr!("models.title"), dim_style(), vec![(tr!("prices.edit_cancelled"), dim_style())]);
     };
-    let base_url = if kind == Provider::OpenaiCompatible {
-        let Some(input) = prompt_field(terminal, " base url ", current.base_url.as_deref().unwrap_or("")).await? else {
+    let api_key_changed = api_key_input != current.api_key.as_deref().unwrap_or("");
+    let api_key = non_empty(api_key_input);
+    let (base_url_changed, base_url) = if kind == Provider::OpenaiCompatible {
+        let baseline = current.base_url.as_deref().unwrap_or("");
+        let Some(input) = prompt_field(terminal, " base url ", baseline).await? else {
             return render_message_card(terminal, &tr!("models.title"), dim_style(), vec![(tr!("prices.edit_cancelled"), dim_style())]);
         };
-        non_empty(input)
+        let changed = input != baseline;
+        (changed, non_empty(input))
     } else {
-        None
+        (false, None)
     };
     let model_default = current.model.clone().unwrap_or_else(|| default_model_for(kind).unwrap_or("").to_string());
     let Some(model_input) = prompt_field(terminal, " model ", &model_default).await? else {
         return render_message_card(terminal, &tr!("models.title"), dim_style(), vec![(tr!("prices.edit_cancelled"), dim_style())]);
     };
+    let model_changed = model_input != model_default;
+    let model = non_empty(model_input);
+    let id_changed = new_id != current.id;
+    let kind_changed = kind != current.kind;
 
     let old_id = current.id.clone();
-    let updated = ProviderConfig { id: new_id.clone(), kind, api_key: non_empty(api_key), base_url, model: non_empty(model_input), node: None };
     save_config_change(session, |config| {
         let Some(index) = config.providers.iter().position(|p| p.id == old_id) else {
             anyhow::bail!(tr!("models.not_found", id = old_id));
@@ -2620,22 +2630,23 @@ async fn wizard_models_edit(terminal: &mut CliTerminal, session: &mut CliSession
             anyhow::bail!(tr!("models.id_taken", id = new_id));
         }
         // Only the field the person changed is applied to the provider as it is now; a node (P93) or another field changed
-        // meanwhile stays.
+        // meanwhile stays. "Changed" is measured from the text the prompt showed, not from the parsed value (a default model or
+        // a rounded percent can parse differently).
         let fresh = &mut config.providers[index];
-        if updated.id != current.id {
-            fresh.id = updated.id.clone();
+        if id_changed {
+            fresh.id = new_id.clone();
         }
-        if updated.kind != current.kind {
-            fresh.kind = updated.kind;
+        if kind_changed {
+            fresh.kind = kind;
         }
-        if updated.api_key != current.api_key {
-            fresh.api_key = updated.api_key.clone();
+        if api_key_changed {
+            fresh.api_key = api_key.clone();
         }
-        if updated.base_url != current.base_url {
-            fresh.base_url = updated.base_url.clone();
+        if base_url_changed {
+            fresh.base_url = base_url.clone();
         }
-        if updated.model != current.model {
-            fresh.model = updated.model.clone();
+        if model_changed {
+            fresh.model = model.clone();
         }
         if new_id != old_id {
             rename_provider_cascade(config, &old_id, &new_id);
@@ -3223,7 +3234,9 @@ async fn wizard_agents_edit(terminal: &mut CliTerminal, session: &mut CliSession
         if updated_agent.can_manage_tasks != current.can_manage_tasks {
             fresh.can_manage_tasks = updated_agent.can_manage_tasks;
         }
-        if updated_agent.allowed_tools != current.allowed_tools {
+        if updated_agent.allowed_tools != current.allowed_tools
+            && !(updated_agent.allowed_tools.is_none() && current.allowed_tools.as_ref().is_some_and(Vec::is_empty))
+        {
             fresh.allowed_tools = updated_agent.allowed_tools.clone();
         }
         if updated_agent.autonomy != current.autonomy {
@@ -9095,5 +9108,62 @@ mod tests {
             drop(guard);
             assert_eq!(*refusing.offered.borrow(), ON);
         }
+    }
+}
+
+#[cfg(test)]
+mod p236_tests {
+    use super::*;
+
+    fn test_agent(id: &str) -> AgentConfig {
+        AgentConfig {
+            id: id.into(),
+            persona: "Ana helps".into(),
+            provider_id: None,
+            can_delegate_to_agents: false,
+            can_manage_agents: false,
+            can_message_agents: false,
+            can_manage_tasks: false,
+            allowed_tools: None,
+            autonomy: warden_bootstrap::default_autonomy(),
+            approval_required: Vec::new(),
+            role: None,
+            reports_to: None,
+            owner: None,
+            shared_with: Vec::new(),
+            delegation_models: Vec::new(),
+            can_start_tasks: true,
+            can_create_workers: true,
+            can_message_user: true,
+            can_choose_models: true,
+        }
+    }
+
+    #[test]
+    fn a_limit_for_an_agent_and_an_agent_references_are_checked_against_the_fresh_config() {
+        let config = FileConfig::default();
+        let limit = LimitConfig { id: "l".into(), scope: LimitScope::Agent, target: Some("ana".into()), window_hours: 24, max_tokens: Some(1), max_cost_usd: None, warn_at: None, extend_step: None };
+        assert_eq!(ensure_limit_target_exists(&config, &limit).unwrap_err().to_string(), tr!("target.agent_missing", id = "ana"));
+
+        let mut agent = test_agent("ana");
+        agent.provider_id = Some("missing".into());
+        assert_eq!(ensure_agent_references(&config, &agent).unwrap_err().to_string(), tr!("agents.provider_missing", id = "missing"));
+        agent.provider_id = None;
+        agent.delegation_models = vec!["ghost".into()];
+        assert_eq!(
+            ensure_agent_references(&config, &agent).unwrap_err().to_string(),
+            tr!("agents.model_missing", id = "ghost", available = tr!("agents.none_registered"))
+        );
+        agent.delegation_models.clear();
+        assert!(ensure_agent_references(&config, &agent).is_ok());
+
+        let mut with_agent = config;
+        with_agent.agents.push(agent);
+        with_agent.providers.push(ProviderConfig { id: "p".into(), kind: Provider::Openai, api_key: None, base_url: None, model: None, node: None });
+        assert!(ensure_limit_target_exists(&with_agent, &limit).is_ok());
+        let mut bia = test_agent("bia");
+        bia.provider_id = Some("p".into());
+        bia.delegation_models = vec!["p".into()];
+        assert!(ensure_agent_references(&with_agent, &bia).is_ok());
     }
 }
