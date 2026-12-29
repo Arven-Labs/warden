@@ -263,8 +263,6 @@ pub async fn handle_save_settings(
         Err(message) => return settings_error(request_id, message),
     };
 
-    // The version of what this save wrote, not of what the file holds after the restart: a change made meanwhile then makes the
-    // screen's next save a conflict instead of being replaced by it (P236).
     let written = match write_config(&path, previous.as_deref(), previous_secrets.as_deref(), &config) {
         Ok(Some(written)) => written,
         Ok(None) => return changed_meanwhile(request_id),
@@ -293,6 +291,8 @@ pub async fn handle_save_settings(
     if let Some(grants) = grants {
         grants.set_policy(warden_bootstrap::grant_policy(&path, &config));
     }
+    // The version of what this save wrote, not of what the file holds after the restart: a change made meanwhile then makes the
+    // screen's next save a conflict instead of being replaced by it (P236).
     ServerMessage::SettingsSaved { request_id, settings, version: warden_core::memory::content_version(&written.config) }
 }
 

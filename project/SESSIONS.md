@@ -6,6 +6,20 @@
 
 ---
 
+### 2026-12-28 (5) — P236, 2ª parte, fatia a: a tela do hub não grava por cima de mudança alheia (warden#1101)
+
+- **Decisões do dono**: recusa `the settings changed while this was being saved — nothing was saved, reload and try again`; rollback que não desfaz `the settings were changed again before the refused ones could be undone: check config.toml and its secrets file before restarting the hub`.
+- **O que mudou**: `crates/warden-server/src/settings.rs`: a gravação e o rollback comparam, já com a trava, os dois arquivos com o que foi lido; a versão devolvida é a do que foi gravado; ADR 0008.
+- **Rodada vermelha** (`61ef7dda`, esqueleto): caíram os 8 testes novos. **Verde** em `73e82849`, já com os ajustes das revisões.
+- **Revisões** (`security-auditor` e `adversarial-reviewer`, no diff e no delta): nada crítico nem alto. O achado principal veio dos dois: a versão era lida depois do religamento, e o salvar seguinte apagava a mudança alheia. Corrigido no mesmo PR. Os 7 testes que entraram com essa correção não têm rodada vermelha; a prova é a mutação.
+- **O plano não passou pelo auditor nem pelo arquiteto antes da aprovação**; o auditor avaliou o desenho junto com o diff.
+- **Mutações** (#1102 a #1111, base `73e82849`, fechadas): 10 de 10 derrubaram exatamente os testes previstos, pelos nomes.
+- **Ficou:** fatias b e c do P236, os limites lá, e o P241 (erro de TOML que devolve a linha do arquivo).
+- **Não verificado:** Windows, macOS, NFS, sistema sem trava; nenhum hub real; a ordem "chaves antes da config".
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-28 (4) — P236, 1ª parte: trava entre processos no `config.toml` (warden#1088)
 
 - **Decisões do dono**: dois PRs (trava de escrita primeiro, ler e gravar juntos depois); texto de espera `another Warden process is changing the settings; the settings were not saved, try again`; no rollback sem trava, `the refused settings are still in config.toml and its secrets file: check them before restarting the hub`.
