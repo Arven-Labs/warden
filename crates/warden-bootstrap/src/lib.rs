@@ -2975,6 +2975,21 @@ oauth = true
         std::fs::remove_file(&path).ok();
     }
 
+    /// P241: an error that comes with no location at all does not echo its message, which could quote a value.
+    #[test]
+    fn an_error_without_a_location_becomes_a_plain_toml_error() {
+        struct Boom;
+        impl<'de> serde::Deserialize<'de> for Boom {
+            fn deserialize<D: serde::Deserializer<'de>>(_deserializer: D) -> Result<Self, D::Error> {
+                Err(serde::de::Error::custom("invalid type: string \"ghp_p241_no_location_0123456789\""))
+            }
+        }
+
+        let err = toml::from_str::<Boom>("x = 1").unwrap_err();
+        let text = safe_toml_error(err).to_string();
+        assert_eq!(text, "TOML parse error");
+    }
+
     #[test]
     fn a_config_from_before_sessao_105_still_loads_and_a_save_drops_the_storage_keys() {
         let dir = std::env::temp_dir().join(format!(
