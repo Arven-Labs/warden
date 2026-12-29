@@ -13,7 +13,7 @@ use tauri::State;
 use warden_bootstrap::tasks::{
     conversation_id, default_hub_local_path, load_hub_local, remove_task, save_hub_local, set_task_enabled, task_infos, upsert_task, HubLocalConfig, TaskStore,
 };
-use warden_bootstrap::{load_config_from_path, load_conversation, save_config, ChatRole, FileConfig};
+use warden_bootstrap::{load_config_from_path, load_conversation, ChatRole, FileConfig};
 use warden_server::scheduler::TaskRunner;
 use warden_server_protocol::protocol::{TaskDto, TaskInfoDto};
 
@@ -65,10 +65,14 @@ fn list(state: &AppState) -> Result<TaskListPayload, String> {
 /// Loads the config, applies `change` and saves it — `[[tasks]]` only; the scheduler rereads it.
 fn change(state: &AppState, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<()>) -> Result<TaskListPayload, String> {
     let path = config_path()?;
-    let mut config = load_config_from_path(&path, false).map_err(|e| format!("{e:#}"))?;
-    change(&mut config).map_err(|e| format!("{e:#}"))?;
-    save_config(&path, &config).map_err(|e| format!("{e:#}"))?;
+    change_at(&path, change)?;
     list(state)
+}
+
+/// `change` on the config at `path` (P236): applies `change` and saves under the settings lock, so a change another writer made
+/// while this waited stays.
+fn change_at(path: &std::path::Path, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<()>) -> Result<(), String> {
+    warden_bootstrap::update_config(path, false, change).map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -141,4 +145,59 @@ pub async fn set_run_tasks_here(state: State<'_, AppState>, enabled: bool) -> Re
     save_hub_local(&path, &local).map_err(|e| format!("{e:#}"))?;
     crate::server_cmds::restart_embedded_server(&state).await?;
     list(&state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use warden_bootstrap::{save_config, save_config_locked, ConfigLock};
+
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "warden-tasks-{name}-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &std::path::Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let mut config = load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
+
+    #[test]
+    fn a_task_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let dir = temp_dir("change-lock");
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        let ready = another_writer_changes(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
+        ready.recv().unwrap();
+        change_at(&path, |config| {
+            warden_bootstrap::tasks::upsert_task(
+                config,
+                None,
+                warden_bootstrap::TaskConfig { id: "daily".into(), agent: None, prompt: "say hi".into(), every: Some("1h".into()), cron: None, once: None, timezone: None, enabled: true },
+            )
+        })
+        .unwrap();
+        let loaded = load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert_eq!(loaded.tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["daily"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

@@ -7,7 +7,7 @@
 
 use serde::Serialize;
 use warden_bootstrap::users::{add_user, create_invite, unlink_truthid, generate_temp_password, remove_space, remove_user, rename_user, reset_password, save_space, set_user_models, set_user_tools, set_user_workdirs, NodeFolder, SpaceConfig};
-use warden_bootstrap::{load_config_from_path, save_config};
+use warden_bootstrap::load_config_from_path;
 use warden_server::people::user_info;
 use warden_server::PairingStore;
 use warden_server_protocol::protocol::{NodeFolderDto, SpaceDto, UserInfoDto};
@@ -29,11 +29,20 @@ fn config_path() -> Result<std::path::PathBuf, String> {
 /// Loads the config, applies `change`, saves it and answers with the members.
 fn change(apply: impl FnOnce(&mut warden_bootstrap::FileConfig) -> anyhow::Result<Option<String>>) -> Result<PeoplePayload, String> {
     let path = config_path()?;
-    let mut config = load_config_from_path(&path, false).map_err(|e| format!("{e:#}"))?;
-    let temp_password = apply(&mut config).map_err(|e| format!("{e:#}"))?;
-    save_config(&path, &config).map_err(|e| format!("{e:#}"))?;
-    let policy = warden_bootstrap::users::workspace_policy(&config);
-    Ok(PeoplePayload { users: config.users.iter().map(|u| user_info(u, &config.agents, policy)).collect(), temp_password, invite_code: None })
+    change_at(&path, apply)
+}
+
+/// `change` on the config at `path` (P236): applies `apply` and saves under the settings lock, so a change another writer made
+/// while this waited stays.
+fn change_at(path: &std::path::Path, apply: impl FnOnce(&mut warden_bootstrap::FileConfig) -> anyhow::Result<Option<String>>) -> Result<PeoplePayload, String> {
+    let (users, temp_password) = warden_bootstrap::update_config(path, false, |config| {
+        let temp_password = apply(config)?;
+        let policy = warden_bootstrap::users::workspace_policy(config);
+        let users: Vec<UserInfoDto> = config.users.iter().map(|u| user_info(u, &config.agents, policy)).collect();
+        Ok((users, temp_password))
+    })
+    .map_err(|e| format!("{e:#}"))?;
+    Ok(PeoplePayload { users, temp_password, invite_code: None })
 }
 
 #[tauri::command]
@@ -143,8 +152,86 @@ fn space_dto(space: &SpaceConfig) -> SpaceDto {
 
 fn change_spaces(apply: impl FnOnce(&mut warden_bootstrap::FileConfig) -> anyhow::Result<()>) -> Result<Vec<SpaceDto>, String> {
     let path = config_path()?;
-    let mut config = load_config_from_path(&path, false).map_err(|e| format!("{e:#}"))?;
-    apply(&mut config).map_err(|e| format!("{e:#}"))?;
-    save_config(&path, &config).map_err(|e| format!("{e:#}"))?;
-    Ok(config.spaces.iter().map(space_dto).collect())
+    change_spaces_at(&path, apply)
+}
+
+/// `change_spaces` on the config at `path` (P236): applies `apply` and saves under the settings lock, so a change another writer
+/// made while this waited stays.
+fn change_spaces_at(path: &std::path::Path, apply: impl FnOnce(&mut warden_bootstrap::FileConfig) -> anyhow::Result<()>) -> Result<Vec<SpaceDto>, String> {
+    warden_bootstrap::update_config(path, false, |config| {
+        apply(config)?;
+        let spaces: Vec<SpaceDto> = config.spaces.iter().map(space_dto).collect();
+        Ok(spaces)
+    })
+    .map_err(|e| format!("{e:#}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use warden_bootstrap::{save_config, save_config_locked, ConfigLock, FileConfig};
+
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "warden-people-{name}-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &std::path::Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let mut config = load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
+
+    #[test]
+    fn a_people_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let dir = temp_dir("change-lock");
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        let ready = another_writer_changes(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
+        ready.recv().unwrap();
+        let payload = change_at(&path, |config| {
+            warden_bootstrap::users::add_user(config, "ana", "Ana", "provisional-pass")?;
+            Ok(Some("temp".into()))
+        })
+        .unwrap();
+        assert_eq!(payload.temp_password.as_deref(), Some("temp"));
+        assert_eq!(payload.users.len(), 1);
+        let loaded = load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert!(loaded.users.iter().any(|u| u.id == "ana"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_shared_space_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let dir = temp_dir("spaces-lock");
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        let ready = another_writer_changes(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
+        ready.recv().unwrap();
+        let spaces = change_spaces_at(&path, |config| save_space(config, None, SpaceConfig { id: "casa".into(), folder: "casa".into(), readers: Vec::new(), writers: Vec::new() })).unwrap();
+        assert_eq!(spaces.len(), 1);
+        assert_eq!(spaces[0].id, "casa");
+        let loaded = load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert!(loaded.spaces.iter().any(|s| s.id == "casa"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
