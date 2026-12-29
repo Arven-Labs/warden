@@ -90,11 +90,9 @@ pub fn validate_curators(list: &[Curator]) -> Result<Vec<Curator>, String> {
 /// rest of the file as it is when the lock is ours, and returns what was saved.
 pub fn set_curators(path: &Path, list: &[Curator]) -> Result<Vec<Curator>, String> {
     let valid = validate_curators(list)?;
-    crate::update_config(path, false, |config| {
-        config.curators = valid.clone();
-        Ok(())
-    })
-    .map_err(|e| format!("{e:#}"))?;
+    let mut config = crate::load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
+    config.curators = valid.clone();
+    crate::save_config(path, &config).map_err(|e| format!("{e:#}"))?;
     Ok(valid)
 }
 
