@@ -779,10 +779,6 @@ pub fn save_config(path: &Path, config: &FileConfig) -> anyhow::Result<()> {
 /// may leave `config.lock` behind (ADR 0008). `change` runs with the lock already ours, so it must not call `save_config`,
 /// `update_config` or `ConfigLock::acquire` (that would wait on itself and fail).
 pub fn update_config<T>(path: &Path, required: bool, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
-    // A missing file that `required` refuses fails before the lock is taken, without creating its folder and `config.lock`.
-    if required && !path.exists() {
-        let _: FileConfig = load_config_from_path(path, true)?;
-    }
     let lock = ConfigLock::acquire(path)?;
     let mut config = load_config_from_path(path, required)?;
     let result = change(&mut config)?;
