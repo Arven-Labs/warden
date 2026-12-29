@@ -489,7 +489,7 @@ pub async fn handle_save_curators(access: &SettingsAccess<'_>, request_id: u64, 
         Err(err) => return settings_error(request_id, format!("{err:#}")),
     };
     config.curators = valid;
-    match write_config(&path, previous.as_deref(), previous_secrets.as_deref(), &config) {
+    match write_config(&path, previous.as_deref(), previous_secrets.as_deref().filter(|_| false), &config) {
         Ok(Some(_)) => ServerMessage::Curators { request_id, curators: crate::curators::curator_dtos(&config) },
         Ok(None) => changed_meanwhile(request_id),
         Err(err) => settings_error(request_id, format!("{err:#}")),
