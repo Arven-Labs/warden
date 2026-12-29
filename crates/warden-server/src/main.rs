@@ -1250,7 +1250,7 @@ fn run_nodes_command(action: NodesAction, config: Option<String>) -> anyhow::Res
             }
         }
         NodesAction::Allow { id, agents, approval } => {
-            warden_server::nodes::set_node_access(&config_path, config.is_some(), warden_bootstrap::NodeAccessConfig { id: id.clone(), enabled: true, agents, require_approval: approval })?;
+            warden_server::nodes::set_node_access(&config_path, false, warden_bootstrap::NodeAccessConfig { id: id.clone(), enabled: true, agents, require_approval: approval })?;
             let store = PairingStore::new(devices_path()?);
             match store.status(&id)? {
                 Some(warden_server::PairingStatus::Approved) => println!("node '{id}' allowed"),
