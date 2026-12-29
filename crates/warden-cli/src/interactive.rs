@@ -3843,7 +3843,6 @@ async fn save_config_change<T>(session: &CliSession, change: impl FnOnce(&mut Fi
 /// see at the next start. A save that fails asks for nothing.
 async fn save_config_change_and_reload<T>(session: &mut CliSession, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
     let result = save_config_change(session, change).await?;
-    session.reload_requested = true;
     Ok(result)
 }
 
