@@ -172,7 +172,7 @@ mod tests {
         std::thread::spawn(move || {
             let lock = ConfigLock::acquire(&path).unwrap();
             ready.send(()).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(700));
+            std::thread::sleep(std::time::Duration::from_millis(1500));
             let mut config = load_config_from_path(&path, false).unwrap();
             change(&mut config);
             save_config_locked(&lock, &config).unwrap();

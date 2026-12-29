@@ -315,7 +315,7 @@ mod tests {
         std::thread::spawn(move || {
             let lock = ConfigLock::acquire(&writer_path).unwrap();
             ready.send(()).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(700));
+            std::thread::sleep(std::time::Duration::from_millis(1500));
             let mut config = load_config_from_path(&writer_path, false).unwrap();
             config.topup_url = Some("https://example.com/credits".into());
             save_config_locked(&lock, &config).unwrap();

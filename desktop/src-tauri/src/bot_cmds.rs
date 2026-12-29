@@ -86,11 +86,14 @@ pub fn save_bots_settings(update: BotsUpdate) -> Result<BotsPayload, String> {
 }
 
 /// Saves the bots block and token at `path` (P236): applies `update` and saves under the settings lock, so a change another
-/// writer made while this waited stays.
+/// writer made while this waited stays. The payload comes from the config that was just saved (inside the lock), so it is the
+/// state this call wrote, not whatever another writer leaves on disk later.
 fn save_bots_in(path: &std::path::Path, update: BotsUpdate) -> Result<BotsPayload, String> {
-    warden_bootstrap::update_config(path, false, |config| apply(config, update).map_err(anyhow::Error::msg)).map_err(|e| format!("{e:#}"))?;
-    let config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
-    Ok(payload(&config, path))
+    warden_bootstrap::update_config(path, false, |config| {
+        apply(config, update).map_err(anyhow::Error::msg)?;
+        Ok(payload(config, path))
+    })
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Lets the sender behind `code` talk to their bot (P117): they land on its allow-list. With `member`, the chat
@@ -238,7 +241,7 @@ mod tests {
         std::thread::spawn(move || {
             let lock = ConfigLock::acquire(&writer_path).unwrap();
             ready.send(()).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(700));
+            std::thread::sleep(std::time::Duration::from_millis(1500));
             let mut config = load_config_from_path(&writer_path, false).unwrap();
             config.topup_url = Some("https://example.com/credits".into());
             save_config_locked(&lock, &config).unwrap();

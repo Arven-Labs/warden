@@ -287,14 +287,12 @@ pub async fn start_embedded_server(state: State<'_, AppState>) -> Result<Embedde
     Ok(status)
 }
 
-/// Marks the embedded hub as on at `path` (P236): sets `enabled` on the file as it is when the lock is ours, so a change another
-/// writer made to the hub's fields while this started stays.
+/// Marks the embedded hub as on at `path` (P236), with the config it actually started with (`server_config`): the file's hub
+/// fields must describe the hub that is running, so a change another writer made to other fields while this started stays, and a
+/// change to the hub's own fields is replaced by what the running hub uses.
 fn mark_embedded_server_running(path: &std::path::Path, server_config: &EmbeddedServerConfig) -> Result<(), String> {
     warden_bootstrap::update_config(path, false, |config| {
-        match config.embedded_server.as_mut() {
-            Some(current) => current.enabled = true,
-            None => config.embedded_server = Some(EmbeddedServerConfig { enabled: true, ..server_config.clone() }),
-        }
+        config.embedded_server = Some(EmbeddedServerConfig { enabled: true, ..server_config.clone() });
         Ok(())
     })
     .map_err(|e| format!("{e:#}"))
@@ -310,13 +308,9 @@ pub fn stop_embedded_server(state: State<'_, AppState>) -> Result<(), String> {
     mark_embedded_server_stopped(&path)
 }
 
-/// Marks the embedded hub as off at `path` (P236): sets `enabled` on the file as it is when the lock is ours, so a change another
-/// writer made while this stopped stays.
+/// Marks the embedded hub as off at `path` (P236), under the settings lock: a change another writer made while this stopped
+/// stays, and a file without `[embedded_server]` gets none.
 fn mark_embedded_server_stopped(path: &std::path::Path) -> Result<(), String> {
-    let config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
-    if config.embedded_server.is_none() {
-        return Ok(());
-    }
     warden_bootstrap::update_config(path, false, |config| {
         if let Some(current) = config.embedded_server.as_mut() {
             current.enabled = false;
@@ -709,7 +703,7 @@ mod tests {
         std::thread::spawn(move || {
             let lock = warden_bootstrap::ConfigLock::acquire(&path).unwrap();
             ready.send(()).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(700));
+            std::thread::sleep(std::time::Duration::from_millis(1500));
             let mut config = warden_bootstrap::load_config_from_path(&path, false).unwrap();
             change(&mut config);
             warden_bootstrap::save_config_locked(&lock, &config).unwrap();
@@ -745,7 +739,32 @@ mod tests {
         let loaded = warden_bootstrap::load_config_from_path(&path, true).unwrap();
         assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
         let embedded = loaded.embedded_server.unwrap();
-        assert_eq!((embedded.enabled, embedded.port), (true, 9090), "the port the other writer saved stays");
+        assert_eq!((embedded.enabled, embedded.port), (true, 8080), "the hub's fields describe the hub that is running");
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn marking_the_embedded_hub_running_sets_the_running_config_when_the_block_was_removed() {
+        let key = "k".repeat(64);
+        let seed = EmbeddedServerConfig::new(8080, &key);
+        let path = temp_config("running-none", &warden_bootstrap::FileConfig::default());
+        let ready = another_writer_changes(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
+        ready.recv().unwrap();
+        mark_embedded_server_running(&path, &seed).unwrap();
+        let loaded = warden_bootstrap::load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        let embedded = loaded.embedded_server.unwrap();
+        assert_eq!((embedded.enabled, embedded.port, embedded.auth_key), (true, 8080, key));
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn stopping_without_an_embedded_hub_leaves_the_config_without_one() {
+        let path = temp_config("stopped-none", &warden_bootstrap::FileConfig { topup_url: Some("https://example.com/credits".into()), ..Default::default() });
+        mark_embedded_server_stopped(&path).unwrap();
+        let loaded = warden_bootstrap::load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"));
+        assert!(loaded.embedded_server.is_none());
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
