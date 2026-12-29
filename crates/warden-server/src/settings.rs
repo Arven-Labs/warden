@@ -448,7 +448,7 @@ pub async fn handle_save_trusted_publishers(access: &SettingsAccess<'_>, request
         Err(err) => return settings_error(request_id, format!("{err:#}")),
     };
     config.trusted_publishers = valid;
-    match write_config(&path, previous.as_deref(), previous_secrets.as_deref(), &config) {
+    match write_config(&path, previous.as_deref(), previous_secrets.as_deref().filter(|_| false), &config) {
         Ok(Some(_)) => ServerMessage::TrustedPublishers { request_id, publishers: publisher_dtos(&config) },
         Ok(None) => changed_meanwhile(request_id),
         Err(err) => settings_error(request_id, format!("{err:#}")),
