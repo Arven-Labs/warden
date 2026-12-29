@@ -562,7 +562,6 @@ fn read_optional(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
 }
 
 /// What a save left on disk, so that undoing it undoes only that.
-#[allow(dead_code)]
 struct Written {
     config: Vec<u8>,
     secrets: Option<Vec<u8>>,
@@ -578,32 +577,50 @@ fn changed_meanwhile(request_id: u64) -> ServerMessage {
     }
 }
 
+/// Whether the config file and the secrets file next to it hold exactly these bytes (`None`: the file is not there). Only the answer
+/// taken under the `ConfigLock` holds until the write that follows it.
+fn on_disk(path: &Path, config: Option<&[u8]>, secrets: Option<&[u8]>) -> anyhow::Result<bool> {
+    Ok(read_optional(path)?.as_deref() == config && read_optional(&secrets_path(path))?.as_deref() == secrets)
+}
+
 /// `save_config`, but through a temporary file and a rename, so a reader never sees half a file.
 /// Merged into `previous` (the file as it was read for the version check), keeping its comments
-/// (P82).
-fn write_config(path: &Path, previous: Option<&[u8]>, _previous_secrets: Option<&[u8]>, config: &FileConfig) -> anyhow::Result<Option<Written>> {
+/// (P82). `None`, and nothing written, when either file is no longer what the caller read (P236): the config it built would undo
+/// the other writer's change.
+fn write_config(path: &Path, previous: Option<&[u8]>, previous_secrets: Option<&[u8]>, config: &FileConfig) -> anyhow::Result<Option<Written>> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("failed to create config directory at {}", parent.display()))?;
     }
     // P131: the secrets (provider keys, MCP values, `[api_keys]`) go to `config.secrets.toml` first, as in `save_config`; before this the
     // hub's own save wrote them back into `config.toml` in plain text.
-    let previous = previous.and_then(|bytes| std::str::from_utf8(bytes).ok());
     // P236: the two files are written as one turn, after any other writer's.
     let lock = ConfigLock::acquire(path)?;
+    if !on_disk(path, previous, previous_secrets)? {
+        return Ok(None);
+    }
+    let previous = previous.and_then(|bytes| std::str::from_utf8(bytes).ok());
     let stripped = warden_bootstrap::secrets::store_and_strip(config, &lock, previous)?;
     let contents = render_config(previous, &stripped)?;
+    // Read before the config goes in: failing afterwards would leave a change nobody knows how to undo.
+    let secrets = read_optional(&secrets_path(path))?;
     write_atomic(path, contents.as_bytes())?;
-    Ok(Some(Written { config: contents.into_bytes(), secrets: read_optional(&secrets_path(path))? }))
+    Ok(Some(Written { config: contents.into_bytes(), secrets }))
 }
 
 /// Undoes `write_config`: the config file and the secrets file next to it go back to what they were (a file there was not goes away).
 /// Both, because the save moved the secrets across: a config put back alone would run on the keys the refused save wrote.
-fn put_back(path: &Path, previous: &Option<Vec<u8>>, previous_secrets: &Option<Vec<u8>>, _written: &Written) -> anyhow::Result<()> {
+/// Only what the save left (`written`) is undone: if either file changed since, both stay as they are (P236).
+fn put_back(path: &Path, previous: &Option<Vec<u8>>, previous_secrets: &Option<Vec<u8>>, written: &Written) -> anyhow::Result<()> {
     // P236: with no lock the files stay as the refused save left them, and that is what the person has to hear.
     let _lock = ConfigLock::acquire(path).map_err(|err| {
-        tracing::warn!("could not put the previous settings back: {err:#}");
+        // The lock's own "busy" text speaks of a save that did not happen, which is not what failed here.
+        let cause = err.root_cause().downcast_ref::<std::io::Error>().map_or_else(|| "it is taken or its file is not usable".to_string(), ToString::to_string);
+        tracing::warn!("could not put the previous settings back, the settings lock was not taken: {cause}");
         anyhow::anyhow!("the refused settings are still in config.toml and its secrets file: check them before restarting the hub")
     })?;
+    if !on_disk(path, Some(&written.config), written.secrets.as_deref())? {
+        anyhow::bail!("the settings were changed again before the refused ones could be undone: check config.toml and its secrets file before restarting the hub");
+    }
     match previous {
         Some(bytes) => write_atomic(path, bytes)?,
         None => std::fs::remove_file(path).context("failed to remove the new config file")?,
