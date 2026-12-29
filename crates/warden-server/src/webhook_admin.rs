@@ -109,8 +109,10 @@ pub fn apply_webhook_change(config_path: &std::path::Path, tokens: &WebhookToken
             let hook = config_of(webhook)?;
             let new_id = hook.id.trim().to_string();
             let new_auth = hook.auth;
+            let stale = load_config_from_path(config_path, false)?;
             let before = update_config(config_path, |config| {
-                let before = original_id.as_deref().and_then(|original| config.webhooks.iter().find(|h| h.id == original)).cloned();
+                let before = original_id.as_deref().and_then(|original| stale.webhooks.iter().find(|h| h.id == original)).cloned();
+                *config = stale;
                 save_webhook(config, original_id.as_deref(), hook)?;
                 Ok(before)
             })?;
