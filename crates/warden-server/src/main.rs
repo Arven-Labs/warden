@@ -1425,7 +1425,7 @@ fn run_webhooks_command(args: WebhooksArgs) -> anyhow::Result<()> {
             println!("webhook '{id}' takes calls again");
         }
         WebhooksCommand::Remove { id } => {
-            update_config(&config_path, required, |config| {
+            update_config(&config_path, false, |config| {
                 let i = position(config, &id)?;
                 config.webhooks.remove(i);
                 Ok(())
