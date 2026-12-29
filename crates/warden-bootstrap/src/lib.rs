@@ -2940,33 +2940,37 @@ oauth = true
         std::fs::remove_file(&path).ok();
     }
 
-    /// P241: a type error's message can quote the value it got; the reply keeps only where the parser stopped.
+    /// P241: a type error's message can quote the value it got; the reply keeps only where the parser stopped. The value
+    /// looks like a missing-field message, so a `contains` in place of the `starts_with` would let it through.
     #[test]
     fn a_wrong_type_error_does_not_quote_the_secret_it_got() {
         const SECRET: &str = "ghp_p241_wrong_type_secret_0123456789";
         let path = temp_toml_path("wrong-type-secret");
-        std::fs::write(&path, format!("enable_shell = \"{SECRET}\"\n")).unwrap();
+        std::fs::write(&path, format!("enable_shell = \"missing field `x` {SECRET}\"\n")).unwrap();
 
         let err = load_config_from_path(&path, false).unwrap_err();
         let text = format!("{err:#}");
         assert!(text.contains("failed to parse config file"), "error was: {text}");
         assert!(text.contains("TOML parse error at line 1"), "keeps where it stopped: {text}");
         assert!(!text.contains(SECRET), "the error quotes the value: {text}");
+        assert!(!text.contains("missing field"), "a value that reads like one is not taken for a field name: {text}");
 
         std::fs::remove_file(&path).ok();
     }
 
-    /// P241: a missing field is not a syntax error; its name is static and stays.
+    /// P241: a missing field is not a syntax error; its name is static and stays, with no neighbor value from the table.
     #[test]
     fn a_missing_field_names_the_field_without_calling_it_a_parse_error() {
+        const SECRET: &str = "ghp_p241_missing_field_neighbor_0123456789";
         let path = temp_toml_path("missing-field");
-        std::fs::write(&path, "[git_sync]\nremote_url = \"https://gitea.example.com/user/vault.git\"\n").unwrap();
+        std::fs::write(&path, format!("[git_sync]\ntoken = \"{SECRET}\"\n")).unwrap();
 
         let err = load_config_from_path(&path, false).unwrap_err();
         let text = format!("{err:#}");
         assert!(text.contains("failed to parse config file"), "error was: {text}");
-        assert!(text.contains("missing field `token`"), "names the field: {text}");
+        assert!(text.contains("missing field `remote_url`"), "names the field: {text}");
         assert!(!text.contains("TOML parse error"), "a valid TOML file is not called a parse error: {text}");
+        assert!(!text.contains(SECRET), "the neighbor's value stays out: {text}");
 
         std::fs::remove_file(&path).ok();
     }
