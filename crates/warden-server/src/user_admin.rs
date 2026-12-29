@@ -297,6 +297,13 @@ pub async fn handle_regenerate_recovery_code(settings: Option<&dyn SettingsHost>
     }
 }
 
+/// Writes the TruthID link into the config file (P84 slice 5).
+fn redeem_invite_into(config_path: &Path, code: &str, link: TruthIdLink) -> anyhow::Result<()> {
+    let mut config = load_config_from_path(config_path, false)?;
+    redeem_invite(&mut config, code, link, unix_now())?;
+    save_config(config_path, &config)
+}
+
 /// Answers `RedeemInvite` (P84 slice 5): the member, already signed in, links the TruthID `username`
 /// with the owner's invite `code`, which has to be theirs. The registry on Base is asked first, with
 /// no lock held, since that's a network call; then the invite is checked and used under the lock.
@@ -316,10 +323,8 @@ pub async fn handle_redeem_invite(settings: Option<&dyn SettingsHost>, lock: &to
             .await?
             .ok_or_else(|| anyhow::anyhow!("there's no TruthID named '{username}'"))?;
         let _serialized = lock.lock().await;
-        let mut config = load_config_from_path(&config_path, false)?;
         let link = TruthIdLink { username: identity.username.clone(), identity_id: identity.id, linked_at: unix_now() };
-        redeem_invite(&mut config, code, link, unix_now())?;
-        save_config(&config_path, &config)?;
+        redeem_invite_into(&config_path, code, link)?;
         Ok(identity.username)
     }
     .await;
@@ -490,5 +495,235 @@ pub async fn handle_space_change(
     match result.and_then(|()| space_list(settings, None, request_id)) {
         Ok(reply) => reply,
         Err(err) => user_error(request_id, format!("{err:#}"), false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use async_trait::async_trait;
+    use warden_bootstrap::users::{add_user, change_password, create_invite, verify_password};
+    use warden_bootstrap::{save_config, save_config_locked, ConfigLock, FileConfig};
+    use warden_core::orchestrator::Orchestrator;
+
+    use super::*;
+
+    const KEY: &str = "pairing-key-0123456789";
+
+    struct TestHost {
+        path: PathBuf,
+    }
+
+    #[async_trait]
+    impl SettingsHost for TestHost {
+        fn config_path(&self) -> PathBuf {
+            self.path.clone()
+        }
+
+        async fn build(&self) -> anyhow::Result<Orchestrator> {
+            anyhow::bail!("not used")
+        }
+    }
+
+    fn setup(name: &str, config: &FileConfig) -> (PathBuf, PathBuf) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "warden-user-admin-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        save_config(&path, config).unwrap();
+        (dir, path)
+    }
+
+    fn member_config(id: &str, password: &str) -> FileConfig {
+        let mut config = FileConfig::default();
+        add_user(&mut config, id, "A Member", password).unwrap();
+        config
+    }
+
+    fn keyed_config(id: &str, password: &str) -> FileConfig {
+        let mut config = member_config(id, "provisional-1");
+        change_password(&mut config, id, "provisional-1", password, None).unwrap();
+        config
+    }
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
+
+    #[tokio::test]
+    async fn a_member_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("user-change", &FileConfig::default());
+        let host = TestHost { path: path.clone() };
+        let pairing = PairingStore::new(dir.join("devices.json"));
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_user_change(Some(&host), &pairing, None, &lock, KEY, 1, KEY, None, UserChange::Create { id: "ana".into(), name: "Ana".into() }).await;
+        assert!(matches!(reply, ServerMessage::UserList { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
+        assert!(config.users.iter().any(|u| u.id == "ana"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_space_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("space-change", &FileConfig::default());
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let space = SpaceDto { id: "casa".into(), folder: "casa".into(), readers: Vec::new(), writers: Vec::new() };
+        let reply = handle_space_change(Some(&host), &lock, KEY, 1, KEY, SpaceChange::Save { original_id: None, space }).await;
+        assert!(matches!(reply, ServerMessage::SpaceList { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        assert!(config.spaces.iter().any(|s| s.id == "casa"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_learning_choice_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("learning", &member_config("ana", "member-pass-123"));
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_set_learning(Some(&host), &lock, "ana", 1, false).await;
+        assert!(matches!(reply, ServerMessage::LearningSet { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        assert!(config.users.iter().find(|u| u.id == "ana").unwrap().learning_opt_out);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn acking_recovery_notices_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("ack", &member_config("ana", "member-pass-123"));
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_ack_recovery_notices(Some(&host), &lock, "ana", 1).await;
+        assert!(matches!(reply, ServerMessage::RecoveryNoticesAcked { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        assert!(config.users.iter().any(|u| u.id == "ana"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_recovery_policy_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("policy", &FileConfig::default());
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_set_recovery_policy(Some(&host), &lock, KEY, 1, KEY, "private", false).await;
+        assert!(matches!(reply, ServerMessage::RecoveryPolicy { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        assert_eq!(config.recovery_policy, RecoveryPolicy::Private);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_password_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("password", &member_config("ana", "provisional-1"));
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_change_password(Some(&host), &lock, None, "ana", 1, "provisional-1", "member-pass-123", None, false).await;
+        assert!(matches!(reply, ServerMessage::PasswordChanged { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        let ana = config.users.iter().find(|u| u.id == "ana").unwrap();
+        assert!(verify_password(&ana.password_hash, "member-pass-123"));
+        assert!(!ana.must_change_password);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_new_recovery_code_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("regenerate", &keyed_config("ana", "member-pass-123"));
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_regenerate_recovery_code(Some(&host), &lock, "ana", 1, "member-pass-123").await;
+        assert!(matches!(reply, ServerMessage::RecoveryCode { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        assert!(config.users.iter().find(|u| u.id == "ana").unwrap().key.is_some());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn accepting_the_recovery_policy_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("accept", &keyed_config("ana", "member-pass-123"));
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_accept_recovery_policy(Some(&host), &lock, "ana", 1, "member-pass-123", true).await;
+        assert!(matches!(reply, ServerMessage::RecoveryPolicyAccepted { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn opening_a_member_key_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let mut config = member_config("ana", "member-pass-123");
+        config.users[0].must_change_password = false;
+        let (dir, path) = setup("open-key", &config);
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let users_dir = dir.join("users");
+        let conversations_root = dir.join("conversations");
+        let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
+        let code = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", true).await.unwrap();
+        assert!(code.is_some(), "a new recovery code came with the new key");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        assert!(config.users.iter().find(|u| u.id == "ana").unwrap().key.is_some());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn redeeming_an_invite_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let mut config = member_config("ana", "member-pass-123");
+        let code = create_invite(&mut config, "ana", unix_now()).unwrap();
+        let (dir, path) = setup("redeem", &config);
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let link = TruthIdLink { username: "ana".into(), identity_id: 7, linked_at: unix_now() };
+        redeem_invite_into(&path, &code, link).unwrap();
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        let ana = config.users.iter().find(|u| u.id == "ana").unwrap();
+        assert!(ana.truthid.is_some());
+        assert!(ana.invite.is_none());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -404,7 +404,22 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::AgentConfig;
+    use crate::{save_config, save_config_locked, AgentConfig, ConfigLock};
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
 
     fn temp_dir() -> PathBuf {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -608,6 +623,20 @@ mod tests {
         let tool = ManageTasksTool::new(&path).with_approval_timeout(Duration::from_millis(50)).with_approver(Arc::new(NeverAnswers)).unwrap();
         assert!(tool.call(create("news", "reader")).await.is_err());
         assert!(tasks_on_disk(&path).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_task_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let dir = temp_dir();
+        let path = write_config(&dir, vec![agent("reader", None)]);
+        let (tool, _) = tool_with(&dir, &path, true, None);
+        let ready = another_writer_changes(&path, |config| config.agents.push(agent("other", None)));
+        ready.recv().unwrap();
+        tool.call(create("news", "reader")).await.unwrap();
+        let config = load_config_from_path(&path, true).unwrap();
+        assert!(config.agents.iter().any(|a| a.id == "other"), "the other writer's agent stays");
+        assert!(config.tasks.iter().any(|t| t.id == "news"));
         std::fs::remove_dir_all(&dir).ok();
     }
 }
