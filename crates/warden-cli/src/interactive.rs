@@ -3507,6 +3507,23 @@ fn non_empty(text: String) -> Option<String> {
     }
 }
 
+/// Saves a change to `session.config_path` (P236 skeleton: reads before the lock is taken).
+#[allow(dead_code)]
+async fn save_config_change<T>(session: &CliSession, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    let path = session.config_path.as_deref().ok_or_else(|| anyhow::anyhow!(tr!("config.no_path")))?;
+    let mut config = load_config_from_path(path, false)?;
+    let result = change(&mut config)?;
+    save_config(path, &config)?;
+    Ok(result)
+}
+
+#[allow(dead_code)]
+async fn save_config_change_and_reload<T>(session: &mut CliSession, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    let result = save_config_change(session, change).await?;
+    session.reload_requested = true;
+    Ok(result)
+}
+
 /// Saves `config` to `session.config_path`, surfacing "no config path available" (only possible
 /// if `dirs::config_dir()` itself returned `None` — no `$HOME`/`$XDG_CONFIG_HOME`) as the same
 /// kind of error card every other failure in a wizard gets, via `?` bubbling out of the caller.
@@ -5161,6 +5178,44 @@ mod tests {
         assert!(orchestrator.tools().iter().any(|t| t.spec().name == "new_tool"));
         assert!(reload_if_requested(&mut session, &mut orchestrator, &rebuild).await.is_none());
         assert_eq!(rebuilds.get(), 1, "asking is not sticky");
+    }
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        use warden_bootstrap::{save_config_locked, ConfigLock};
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
+
+    #[tokio::test]
+    async fn a_config_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let dir = history_dir("config-change-lock");
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        let orchestrator = orchestrator_with_tool("old_tool");
+        let mut session = idle_session(&orchestrator);
+        session.config_path = Some(path.clone());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        save_config_change(&session, |config| {
+            config.limits = Some(Vec::new());
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let loaded = load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.enable_shell, Some(true), "the other writer's change stays");
+        assert!(loaded.limits.as_ref().is_some_and(Vec::is_empty));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[tokio::test]
