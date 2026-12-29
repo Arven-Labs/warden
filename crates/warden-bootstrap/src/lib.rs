@@ -1873,7 +1873,7 @@ pub fn load_config(explicit_path: Option<&str>) -> anyhow::Result<FileConfig> {
 pub(crate) fn safe_toml_error(err: toml::de::Error) -> anyhow::Error {
     let message = err.message();
     if message.starts_with("missing field `") {
-        return anyhow::anyhow!("{message}");
+        return anyhow::anyhow!("{err}");
     }
     let text = err.to_string();
     let first = text.lines().next().unwrap_or_default();
