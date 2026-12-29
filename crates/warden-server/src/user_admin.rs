@@ -246,7 +246,7 @@ fn open_key_at_sign_in(config_path: &Path, id: &str, password: &str, can_show_co
             // if `still_opened_key` finds it still opens the file as it is when read (P236).
             let Some(key) = still_opened_key(config_path, id, password)? else { return Ok(None) };
             tracing::warn!(member = %id, "couldn't take the settings lock at sign-in; opening the vault with the saved key and applying the recovery policy next time: {err:#}");
-            return Ok(Some((key, None)));
+            return Ok(Some((key, opened.new_code)));
         }
         Err(err) => return Err(err),
     };
