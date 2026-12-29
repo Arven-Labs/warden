@@ -2065,6 +2065,17 @@ fn validate_limit_target(scope: LimitScope, target: &str, known_agents: &[String
     }
 }
 
+/// Checks that an agent-scoped limit still names an agent in `config` (P236): the prompt checked the agent list it read before, so
+/// the change is checked again against the file the lock gives us.
+fn ensure_limit_target_exists(config: &FileConfig, limit: &LimitConfig) -> anyhow::Result<()> {
+    if let (LimitScope::Agent, Some(target)) = (limit.scope, limit.target.as_deref()) {
+        if !config.agents.iter().any(|a| a.id == target) {
+            anyhow::bail!(tr!("target.agent_missing", id = target));
+        }
+    }
+    Ok(())
+}
+
 /// The effective `[[limits]]` list a wizard edit should start from: the file's own list when it
 /// has one, or the built-in safety net materialized into real entries when it's `None` — so
 /// `/limits add`/`edit` on a config that never customized limits never silently drops the default
@@ -2199,6 +2210,13 @@ async fn wizard_limits_add(terminal: &mut CliTerminal, session: &mut CliSession)
     let materialized = save_config_change_and_reload(session, |config| {
         let materialized = config.limits.is_none();
         let mut limits = effective_limit_configs(config);
+        if limits.iter().any(|l| l.id == limit.id) {
+            anyhow::bail!(tr!("limit_prompt.id_taken", id = limit.id));
+        }
+        ensure_limit_target_exists(config, &limit)?;
+        if let Err(err) = limit.to_limit() {
+            anyhow::bail!("{err:#}");
+        }
         limits.push(limit);
         config.limits = Some(limits);
         Ok(materialized)
@@ -2229,7 +2247,38 @@ async fn wizard_limits_edit(terminal: &mut CliTerminal, session: &mut CliSession
         let Some(index) = limits.iter().position(|l| l.id == target_id) else {
             anyhow::bail!(tr!("limits.not_found", id = target_id));
         };
-        limits[index] = updated;
+        if updated.id != target_id && limits.iter().any(|l| l.id == updated.id) {
+            anyhow::bail!(tr!("limit_prompt.id_taken", id = updated.id));
+        }
+        let fresh = &mut limits[index];
+        if updated.id != current.id {
+            fresh.id = updated.id.clone();
+        }
+        if updated.scope != current.scope {
+            fresh.scope = updated.scope;
+        }
+        if updated.target != current.target {
+            fresh.target = updated.target.clone();
+        }
+        if updated.window_hours != current.window_hours {
+            fresh.window_hours = updated.window_hours;
+        }
+        if updated.max_tokens != current.max_tokens {
+            fresh.max_tokens = updated.max_tokens;
+        }
+        if updated.max_cost_usd != current.max_cost_usd {
+            fresh.max_cost_usd = updated.max_cost_usd;
+        }
+        if updated.warn_at != current.warn_at {
+            fresh.warn_at = updated.warn_at;
+        }
+        if updated.extend_step != current.extend_step {
+            fresh.extend_step = updated.extend_step;
+        }
+        ensure_limit_target_exists(config, &limits[index])?;
+        if let Err(err) = limits[index].to_limit() {
+            anyhow::bail!("{err:#}");
+        }
         config.limits = Some(limits);
         Ok(materialized)
     })
@@ -2386,7 +2435,16 @@ async fn wizard_prices_edit(terminal: &mut CliTerminal, session: &mut CliSession
         if updated.model != target_model && config.prices.iter().any(|p| p.model == updated.model) {
             anyhow::bail!(tr!("price_prompt.model_taken", model = updated.model));
         }
-        config.prices[index] = updated;
+        let fresh = &mut config.prices[index];
+        if updated.model != current.model {
+            fresh.model = updated.model.clone();
+        }
+        if updated.input_per_mtok != current.input_per_mtok {
+            fresh.input_per_mtok = updated.input_per_mtok;
+        }
+        if updated.output_per_mtok != current.output_per_mtok {
+            fresh.output_per_mtok = updated.output_per_mtok;
+        }
         Ok(())
     })
     .await?;
@@ -2558,9 +2616,27 @@ async fn wizard_models_edit(terminal: &mut CliTerminal, session: &mut CliSession
         let Some(index) = config.providers.iter().position(|p| p.id == old_id) else {
             anyhow::bail!(tr!("models.not_found", id = old_id));
         };
-        // A node's model (P93) isn't set up from this wizard; editing one keeps its node.
-        let node = config.providers[index].node.clone();
-        config.providers[index] = ProviderConfig { node, ..updated };
+        if new_id != old_id && config.providers.iter().any(|p| p.id == new_id) {
+            anyhow::bail!(tr!("models.id_taken", id = new_id));
+        }
+        // Only the field the person changed is applied to the provider as it is now; a node (P93) or another field changed
+        // meanwhile stays.
+        let fresh = &mut config.providers[index];
+        if updated.id != current.id {
+            fresh.id = updated.id.clone();
+        }
+        if updated.kind != current.kind {
+            fresh.kind = updated.kind;
+        }
+        if updated.api_key != current.api_key {
+            fresh.api_key = updated.api_key.clone();
+        }
+        if updated.base_url != current.base_url {
+            fresh.base_url = updated.base_url.clone();
+        }
+        if updated.model != current.model {
+            fresh.model = updated.model.clone();
+        }
         if new_id != old_id {
             rename_provider_cascade(config, &old_id, &new_id);
         }
@@ -2904,6 +2980,22 @@ fn delegation_model_ids(config: &FileConfig) -> Vec<String> {
     config.providers.iter().map(|p| p.id.clone()).chain(config.combos.iter().map(|c| c.id.clone())).chain(config.model_policies.iter().map(|p| p.id.clone())).collect()
 }
 
+/// Checks the references an agent carries (its default provider and the models it may delegate with) against `config` (P236): the
+/// prompts checked the list they read before, so the change is checked again against the file the lock gives us.
+fn ensure_agent_references(config: &FileConfig, agent: &AgentConfig) -> anyhow::Result<()> {
+    if let Some(provider_id) = agent.provider_id.as_deref() {
+        if !config.providers.iter().any(|p| p.id == provider_id) {
+            anyhow::bail!(tr!("agents.provider_missing", id = provider_id));
+        }
+    }
+    let known = delegation_model_ids(config);
+    if let Some(missing) = agent.delegation_models.iter().find(|m| !known.iter().any(|k| k == *m)) {
+        let available = if known.is_empty() { tr!("agents.none_registered") } else { known.join(", ") };
+        anyhow::bail!(tr!("agents.model_missing", id = missing, available = available));
+    }
+    Ok(())
+}
+
 async fn prompt_agent_flag(terminal: &mut CliTerminal, title: &str, initial: bool) -> anyhow::Result<Option<bool>> {
     let initial_text = if initial { tr!("common.yes_letter") } else { "n".to_string() };
     loop {
@@ -3001,6 +3093,7 @@ async fn wizard_agents_create(terminal: &mut CliTerminal, session: &mut CliSessi
         if config.agents.iter().any(|a| a.id == id_for_closure) {
             anyhow::bail!(tr!("agents.id_taken", id = id_for_closure));
         }
+        ensure_agent_references(config, &agent)?;
         config.agents.push(agent);
         if let Err(message) = warden_bootstrap::org::check_hierarchy(&config.agents) {
             anyhow::bail!(message);
@@ -3090,7 +3183,7 @@ async fn wizard_agents_edit(terminal: &mut CliTerminal, session: &mut CliSession
         role,
         reports_to,
         owner: None,
-        shared_with: current.shared_with.clone(),
+        shared_with: Vec::new(),
         delegation_models,
         can_start_tasks,
         can_create_workers,
@@ -3098,17 +3191,74 @@ async fn wizard_agents_edit(terminal: &mut CliTerminal, session: &mut CliSession
         can_choose_models,
     };
     let target = target_id.clone();
-    let old_id_for_closure = old_id.clone();
     let new_id_for_closure = new_id.clone();
     save_config_change(session, move |config| {
         let Some(index) = config.agents.iter().position(|a| a.id == target && a.owner.is_none()) else {
             anyhow::bail!(tr!("agents.not_found", id = target));
         };
-        let mut updated_agent = updated_agent;
-        updated_agent.shared_with = config.agents[index].shared_with.clone();
-        config.agents[index] = updated_agent;
+        if updated_agent.id != current.id && config.agents.iter().any(|a| a.id == updated_agent.id) {
+            anyhow::bail!(tr!("agents.id_taken", id = updated_agent.id));
+        }
+        // Only the fields the person changed are applied to the agent as it is now; another writer's change to the same entry
+        // or to its shares stays.
+        let fresh = &mut config.agents[index];
+        if updated_agent.id != current.id {
+            fresh.id = updated_agent.id.clone();
+        }
+        if updated_agent.persona != current.persona {
+            fresh.persona = updated_agent.persona.clone();
+        }
+        if updated_agent.provider_id != current.provider_id {
+            fresh.provider_id = updated_agent.provider_id.clone();
+        }
+        if updated_agent.can_delegate_to_agents != current.can_delegate_to_agents {
+            fresh.can_delegate_to_agents = updated_agent.can_delegate_to_agents;
+        }
+        if updated_agent.can_manage_agents != current.can_manage_agents {
+            fresh.can_manage_agents = updated_agent.can_manage_agents;
+        }
+        if updated_agent.can_message_agents != current.can_message_agents {
+            fresh.can_message_agents = updated_agent.can_message_agents;
+        }
+        if updated_agent.can_manage_tasks != current.can_manage_tasks {
+            fresh.can_manage_tasks = updated_agent.can_manage_tasks;
+        }
+        if updated_agent.allowed_tools != current.allowed_tools {
+            fresh.allowed_tools = updated_agent.allowed_tools.clone();
+        }
+        if updated_agent.autonomy != current.autonomy {
+            fresh.autonomy = updated_agent.autonomy;
+        }
+        if updated_agent.approval_required != current.approval_required {
+            fresh.approval_required = updated_agent.approval_required.clone();
+        }
+        if updated_agent.role != current.role {
+            fresh.role = updated_agent.role.clone();
+        }
+        if updated_agent.reports_to != current.reports_to {
+            fresh.reports_to = updated_agent.reports_to.clone();
+        }
+        if updated_agent.delegation_models != current.delegation_models {
+            fresh.delegation_models = updated_agent.delegation_models.clone();
+        }
+        if updated_agent.can_start_tasks != current.can_start_tasks {
+            fresh.can_start_tasks = updated_agent.can_start_tasks;
+        }
+        if updated_agent.can_create_workers != current.can_create_workers {
+            fresh.can_create_workers = updated_agent.can_create_workers;
+        }
+        if updated_agent.can_message_user != current.can_message_user {
+            fresh.can_message_user = updated_agent.can_message_user;
+        }
+        if updated_agent.can_choose_models != current.can_choose_models {
+            fresh.can_choose_models = updated_agent.can_choose_models;
+        }
+        let merged = config.agents[index].clone();
+        ensure_agent_references(config, &merged)?;
         // Whoever reported to it under the old name reports to it under the new one.
-        warden_bootstrap::org::rename_in_reports(&mut config.agents, &old_id_for_closure, &new_id_for_closure);
+        if new_id_for_closure != current.id {
+            warden_bootstrap::org::rename_in_reports(&mut config.agents, &current.id, &new_id_for_closure);
+        }
         if let Err(message) = warden_bootstrap::org::check_hierarchy(&config.agents) {
             anyhow::bail!(message);
         }
@@ -3278,6 +3428,9 @@ async fn wizard_ssh_add(terminal: &mut CliTerminal, session: &mut CliSession) ->
         if config.ssh_hosts.iter().any(|h| h.id == host_for_closure.id) {
             anyhow::bail!(tr!("ssh_prompt.id_invalid"));
         }
+        if let Some(unknown) = host_for_closure.agents.iter().find(|a| !config.agents.iter().any(|known| known.id == **a)) {
+            anyhow::bail!(tr!("target.agent_missing", id = unknown));
+        }
         config.ssh_hosts.push(host_for_closure);
         Ok(())
     })
@@ -3294,15 +3447,51 @@ async fn wizard_ssh_edit(terminal: &mut CliTerminal, session: &mut CliSession, t
         return ssh_cancelled(terminal, "cancelled.edit");
     };
     let id = host.id.clone();
-    let host_for_closure = host;
+    let updated_host = host;
     save_config_change_and_reload(session, move |config| {
         let Some(index) = config.ssh_hosts.iter().position(|h| h.id == target_id) else {
             anyhow::bail!(tr!("ssh.not_found", id = target_id));
         };
-        if host_for_closure.id != target_id && config.ssh_hosts.iter().any(|h| h.id == host_for_closure.id) {
+        if updated_host.id != target_id && config.ssh_hosts.iter().any(|h| h.id == updated_host.id) {
             anyhow::bail!(tr!("ssh_prompt.id_invalid"));
         }
-        config.ssh_hosts[index] = host_for_closure;
+        if updated_host.agents != current.agents {
+            if let Some(unknown) = updated_host.agents.iter().find(|a| !config.agents.iter().any(|known| known.id == **a)) {
+                anyhow::bail!(tr!("target.agent_missing", id = unknown));
+            }
+        }
+        // Only the fields the person changed are applied to the host as it is now; another writer's change to the same entry
+        // stays.
+        let fresh = &mut config.ssh_hosts[index];
+        if updated_host.id != current.id {
+            fresh.id = updated_host.id.clone();
+        }
+        if updated_host.host != current.host {
+            fresh.host = updated_host.host.clone();
+        }
+        if updated_host.user != current.user {
+            fresh.user = updated_host.user.clone();
+        }
+        if updated_host.port != current.port {
+            fresh.port = updated_host.port;
+        }
+        if updated_host.identity_file != current.identity_file {
+            fresh.identity_file = updated_host.identity_file.clone();
+        }
+        if updated_host.enabled != current.enabled {
+            fresh.enabled = updated_host.enabled;
+        }
+        if updated_host.agents != current.agents {
+            fresh.agents = updated_host.agents.clone();
+        }
+        if updated_host.require_approval != current.require_approval {
+            fresh.require_approval = updated_host.require_approval;
+        }
+        let merged = config.ssh_hosts[index].clone();
+        if let Err(err) = merged.to_host().validate() {
+            anyhow::bail!("{err:#}");
+        }
+        config.ssh_hosts[index] = merged;
         Ok(())
     })
     .await?;
@@ -5062,11 +5251,11 @@ where
             ParseOutcome::NotACommand => {}
             ParseOutcome::Recognized(Command::Exit) => break,
             ParseOutcome::Recognized(command) => {
-                // A wizard/list command's own validation failures (unknown id, blank field, ...)
-                // already return `Ok(())` after rendering their own error card — this only
-                // catches a lower-level failure (config file unreadable, no config path at all)
-                // that bubbled up via `?`, rendering it the same way `run_turn`'s own `Err` arm
-                // does below, instead of ending the whole session over a recoverable mistake.
+                // A wizard/list command's validation failures (unknown id, blank field, ...) either
+                // return `Ok(())` after rendering their own error card or bubble up as `Err` (an
+                // entry that is gone or a clash found when the change is applied under the lock);
+                // this renders them the same way `run_turn`'s own `Err` arm does below, instead of
+                // ending the whole session over a recoverable mistake.
                 if let Err(err) = handle_command(command, &mut terminal, &mut session).await {
                     render_message_card(&mut terminal, &tr!("common.error"), error_style(), vec![(format!("{err:#}"), Style::default())])?;
                 }
