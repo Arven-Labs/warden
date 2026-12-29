@@ -2193,8 +2193,41 @@ async fn a_member_saving_her_own_agent_keeps_what_another_writer_wrote_while_it_
     assert!(agent_ids(&reply(&mut ana).await).contains(&("cook".to_string(), Some("ana".to_string()))));
     let config = load_config_from_path(&config_path, true).unwrap();
     assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
+    std::fs::remove_dir_all(&hub.dir).ok();
+}
 
-    // Deleting her own agent takes the same path under the lock.
+/// P236: a member's own agent delete also reads the config with the settings lock held.
+#[tokio::test]
+async fn a_member_deleting_her_own_agent_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+    use warden_bootstrap::{load_config_from_path, save_config_locked, ConfigLock};
+
+    let hub = spin_up().await;
+    let config_path = hub.dir.join("config.toml");
+    let mut ana = ana_ready(&hub).await;
+    let own = warden_server_protocol::protocol::AgentSettingsDto {
+        original_id: None,
+        id: "cook".into(),
+        persona: "You cook.".into(),
+        provider_id: String::new(),
+        can_delegate_to_agents: false,
+        can_manage_agents: false,
+        can_message_agents: false,
+        can_manage_tasks: false,
+        allowed_tools: None,
+        autonomy: 4,
+        approval_required: Vec::new(),
+        role: None,
+        reports_to: None,
+        shared_with: Vec::new(),
+        owner: None,
+        delegation_models: Vec::new(),
+        can_start_tasks: true,
+        can_create_workers: true,
+        can_message_user: true,
+        can_choose_models: true,
+    };
+    ana.send(&ClientMessage::SaveOwnAgent { request_id: 4, original_id: None, agent: own }).await.unwrap();
+    assert!(agent_ids(&reply(&mut ana).await).iter().any(|(id, _)| id == "cook"));
     let other = config_path.clone();
     let (ready, is_ready) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -2202,13 +2235,13 @@ async fn a_member_saving_her_own_agent_keeps_what_another_writer_wrote_while_it_
         ready.send(()).unwrap();
         std::thread::sleep(Duration::from_millis(1500));
         let mut config = load_config_from_path(&other, false).unwrap();
-        config.enable_shell = Some(false);
+        config.enable_shell = Some(true);
         save_config_locked(&lock, &config).unwrap();
     });
     is_ready.recv().unwrap();
-    ana.send(&ClientMessage::DeleteOwnAgent { request_id: 6, id: "cook".into() }).await.unwrap();
+    ana.send(&ClientMessage::DeleteOwnAgent { request_id: 5, id: "cook".into() }).await.unwrap();
     assert!(!agent_ids(&reply(&mut ana).await).iter().any(|(id, _)| id == "cook"));
     let config = load_config_from_path(&config_path, true).unwrap();
-    assert_eq!(config.enable_shell, Some(false), "the other writer's change stays");
+    assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
     std::fs::remove_dir_all(&hub.dir).ok();
 }
