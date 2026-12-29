@@ -19,6 +19,19 @@
 
 ---
 
+### 2026-12-29 — P241: o erro de TOML não devolve a linha do arquivo com segredo (warden#1112, este PR)
+
+- **Pedido**: o dono seguiu a recomendação do P241, começando pelo teste que reproduz o vazamento. Plano sem auditor/arquiteto antes (mudança pequena).
+- **O que mudou**: `crates/warden-bootstrap/src/lib.rs` (`safe_toml_error`, usado em `load_config_from_path`) e `secrets.rs::read_secrets`: o erro do `toml` perde a linha-fonte e a descrição do serde; mantém `TOML parse error at line N, column M` (erros com span), `missing field` com o nome estático (sem localização) ou `TOML parse error` genérico; `config_file.rs::render_config` não carrega o `TomlError` no reparse do serializado.
+- **Rodada vermelha**: `7a98a101`, os 3 testes novos de `org_access.rs` caíram com a linha secreta na resposta (`token = "ghp_..."`, `api_key = "sk-..."`). `1649afbd`: vermelho intermediário só no teste novo de `missing field` (o `toml_edit` dá span à tabela e o Display começava em `TOML parse error at line 1, column 1`); `6ba96d8c`: clippy parou antes dos testes (faltou `Debug` no `Boom` do teste). **Verde**: `df5743ec`. As asserções de linha/coluna entraram depois da rodada vermelha; o teste de tipo errado com segredo e o de erro sem local passaram de primeira (prova nas mutações).
+- **Revisões**: `security-auditor` e `adversarial-reviewer` no diff (`53abbead`) e no delta (`dd178e97`), sem achado crítico nem importante; achados aplicados: `missing field` nomeado (I1), testes de tipo errado/missing field/premissa/rebuild/edit+secrets, `render_config` sem `TomlError`. O commit `df5743ec` (só teste) veio depois da releitura do delta.
+- **Mutações** (#1114 a #1124, base `df5743ec`, fechadas): 11 de 11 derrubaram exatamente os testes previstos, pelos nomes: m01 (sem `map_err` no config) os 4 (2 unitários + 2 de servidor); m02 (sem `map_err` nos segredos) o de secrets; m03 (prefixo de `missing field` errado) o de missing field; m04 (`starts_with` → `contains`) o de tipo errado; m05 (ordem do missing field) o de missing field; m06 (cabeçalho + `err.message()`) o de tipo errado; m07 (Display inteiro no cabeçalho) os 4 (unitário de tipo errado + 3 de servidor); m08 (sem a guarda do cabeçalho) o de erro sem local; m09 (fallback com `{text}`) o de erro sem local; m10 (`missing field` com `{err}`) o de missing field; m11 (frase do cabeçalho trocada) os 4. Não publicado: voltar o `context` do `render_config` (caminho inalcançável sem bug do serializador).
+- **Ficou**: os limites no P241 (metadados de caminho/linha ainda vão ao membro sem acesso; perda da descrição para quem edita local; `member_backup`/`catalog` fora do P241; dependência do texto em inglês do serde; sem teste do reparse).
+- **Não verificado**: Windows, macOS, hub real, telas de desktop/mobile/CLI, `toml` além do 0.8.2 do lockfile.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-28 (5) — P236, 2ª parte, fatia a: a tela do hub não grava por cima de mudança alheia (warden#1101)
 
 - **Decisões do dono**: recusa `the settings changed while this was being saved — nothing was saved, reload and try again`; rollback que não desfaz `the settings were changed again before the refused ones could be undone: check config.toml and its secrets file before restarting the hub`. Depois do `merge-gate` barrar o "are still" (o hub não olhou o disco), o texto do 1º PR passou a `the refused settings may still be in config.toml and its secrets file: check them before restarting the hub`; esse ajuste não tem rodada vermelha.
