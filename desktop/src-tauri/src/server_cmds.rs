@@ -287,12 +287,15 @@ pub async fn start_embedded_server(state: State<'_, AppState>) -> Result<Embedde
     Ok(status)
 }
 
-/// Marks the embedded hub as on at `path` (P236), with the config it actually started with (`server_config`): the file's hub
-/// fields must describe the hub that is running, so a change another writer made to other fields while this started stays, and a
-/// change to the hub's own fields is replaced by what the running hub uses.
+/// Marks the embedded hub as on at `path` (P236): flips only `enabled` on the file as it is when the lock is ours, so another
+/// writer's change to the hub's fields (a rotated `auth_key`, a new port) stays for the next start — the running hub uses the
+/// `server_config` it started with. When there is no block yet, it is created from `server_config` with `enabled = true`.
 fn mark_embedded_server_running(path: &std::path::Path, server_config: &EmbeddedServerConfig) -> Result<(), String> {
     warden_bootstrap::update_config(path, false, |config| {
-        config.embedded_server = Some(EmbeddedServerConfig { enabled: true, ..server_config.clone() });
+        match config.embedded_server.as_mut() {
+            Some(current) => current.enabled = true,
+            None => config.embedded_server = Some(EmbeddedServerConfig { enabled: true, ..server_config.clone() }),
+        }
         Ok(())
     })
     .map_err(|e| format!("{e:#}"))
@@ -309,8 +312,11 @@ pub fn stop_embedded_server(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 /// Marks the embedded hub as off at `path` (P236), under the settings lock: a change another writer made while this stopped
-/// stays, and a file without `[embedded_server]` gets none.
+/// stays, and a file without `[embedded_server]` gets none. A missing config file is not created.
 fn mark_embedded_server_stopped(path: &std::path::Path) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
     warden_bootstrap::update_config(path, false, |config| {
         if let Some(current) = config.embedded_server.as_mut() {
             current.enabled = false;
@@ -728,10 +734,13 @@ mod tests {
         let key = "k".repeat(64);
         let seed = EmbeddedServerConfig::new(8080, &key);
         let path = temp_config("running-lock", &warden_bootstrap::FileConfig { embedded_server: Some(seed.clone()), ..Default::default() });
-        let ready = another_writer_changes(&path, |config| {
+        let rotated = "n".repeat(64);
+        let rotated_for_writer = rotated.clone();
+        let ready = another_writer_changes(&path, move |config| {
             config.topup_url = Some("https://example.com/credits".into());
             if let Some(current) = config.embedded_server.as_mut() {
                 current.port = 9090;
+                current.auth_key = rotated_for_writer;
             }
         });
         ready.recv().unwrap();
@@ -739,7 +748,7 @@ mod tests {
         let loaded = warden_bootstrap::load_config_from_path(&path, true).unwrap();
         assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
         let embedded = loaded.embedded_server.unwrap();
-        assert_eq!((embedded.enabled, embedded.port), (true, 8080), "the hub's fields describe the hub that is running");
+        assert_eq!((embedded.enabled, embedded.port, embedded.auth_key), (true, 9090, rotated), "the hub's fields keep the other writer's rotation for the next start");
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
@@ -766,6 +775,17 @@ mod tests {
         assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"));
         assert!(loaded.embedded_server.is_none());
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn stopping_without_a_config_file_creates_none() {
+        let dir = std::env::temp_dir().join(format!("warden-server-cmds-stopped-absent-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        mark_embedded_server_stopped(&path).unwrap();
+        assert!(!path.exists(), "no config.toml is created");
+        assert!(!path.with_extension("lock").exists(), "and no config.lock");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

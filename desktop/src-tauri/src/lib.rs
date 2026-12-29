@@ -630,8 +630,8 @@ struct SettingsSnapshot {
     limits_disabled_by_env: bool,
     /// What each model charges per million tokens — nothing is built in.
     prices: Vec<PriceSettingsDto>,
-    /// The config file's version (P78), sent back on save: the hub's web settings write the same
-    /// file, and a save over a change made there must be refused, not silently undo it.
+    /// The settings files' version (config.toml and its secrets file, P78/P236), sent back on save: the hub's web settings
+    /// write the same files, and a save over a change made there must be refused, not silently undo it.
     version: String,
 }
 
@@ -1849,8 +1849,8 @@ mod tests {
     }
 
     #[test]
-    fn a_settings_save_whose_file_changed_while_it_waited_is_refused_and_keeps_the_other_change() {
-        let dir = settings_test_dir("changed-lock");
+    fn a_settings_save_whose_secret_changed_while_it_waited_is_refused_and_keeps_the_other_change() {
+        let dir = settings_test_dir("changed-secret-lock");
         let path = dir.join("config.toml");
         let provider = |key: &str| ProviderConfig { id: "main".into(), kind: Provider::Gemini, api_key: Some(key.into()), base_url: None, model: None, node: None };
         save_config(&path, &FileConfig { providers: vec![provider("old-key")], ..Default::default() }).unwrap();
@@ -1864,6 +1864,23 @@ mod tests {
         assert!(err.contains("the settings changed since this screen loaded them"), "{err}");
         let loaded = load_config_from_path(&path, true).unwrap();
         assert_eq!(loaded.providers[0].api_key.as_deref(), Some("new-key"), "the other writer's key stays");
+        assert_ne!(loaded.enable_shell, Some(true), "the refused form was not saved");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_settings_save_whose_config_changed_while_it_waited_is_refused_and_keeps_the_other_change() {
+        let dir = settings_test_dir("changed-config-lock");
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        let version = settings_version(&path).unwrap();
+        let ready = another_writer_changes_settings(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
+        ready.recv().unwrap();
+        let result = save_settings_config(&path, settings_payload(&version, true));
+        let err = result.expect_err("the version the screen loaded is no longer the file's");
+        assert!(err.contains("the settings changed since this screen loaded them"), "{err}");
+        let loaded = load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
         assert_ne!(loaded.enable_shell, Some(true), "the refused form was not saved");
         std::fs::remove_dir_all(&dir).ok();
     }

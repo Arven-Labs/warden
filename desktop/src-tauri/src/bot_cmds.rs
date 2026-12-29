@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use warden_bootstrap::bot_access::unix_now;
-use warden_bootstrap::bot_hub::bot_members;
+use warden_bootstrap::bot_hub::HubTokens;
 use warden_bootstrap::bot_pairing::BotPairing;
 use warden_bootstrap::settings::{apply_bots_settings, bots_settings, secret_status};
 use warden_bootstrap::load_config_from_path;
@@ -39,7 +39,7 @@ fn config_path() -> Result<std::path::PathBuf, String> {
     warden_bootstrap::default_config_path().ok_or_else(|| "could not determine the OS config directory".to_string())
 }
 
-/// `config` as the section shows it, with the pairing requests waiting beside the file at `path`.
+/// `config` as the section shows it, with the pairing requests and linked members stored beside the file at `path`.
 fn payload(config: &warden_bootstrap::FileConfig, path: &std::path::Path) -> BotsPayload {
     let pairings = match BotPairing::beside(path).list(unix_now()) {
         Ok(requests) => requests.into_iter().map(Into::into).collect(),
@@ -48,10 +48,13 @@ fn payload(config: &warden_bootstrap::FileConfig, path: &std::path::Path) -> Bot
             Vec::new()
         }
     };
-    let members = bot_members(path).unwrap_or_else(|err| {
-        eprintln!("can't read who a chat may speak as: {err:#}");
-        Vec::new()
-    });
+    let members = match HubTokens::beside(path).linked() {
+        Ok(linked) => config.users.iter().map(|u| BotMemberDto { id: u.id.clone(), name: u.name.clone(), linked: linked.contains(&u.id) }).collect(),
+        Err(err) => {
+            eprintln!("can't read who a chat may speak as: {err:#}");
+            Vec::new()
+        }
+    };
     BotsPayload {
         bots: bots_settings(config),
         telegram_token: secret_status(config.api_keys.telegram_bot_token.as_deref()),
@@ -86,8 +89,7 @@ pub fn save_bots_settings(update: BotsUpdate) -> Result<BotsPayload, String> {
 }
 
 /// Saves the bots block and token at `path` (P236): applies `update` and saves under the settings lock, so a change another
-/// writer made while this waited stays. The payload comes from the config that was just saved (inside the lock), so it is the
-/// state this call wrote, not whatever another writer leaves on disk later.
+/// writer made while this waited stays. The payload is built from the config the closure just saved, not from a later read.
 fn save_bots_in(path: &std::path::Path, update: BotsUpdate) -> Result<BotsPayload, String> {
     let saved = warden_bootstrap::update_config(path, false, |config| {
         apply(config, update).map_err(anyhow::Error::msg)?;

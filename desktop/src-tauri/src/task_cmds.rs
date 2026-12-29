@@ -188,13 +188,16 @@ mod tests {
         let ready = another_writer_changes(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
         ready.recv().unwrap();
         change_at(&path, |config| {
-            config.enable_shell = Some(true);
-            Ok(())
+            warden_bootstrap::tasks::upsert_task(
+                config,
+                None,
+                warden_bootstrap::TaskConfig { id: "daily".into(), agent: None, prompt: "say hi".into(), every: Some("1h".into()), cron: None, once: None, timezone: None, enabled: true },
+            )
         })
         .unwrap();
         let loaded = load_config_from_path(&path, true).unwrap();
         assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
-        assert_eq!(loaded.enable_shell, Some(true));
+        assert_eq!(loaded.tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["daily"]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }
