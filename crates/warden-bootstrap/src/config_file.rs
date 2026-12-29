@@ -22,7 +22,8 @@ pub fn render_config(existing: Option<&str>, config: &FileConfig) -> anyhow::Res
     let Some(mut doc) = existing.and_then(|text| text.parse::<DocumentMut>().ok()) else {
         return Ok(fresh);
     };
-    let new_doc = fresh.parse::<DocumentMut>().context("failed to re-read the serialized config")?;
+    // The serialized config has the secrets the secrets file does not take, so its parse error must not carry the line (P241).
+    let new_doc = fresh.parse::<DocumentMut>().map_err(|_| anyhow::anyhow!("failed to re-read the serialized config"))?;
     let mut next_position = max_position(doc.as_table()).unwrap_or(0) + 1;
     merge_table(doc.as_table_mut(), new_doc.as_table(), &mut next_position);
     Ok(doc.to_string())

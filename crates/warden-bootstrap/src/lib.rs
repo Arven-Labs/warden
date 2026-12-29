@@ -1867,16 +1867,20 @@ pub fn load_config(explicit_path: Option<&str>) -> anyhow::Result<FileConfig> {
 }
 
 /// The `toml` error without the source line it prints (P241): that line can hold a secret (`git_sync.token`, a provider key).
-/// The location the parser stopped at stays, so whoever fixes the file knows where to look; the description may quote the value,
-/// so it is left out too.
+/// A syntax or deserialization error with a span keeps only the line and column it stopped at; a missing field keeps its
+/// message (a static field name, with no value); anything else becomes a plain "TOML parse error", because a type error can
+/// quote the value it got.
 pub(crate) fn safe_toml_error(err: toml::de::Error) -> anyhow::Error {
     let text = err.to_string();
     let first = text.lines().next().unwrap_or_default();
     if first.starts_with("TOML parse error at line ") {
-        anyhow::anyhow!("{first}")
-    } else {
-        anyhow::anyhow!("TOML parse error")
+        return anyhow::anyhow!("{first}");
     }
+    let message = err.message();
+    if message.starts_with("missing field `") {
+        return anyhow::anyhow!("{message}");
+    }
+    anyhow::anyhow!("TOML parse error")
 }
 
 pub fn load_config_from_path(path: &Path, required: bool) -> anyhow::Result<FileConfig> {
@@ -2932,6 +2936,37 @@ oauth = true
 
         let err = load_config(Some(path.to_str().unwrap())).unwrap_err();
         assert!(err.to_string().contains("failed to parse config file"), "error was: {err}");
+
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// P241: a type error's message can quote the value it got; the reply keeps only where the parser stopped.
+    #[test]
+    fn a_wrong_type_error_does_not_quote_the_secret_it_got() {
+        const SECRET: &str = "ghp_p241_wrong_type_secret_0123456789";
+        let path = temp_toml_path("wrong-type-secret");
+        std::fs::write(&path, format!("enable_shell = \"{SECRET}\"\n")).unwrap();
+
+        let err = load_config_from_path(&path, false).unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("failed to parse config file"), "error was: {text}");
+        assert!(text.contains("TOML parse error at line 1"), "keeps where it stopped: {text}");
+        assert!(!text.contains(SECRET), "the error quotes the value: {text}");
+
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// P241: a missing field is not a syntax error; its name is static and stays.
+    #[test]
+    fn a_missing_field_names_the_field_without_calling_it_a_parse_error() {
+        let path = temp_toml_path("missing-field");
+        std::fs::write(&path, "[git_sync]\nremote_url = \"https://gitea.example.com/user/vault.git\"\n").unwrap();
+
+        let err = load_config_from_path(&path, false).unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("failed to parse config file"), "error was: {text}");
+        assert!(text.contains("missing field `token`"), "names the field: {text}");
+        assert!(!text.contains("TOML parse error"), "a valid TOML file is not called a parse error: {text}");
 
         std::fs::remove_file(&path).ok();
     }
