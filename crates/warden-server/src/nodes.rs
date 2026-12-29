@@ -233,9 +233,9 @@ pub fn node_infos(registry: &NodeRegistry, pairing: &PairingStore, nodes: &[Node
 }
 
 /// Writes `id`'s `[[nodes]]` entry, creating it the first time.
-pub fn set_node_access(config_path: &Path, access: NodeAccessConfig) -> anyhow::Result<()> {
+pub fn set_node_access(config_path: &Path, required: bool, access: NodeAccessConfig) -> anyhow::Result<()> {
     anyhow::ensure!(!access.id.trim().is_empty(), "a node needs its device id");
-    update_config(config_path, |config| {
+    update_config(config_path, required, |config| {
         for agent in &access.agents {
             anyhow::ensure!(config.agents.iter().any(|a| &a.id == agent), "there is no agent '{agent}'");
         }
@@ -284,7 +284,7 @@ pub async fn handle_set_node_access(
         tokio::time::sleep(WRONG_KEY_DELAY).await;
         return node_error(request_id, "wrong pairing key".to_string(), true);
     }
-    match set_node_access(&host.config_path(), access).and_then(|()| list(registry, pairing, settings, request_id)) {
+    match set_node_access(&host.config_path(), false, access).and_then(|()| list(registry, pairing, settings, request_id)) {
         Ok(reply) => reply,
         Err(err) => node_error(request_id, format!("{err:#}"), false),
     }
@@ -329,7 +329,7 @@ mod tests {
         let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
         ready.recv().unwrap();
         let access = NodeAccessConfig { id: "node-1".into(), enabled: true, agents: Vec::new(), require_approval: false };
-        set_node_access(&path, access).unwrap();
+        set_node_access(&path, false, access).unwrap();
         let config = load_config_from_path(&path, true).unwrap();
         assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
         assert!(config.nodes.iter().any(|n| n.id == "node-1" && n.enabled));

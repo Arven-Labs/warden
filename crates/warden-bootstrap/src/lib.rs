@@ -773,11 +773,18 @@ pub fn save_config(path: &Path, config: &FileConfig) -> anyhow::Result<()> {
 
 /// Reads `config.toml`, hands it to `change`, and writes it back with the settings lock held the whole time (P236). `change`
 /// sees the file as it is once the lock is ours, so a change another writer made while this waited stays; an error from
-/// `change` writes nothing and leaves the file as it was. `change` runs with the lock already ours, so it must not call
-/// `save_config`, `update_config` or `ConfigLock::acquire` (that would wait on itself and fail).
-pub fn update_config<T>(path: &Path, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
+/// `change` writes nothing and leaves the file as it was. `required` is `load_config_from_path`'s: when `true`, a missing
+/// file is an error instead of an empty config (a CLI given an explicit `--config` must not create a new one by accident),
+/// checked before the lock so that case creates no folder or `config.lock`; any other refusal still takes the lock first and
+/// may leave `config.lock` behind (ADR 0008). `change` runs with the lock already ours, so it must not call `save_config`,
+/// `update_config` or `ConfigLock::acquire` (that would wait on itself and fail).
+pub fn update_config<T>(path: &Path, required: bool, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    // A missing file that `required` refuses fails before the lock is taken, without creating its folder and `config.lock`.
+    if required && !path.exists() {
+        let _: FileConfig = load_config_from_path(path, true)?;
+    }
     let lock = ConfigLock::acquire(path)?;
-    let mut config = load_config_from_path(path, false)?;
+    let mut config = load_config_from_path(path, required)?;
     let result = change(&mut config)?;
     save_config_locked(&lock, &config)?;
     Ok(result)
@@ -3234,7 +3241,7 @@ oauth = true
         let before_config = std::fs::read(&path).unwrap();
         let secrets = crate::secrets::secrets_path(&path);
         let before_secrets = std::fs::read(&secrets).unwrap();
-        let err = update_config::<()>(&path, |config| {
+        let err = update_config::<()>(&path, false, |config| {
             config.enable_shell = Some(true);
             anyhow::bail!("refused")
         })
@@ -3244,6 +3251,51 @@ oauth = true
         assert_eq!(std::fs::read(&secrets).unwrap(), before_secrets);
         std::fs::remove_file(&path).ok();
         std::fs::remove_file(&secrets).ok();
+    }
+
+    #[test]
+    fn update_config_required_refuses_a_missing_file_without_creating_its_folder_or_lock() {
+        let root = temp_dir("update-config-required-missing");
+        let path = root.join("config.toml");
+        let mut ran = false;
+        let err = update_config::<()>(&path, true, |config| {
+            config.enable_shell = Some(true);
+            ran = true;
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("failed to read config file"), "{err:#}");
+        assert!(!ran, "the change did not run");
+        assert!(!root.exists(), "no folder, config.toml or config.lock was created");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn update_config_without_required_starts_from_an_empty_config_at_a_missing_file() {
+        let root = temp_dir("update-config-optional-missing");
+        let path = root.join("config.toml");
+        update_config::<()>(&path, false, |config| {
+            config.enable_shell = Some(true);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(load_config_from_path(&path, true).unwrap().enable_shell, Some(true));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn update_config_required_updates_an_existing_file() {
+        let path = temp_toml_path("update-config-required-existing");
+        save_config(&path, &FileConfig::default()).unwrap();
+        update_config::<()>(&path, true, |config| {
+            config.enable_shell = Some(true);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(load_config_from_path(&path, true).unwrap().enable_shell, Some(true));
+        std::fs::remove_file(&path).ok();
+        std::fs::remove_file(crate::secrets::secrets_path(&path)).ok();
+        std::fs::remove_file(path.with_extension("lock")).ok();
     }
 
     fn temp_dir(name: &str) -> PathBuf {

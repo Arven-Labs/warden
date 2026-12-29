@@ -727,7 +727,7 @@ async fn handle_own_agent(
     let _serialized = lock.lock().await;
     let path = host.config_path();
     let available: Vec<String> = shared.current().tools().iter().map(|t| t.spec().name).collect();
-    let result = warden_bootstrap::update_config(&path, |config| {
+    let result = warden_bootstrap::update_config(&path, false, |config| {
         match message {
             ClientMessage::SaveOwnAgent { original_id, agent, .. } => {
                 let agent = warden_bootstrap::AgentConfig {

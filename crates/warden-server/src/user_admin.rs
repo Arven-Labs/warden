@@ -98,7 +98,7 @@ pub async fn handle_user_change(
     }
     let config_path = settings.config_path();
     let result = (|| -> anyhow::Result<(Option<String>, Option<String>)> {
-        let (temp, invite, removed) = update_config(&config_path, |config| {
+        let (temp, invite, removed) = update_config(&config_path, false, |config| {
             let mut temp = None;
             let mut invite = None;
             let mut removed = None;
@@ -266,7 +266,7 @@ pub async fn handle_change_password(
     let Some(settings) = settings else { return user_error(request_id, NO_SETTINGS.to_string(), false) };
     let _serialized = lock.lock().await;
     let config_path = settings.config_path();
-    let result = update_config(&config_path, |config| change_password_with(config, user, old, new, recovery_code, can_show_code));
+    let result = update_config(&config_path, false, |config| change_password_with(config, user, old, new, recovery_code, can_show_code));
     match result {
         Ok(change) => {
             if let (Some(key), Some(dirs)) = (change.key, dirs) {
@@ -294,7 +294,7 @@ pub async fn handle_regenerate_recovery_code(settings: Option<&dyn SettingsHost>
     let Some(settings) = settings else { return user_error(request_id, NO_SETTINGS.to_string(), false) };
     let _serialized = lock.lock().await;
     let config_path = settings.config_path();
-    let result = update_config(&config_path, |config| regenerate_recovery_code(config, user, password));
+    let result = update_config(&config_path, false, |config| regenerate_recovery_code(config, user, password));
     match result {
         Ok(code) => ServerMessage::RecoveryCode { request_id, code },
         Err(err) => {
@@ -310,7 +310,7 @@ pub async fn handle_regenerate_recovery_code(settings: Option<&dyn SettingsHost>
 
 /// Writes the TruthID link into the config file (P84 slice 5).
 fn redeem_invite_into(config_path: &Path, code: &str, link: TruthIdLink) -> anyhow::Result<()> {
-    update_config(config_path, |config| {
+    update_config(config_path, false, |config| {
         redeem_invite(config, code, link, unix_now())?;
         Ok(())
     })
@@ -354,7 +354,7 @@ pub async fn handle_accept_recovery_policy(settings: Option<&dyn SettingsHost>, 
     let Some(settings) = settings else { return user_error(request_id, NO_SETTINGS.to_string(), false) };
     let _serialized = lock.lock().await;
     let config_path = settings.config_path();
-    let result = update_config(&config_path, |config| {
+    let result = update_config(&config_path, false, |config| {
         let found = config.users.iter().find(|u| u.id == user).ok_or_else(|| anyhow::anyhow!("no user named '{user}'"))?;
         let key = open_key(found, password)?.ok_or_else(|| anyhow::anyhow!("your data isn't encrypted with a key of yours that opens with your password right now"))?;
         let outcome = sync_recovery_policy(config, user, &key, true, can_show_code)?;
@@ -379,7 +379,7 @@ pub async fn handle_ack_recovery_notices(settings: Option<&dyn SettingsHost>, lo
     let Some(settings) = settings else { return user_error(request_id, NO_SETTINGS.to_string(), false) };
     let _serialized = lock.lock().await;
     let config_path = settings.config_path();
-    let result = update_config(&config_path, |config| {
+    let result = update_config(&config_path, false, |config| {
         ack_recovery_notices(config, user)?;
         Ok(())
     });
@@ -394,7 +394,7 @@ pub async fn handle_set_learning(settings: Option<&dyn SettingsHost>, lock: &tok
     let Some(settings) = settings else { return user_error(request_id, NO_SETTINGS.to_string(), false) };
     let _serialized = lock.lock().await;
     let config_path = settings.config_path();
-    let result = update_config(&config_path, |config| {
+    let result = update_config(&config_path, false, |config| {
         set_learning_opt_out(config, user, !enabled)?;
         Ok(())
     });
@@ -427,7 +427,7 @@ pub async fn handle_set_recovery_policy(
         Err(err) => return user_error(request_id, format!("{err:#}"), false),
     };
     let config_path = settings.config_path();
-    let result = update_config(&config_path, |config| Ok((policy, set_recovery_policy(config, policy, new_key))));
+    let result = update_config(&config_path, false, |config| Ok((policy, set_recovery_policy(config, policy, new_key))));
     match result {
         Ok((policy, secret)) => ServerMessage::RecoveryPolicy { request_id, policy: policy.as_str().to_string(), secret },
         Err(err) => user_error(request_id, format!("{err:#}"), false),
@@ -487,7 +487,7 @@ pub async fn handle_space_change(
         return user_error(request_id, "wrong pairing key".to_string(), true);
     }
     let config_path = settings.config_path();
-    let result = update_config(&config_path, |config| {
+    let result = update_config(&config_path, false, |config| {
         match change {
             SpaceChange::Save { original_id, space } => {
                 let space = SpaceConfig { id: space.id, folder: space.folder, readers: space.readers, writers: space.writers };

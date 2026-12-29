@@ -230,7 +230,7 @@ impl ManageTasksTool {
 
         // The prompt can sit open a while, and the tasks may have changed meanwhile: read and change them with the
         // settings lock held (P236).
-        let tasks = update_config(&self.config_path, |config| {
+        let tasks = update_config(&self.config_path, false, |config| {
             let (tasks, _) = self.plan(config, &change)?;
             config.tasks = tasks;
             Ok(config.tasks.clone())

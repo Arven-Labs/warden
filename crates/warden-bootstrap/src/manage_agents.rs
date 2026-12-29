@@ -232,7 +232,7 @@ impl ManageAgentsTool {
 
         // The prompt can sit open for a while and the user may have edited agents meanwhile, so
         // re-check and apply against a fresh read, with the settings lock held (P236).
-        update_config(&self.config_path, |config| {
+        update_config(&self.config_path, false, |config| {
             let planned = plan(config, &change, &self.rules)?;
             config.agents = planned.agents;
             config.ssh_hosts = planned.ssh_hosts;

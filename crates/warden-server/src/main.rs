@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use warden_bootstrap::auto_sync::{SyncBackend, SyncRunner, AUTO_SYNC_INTERVAL, PAIRING_PORTS, PAIRING_TIMEOUT};
 use warden_bootstrap::tasks::{check_tasks, next_run, run_task, task_status, TaskStore, Zone};
 use warden_bootstrap::webhooks::{upsert_webhook, WebhookAuth, WebhookConfig};
-use warden_bootstrap::{bootstrap, load_config_from_path, save_config, Overrides, TaskConfig};
+use warden_bootstrap::{bootstrap, load_config_from_path, update_config, Overrides, TaskConfig};
 use warden_core::tool::code_task::CodeEngineSlot;
 use warden_server::chat_input::WhisperTranscriber;
 use warden_server::{resolve_server_name, EmbeddedWebUi, HubTls, PairingStore, Server, WebAssets};
@@ -1003,9 +1003,10 @@ fn session_tool_count(local: &warden_server::node_client::LocalNode) -> usize {
 fn run_users_command(action: UsersAction, config: Option<String>) -> anyhow::Result<()> {
     use warden_bootstrap::users::{add_user, generate_temp_password, purge_removed_user, remove_user, reset_password, restore_user};
     let config_path = config.as_deref().map(PathBuf::from).or_else(warden_bootstrap::default_config_path).context("could not determine the OS config directory")?;
-    let mut file = load_config_from_path(&config_path, config.is_some())?;
+    let required = config.is_some();
     match action {
         UsersAction::List => {
+            let file = load_config_from_path(&config_path, required)?;
             if file.users.is_empty() {
                 println!("no one else yet — add someone with `warden-server users add <username> --name \"Their Name\"`");
             }
@@ -1026,40 +1027,41 @@ fn run_users_command(action: UsersAction, config: Option<String>) -> anyhow::Res
         }
         UsersAction::Add { id, name } => {
             let password = generate_temp_password();
-            add_user(&mut file, &id, &name, &password)?;
-            save_config(&config_path, &file)?;
-            let id = &file.users.last().expect("just added").id;
-            println!("'{id}' added. Provisional password (shown only now): {password}");
-            println!("They sign in on the web or the phone with the username '{id}' and this password, then pick their own.");
+            let added = update_config(&config_path, required, |file| {
+                add_user(file, &id, &name, &password)?;
+                Ok(file.users.last().expect("just added").id.clone())
+            })?;
+            println!("'{added}' added. Provisional password (shown only now): {password}");
+            println!("They sign in on the web or the phone with the username '{added}' and this password, then pick their own.");
         }
         UsersAction::Invite { id } => {
-            let code = warden_bootstrap::users::create_invite(&mut file, &id, warden_server::people::unix_now())?;
-            save_config(&config_path, &file)?;
+            let code = update_config(&config_path, required, |file| warden_bootstrap::users::create_invite(file, &id, warden_server::people::unix_now()))?;
             println!("Invite for '{id}' (shown only now, good for 7 days, single use): {code}");
             println!("They sign in, open \"Link TruthID\" and give this code and their TruthID username.");
         }
         UsersAction::UnlinkTruthid { id } => {
-            warden_bootstrap::users::unlink_truthid(&mut file, &id)?;
-            save_config(&config_path, &file)?;
+            update_config(&config_path, required, |file| warden_bootstrap::users::unlink_truthid(file, &id))?;
             println!("'{id}' has no TruthID linked now, and no open invite");
         }
         UsersAction::ResetPassword { id } => {
             let password = generate_temp_password();
-            reset_password(&mut file, &id, &password)?;
-            save_config(&config_path, &file)?;
+            update_config(&config_path, required, |file| reset_password(file, &id, &password))?;
             println!("New provisional password for '{id}' (shown only now): {password}");
         }
         UsersAction::Remove { id } => {
-            remove_user(&mut file, &id)?;
-            save_config(&config_path, &file)?;
+            let kept = update_config(&config_path, required, |file| {
+                remove_user(file, &id)?;
+                Ok(file.removed_users.iter().any(|u| u.id == id))
+            })?;
             let revoked = PairingStore::new(devices_path()?).revoke_user_devices(&id)?;
-            if file.removed_users.iter().any(|u| u.id == id) {
+            if kept {
                 println!("'{id}' removed and {revoked} device(s) of theirs revoked — their encrypted vault and conversations stay on disk, and `warden-server users restore {id}` brings them back");
             } else {
                 println!("'{id}' removed and {revoked} device(s) of theirs revoked — their vault and conversations stay on disk");
             }
         }
         UsersAction::Removed => {
+            let file = load_config_from_path(&config_path, required)?;
             if file.removed_users.is_empty() {
                 println!("no removed members with data on disk");
             }
@@ -1068,20 +1070,21 @@ fn run_users_command(action: UsersAction, config: Option<String>) -> anyhow::Res
             }
         }
         UsersAction::Restore { id } => {
-            restore_user(&mut file, &id)?;
-            save_config(&config_path, &file)?;
+            update_config(&config_path, required, |file| restore_user(file, &id))?;
             println!("'{id}' is back, with the password they had. Their devices were revoked when they were removed: they pair again.");
         }
         UsersAction::Purge { id, yes } => {
-            anyhow::ensure!(yes, "this deletes '{id}'s vault and conversations for good — run it again with --yes");
-            purge_removed_user(&mut file, &id)?;
-            let (users_dir, conversations) = member_data_dirs()?;
-            for dir in [users_dir.join(&id), warden_bootstrap::users::user_conversations_dir(&conversations, &id)] {
-                if dir.exists() {
-                    std::fs::remove_dir_all(&dir).with_context(|| format!("failed to delete {}", dir.display()))?;
+            update_config(&config_path, required, |file| {
+                anyhow::ensure!(yes, "this deletes '{id}'s vault and conversations for good — run it again with --yes");
+                purge_removed_user(file, &id)?;
+                let (users_dir, conversations) = member_data_dirs()?;
+                for dir in [users_dir.join(&id), warden_bootstrap::users::user_conversations_dir(&conversations, &id)] {
+                    if dir.exists() {
+                        std::fs::remove_dir_all(&dir).with_context(|| format!("failed to delete {}", dir.display()))?;
+                    }
                 }
-            }
-            save_config(&config_path, &file)?;
+                Ok(())
+            })?;
             println!("'{id}' and their data are gone for good");
         }
     }
@@ -1091,10 +1094,11 @@ fn run_users_command(action: UsersAction, config: Option<String>) -> anyhow::Res
 fn run_spaces_command(action: SpacesAction, config: Option<String>) -> anyhow::Result<()> {
     use warden_bootstrap::users::{remove_space, save_space, SpaceConfig};
     let config_path = config.as_deref().map(PathBuf::from).or_else(warden_bootstrap::default_config_path).context("could not determine the OS config directory")?;
-    let mut file = load_config_from_path(&config_path, config.is_some())?;
+    let required = config.is_some();
     let people = |list: &[String]| if list.is_empty() { "no one".to_string() } else { list.join(", ") };
     match action {
         SpacesAction::List => {
+            let file = load_config_from_path(&config_path, required)?;
             if file.spaces.is_empty() {
                 println!("nothing shared yet — share a folder with `warden-server spaces add <name> --folder <folder> --reader <username>`");
             }
@@ -1104,17 +1108,18 @@ fn run_spaces_command(action: SpacesAction, config: Option<String>) -> anyhow::R
         }
         SpacesAction::Add { id, folder, readers, writers } => {
             let wanted = id.trim().to_ascii_lowercase();
-            let existing = file.spaces.iter().any(|s| s.id == wanted).then_some(wanted.as_str());
-            save_space(&mut file, existing, SpaceConfig { id: id.clone(), folder, readers, writers })?;
-            save_config(&config_path, &file)?;
-            let space = file.spaces.iter().find(|s| s.id == wanted).expect("just saved");
-            let verb = if existing.is_some() { "updated" } else { "shared" };
+            let (space, existing) = update_config(&config_path, required, |file| {
+                let existing = file.spaces.iter().any(|s| s.id == wanted).then_some(wanted.as_str());
+                save_space(file, existing, SpaceConfig { id: id.clone(), folder, readers, writers })?;
+                let space = file.spaces.iter().find(|s| s.id == wanted).expect("just saved").clone();
+                Ok((space, existing.is_some()))
+            })?;
+            let verb = if existing { "updated" } else { "shared" };
             println!("'{}' {verb}: {} — readers: {}; writers: {}", space.id, space.folder, people(&space.readers), people(&space.writers));
             println!("Members see it at {}/{}/ in their vault, from their next message.", warden_core::memory::MOUNTS_DIR, space.id);
         }
         SpacesAction::Remove { id } => {
-            remove_space(&mut file, &id)?;
-            save_config(&config_path, &file)?;
+            update_config(&config_path, required, |file| remove_space(file, &id))?;
             println!("'{id}' is no longer shared — the folder and its notes stay in your vault");
         }
     }
@@ -1125,37 +1130,40 @@ fn run_recovery_command(action: RecoveryAction, config: Option<String>) -> anyho
     use warden_bootstrap::recovery::RecoveryPolicy;
     use warden_bootstrap::users::{recover_member, set_recovery_policy, workspace_policy};
     let config_path = config.as_deref().map(PathBuf::from).or_else(warden_bootstrap::default_config_path).context("could not determine the OS config directory")?;
-    let mut file = load_config_from_path(&config_path, config.is_some())?;
+    let required = config.is_some();
     match action {
         RecoveryAction::Policy { policy: None, new_key: false } => {
+            let file = load_config_from_path(&config_path, required)?;
             let now = workspace_policy(&file);
             println!("recovery policy: {}{}", now.as_str(), if file.recovery_public_key.is_some() { " (a recovery key is set)" } else { "" });
             println!("private: nobody recovers a member's data · consent: you and the member's recovery code together · company: you alone, recorded and told to them");
         }
         RecoveryAction::Policy { policy, new_key } => {
-            let policy = match policy {
-                Some(text) => RecoveryPolicy::parse(&text)?,
-                None => file.recovery_policy,
-            };
-            let secret = set_recovery_policy(&mut file, policy, new_key);
-            save_config(&config_path, &file)?;
-            println!("recovery policy: {}", policy.as_str());
+            let (chosen, secret) = update_config(&config_path, required, |file| {
+                let chosen = match policy.as_deref() {
+                    Some(text) => RecoveryPolicy::parse(text)?,
+                    None => file.recovery_policy,
+                };
+                let secret = set_recovery_policy(file, chosen, new_key);
+                Ok((chosen, secret))
+            })?;
+            println!("recovery policy: {}", chosen.as_str());
             if let Some(secret) = secret {
                 println!("Your recovery key (shown only now — it is never kept on the hub):");
                 println!("  {secret}");
                 println!("Write it down somewhere safe, apart from this machine. Without it, `recovery recover` can't open anyone's data.");
             }
-            if !policy.is_private() {
+            if !chosen.is_private() {
                 println!("Each member's data follows at their next sign-in; a change to a weaker policy waits for their yes.");
             }
         }
         RecoveryAction::Recover { id, key, code } => {
-            let recovered = recover_member(&mut file, &id, &key, code.as_deref())?;
-            save_config(&config_path, &file)?;
+            let recovered = update_config(&config_path, required, |file| recover_member(file, &id, &key, code.as_deref()))?;
             println!("'{id}' recovered under the {} policy. Provisional password (shown only now): {}", recovered.kind.as_str(), recovered.temp_password);
             println!("They sign in with it and pick their own; their data is intact. It's recorded, and they're told at their next sign-in.");
         }
         RecoveryAction::Log => {
+            let file = load_config_from_path(&config_path, required)?;
             let mut any = false;
             for user in &file.users {
                 for event in &user.recoveries {
@@ -1242,7 +1250,7 @@ fn run_nodes_command(action: NodesAction, config: Option<String>) -> anyhow::Res
             }
         }
         NodesAction::Allow { id, agents, approval } => {
-            warden_server::nodes::set_node_access(&config_path, warden_bootstrap::NodeAccessConfig { id: id.clone(), enabled: true, agents, require_approval: approval })?;
+            warden_server::nodes::set_node_access(&config_path, config.is_some(), warden_bootstrap::NodeAccessConfig { id: id.clone(), enabled: true, agents, require_approval: approval })?;
             let store = PairingStore::new(devices_path()?);
             match store.status(&id)? {
                 Some(warden_server::PairingStatus::Approved) => println!("node '{id}' allowed"),
@@ -1250,10 +1258,11 @@ fn run_nodes_command(action: NodesAction, config: Option<String>) -> anyhow::Res
             }
         }
         NodesAction::Deny { id } => {
-            let mut config = load_config_from_path(&config_path, config.is_some())?;
-            let node = config.nodes.iter_mut().find(|n| n.id == id).ok_or_else(|| anyhow::anyhow!("no node '{id}' in the config"))?;
-            node.enabled = false;
-            save_config(&config_path, &config)?;
+            update_config(&config_path, config.is_some(), |config| {
+                let node = config.nodes.iter_mut().find(|n| n.id == id).ok_or_else(|| anyhow::anyhow!("no node '{id}' in the config"))?;
+                node.enabled = false;
+                Ok(())
+            })?;
             println!("node '{id}' denied — agents can't use it any more");
         }
     }
@@ -1262,13 +1271,14 @@ fn run_nodes_command(action: NodesAction, config: Option<String>) -> anyhow::Res
 
 async fn run_tasks_command(args: TasksArgs) -> anyhow::Result<()> {
     let config_path = args.config.as_ref().map(PathBuf::from).or_else(warden_bootstrap::default_config_path).context("could not determine the OS config directory")?;
-    let mut config = load_config_from_path(&config_path, args.config.is_some())?;
+    let required = args.config.is_some();
     let store = tasks_store()?;
-    let position = |config: &warden_bootstrap::FileConfig, id: &str| {
+    let position = |config: &warden_bootstrap::FileConfig, id: &str| -> anyhow::Result<usize> {
         config.tasks.iter().position(|t| t.id == id).ok_or_else(|| anyhow::anyhow!("no task named '{id}' — `warden-server tasks list` shows them"))
     };
     match args.action {
         TasksCommand::List => {
+            let config = load_config_from_path(&config_path, required)?;
             if config.tasks.is_empty() {
                 println!("no scheduled tasks yet — add one with `warden-server tasks add <id> --prompt ... --every 1d`");
                 return Ok(());
@@ -1296,12 +1306,14 @@ async fn run_tasks_command(args: TasksArgs) -> anyhow::Result<()> {
             }
         }
         TasksCommand::Add { id, prompt, agent, every, cron, once, timezone } => {
-            anyhow::ensure!(!config.tasks.iter().any(|t| t.id == id), "there's already a task named '{id}'");
             let task = TaskConfig { id: id.clone(), agent, prompt, every, cron, once, timezone, enabled: true };
-            config.tasks.push(task.clone());
-            check_tasks(&config.tasks, &config.agents)?;
-            warden_bootstrap::webhooks::check_task_clashes(&config.tasks, &config.webhooks)?;
-            save_config(&config_path, &config)?;
+            update_config(&config_path, required, |config| {
+                anyhow::ensure!(!config.tasks.iter().any(|t| t.id == task.id), "there's already a task named '{}'", task.id);
+                config.tasks.push(task.clone());
+                check_tasks(&config.tasks, &config.agents)?;
+                warden_bootstrap::webhooks::check_task_clashes(&config.tasks, &config.webhooks)?;
+                Ok(())
+            })?;
             let zone = Zone::parse(task.timezone.as_deref()).unwrap_or(Zone::Local);
             match next_run(&task, None, now_millis()) {
                 Some(at) => println!("task '{id}' added — first run {} (on the hub started with `serve --run-tasks`)", zone.format(at)),
@@ -1309,24 +1321,31 @@ async fn run_tasks_command(args: TasksArgs) -> anyhow::Result<()> {
             }
         }
         TasksCommand::Pause { id } => {
-            let i = position(&config, &id)?;
-            config.tasks[i].enabled = false;
-            save_config(&config_path, &config)?;
+            update_config(&config_path, required, |config| {
+                let i = position(config, &id)?;
+                config.tasks[i].enabled = false;
+                Ok(())
+            })?;
             println!("task '{id}' paused");
         }
         TasksCommand::Resume { id } => {
-            let i = position(&config, &id)?;
-            config.tasks[i].enabled = true;
-            save_config(&config_path, &config)?;
+            update_config(&config_path, required, |config| {
+                let i = position(config, &id)?;
+                config.tasks[i].enabled = true;
+                Ok(())
+            })?;
             println!("task '{id}' is on again — it counts from now");
         }
         TasksCommand::Remove { id } => {
-            let i = position(&config, &id)?;
-            config.tasks.remove(i);
-            save_config(&config_path, &config)?;
+            update_config(&config_path, required, |config| {
+                let i = position(config, &id)?;
+                config.tasks.remove(i);
+                Ok(())
+            })?;
             println!("task '{id}' removed — its conversation stays on the hub");
         }
         TasksCommand::Run { id, vault_path } => {
+            let config = load_config_from_path(&config_path, required)?;
             let task = config.tasks[position(&config, &id)?].clone();
             task.schedule()?;
             let overrides = Overrides { vault_path, ..Default::default() };
@@ -1356,13 +1375,14 @@ fn webhook_tokens_path() -> anyhow::Result<PathBuf> {
 
 fn run_webhooks_command(args: WebhooksArgs) -> anyhow::Result<()> {
     let config_path = args.config.as_ref().map(PathBuf::from).or_else(warden_bootstrap::default_config_path).context("could not determine the OS config directory")?;
-    let mut config = load_config_from_path(&config_path, args.config.is_some())?;
+    let required = args.config.is_some();
     let tokens = warden_server::webhook_tokens::WebhookTokenStore::new(webhook_tokens_path()?);
-    let position = |config: &warden_bootstrap::FileConfig, id: &str| {
+    let position = |config: &warden_bootstrap::FileConfig, id: &str| -> anyhow::Result<usize> {
         config.webhooks.iter().position(|h| h.id == id).ok_or_else(|| anyhow::anyhow!("no webhook named '{id}' — `warden-server webhooks list` shows them"))
     };
     match args.action {
         WebhooksCommand::List => {
+            let config = load_config_from_path(&config_path, required)?;
             if config.webhooks.is_empty() {
                 println!("no webhooks yet — add one with `warden-server webhooks add <id> --prompt ...`");
                 return Ok(());
@@ -1380,32 +1400,41 @@ fn run_webhooks_command(args: WebhooksArgs) -> anyhow::Result<()> {
             }
         }
         WebhooksCommand::Add { id, prompt, agent, auth } => {
-            anyhow::ensure!(!config.webhooks.iter().any(|h| h.id == id), "there's already a webhook named '{id}'");
-            let auth = WebhookAuth::parse(&auth)?;
-            upsert_webhook(&mut config, WebhookConfig { id: id.clone(), agent, prompt, enabled: true, auth })?;
-            save_config(&config_path, &config)?;
+            let auth = update_config(&config_path, required, |config| {
+                anyhow::ensure!(!config.webhooks.iter().any(|h| h.id == id), "there's already a webhook named '{id}'");
+                let auth = WebhookAuth::parse(&auth)?;
+                upsert_webhook(config, WebhookConfig { id: id.clone(), agent, prompt, enabled: true, auth })?;
+                Ok(auth)
+            })?;
             println!("webhook '{id}' added ({}) — it takes no calls until it has a credential: `warden-server webhooks token {id}`", auth.as_str());
         }
         WebhooksCommand::Pause { id } => {
-            let i = position(&config, &id)?;
-            config.webhooks[i].enabled = false;
-            save_config(&config_path, &config)?;
+            update_config(&config_path, required, |config| {
+                let i = position(config, &id)?;
+                config.webhooks[i].enabled = false;
+                Ok(())
+            })?;
             println!("webhook '{id}' paused — calls are refused until `resume`");
         }
         WebhooksCommand::Resume { id } => {
-            let i = position(&config, &id)?;
-            config.webhooks[i].enabled = true;
-            save_config(&config_path, &config)?;
+            update_config(&config_path, required, |config| {
+                let i = position(config, &id)?;
+                config.webhooks[i].enabled = true;
+                Ok(())
+            })?;
             println!("webhook '{id}' takes calls again");
         }
         WebhooksCommand::Remove { id } => {
-            let i = position(&config, &id)?;
-            config.webhooks.remove(i);
-            save_config(&config_path, &config)?;
+            update_config(&config_path, required, |config| {
+                let i = position(config, &id)?;
+                config.webhooks.remove(i);
+                Ok(())
+            })?;
             tokens.revoke(&id)?;
             println!("webhook '{id}' and its token removed — its conversation stays on the hub");
         }
         WebhooksCommand::Token { id } => {
+            let config = load_config_from_path(&config_path, required)?;
             let i = position(&config, &id)?;
             // A token or a signing secret, whichever the webhook was made for.
             let auth = config.webhooks[i].auth;
