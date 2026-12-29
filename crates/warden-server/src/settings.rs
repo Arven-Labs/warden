@@ -618,7 +618,8 @@ fn write_config(path: &Path, previous: Option<&[u8]>, previous_secrets: Option<&
 /// Both, because the save moved the secrets across: a config put back alone would run on the keys the refused save wrote.
 /// Only what the save left (`written`) is undone: if either file changed since, both stay as they are (P236).
 fn put_back(path: &Path, previous: &Option<Vec<u8>>, previous_secrets: &Option<Vec<u8>>, written: &Written) -> anyhow::Result<()> {
-    // P236: with no lock the files stay as the refused save left them, and that is what the person has to hear.
+    // P236: with no lock, or with files that can't be read, nothing is undone and nobody has looked at the disk: the refused
+    // settings may still be there, and that is what the person has to hear.
     let still_refused = |err: anyhow::Error| {
         // The lock's own "busy" text speaks of a save that did not happen, which is not what failed here.
         let cause = format!("{err:#}").replace("; the settings were not saved, try again", "");

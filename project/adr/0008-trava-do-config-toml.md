@@ -26,4 +26,5 @@ Vários processos gravam `config.toml` e `config.secrets.toml` (hub, CLI, deskto
 - Quem salva na tela enquanto outro grava recebe `conflict` e precisa recarregar.
 - A conferência só protege contra quem também pega a trava. Um editor de texto, um Warden antigo ou um sistema sem trava ainda entram entre a conferência e a escrita.
 - Publicadores e curadores mandam a lista inteira, sem versão de base: a conferência cobre só o intervalo dentro do pedido.
+- Exceções ao que está acima: `apply_bundle`, `import_instance` e `restore_members` seguram a trava enquanto copiam dados, sem teto de tempo; `apply_bundle` grava o arquivo direto, sem `rename`; a exportação apaga o `config.lock` do pacote que ela mesma gerou.
 - Os limites estão no P236 do `PENDING.md`.
