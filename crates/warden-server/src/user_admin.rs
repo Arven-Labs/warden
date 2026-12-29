@@ -225,7 +225,6 @@ pub async fn open_member_data_at_sign_in(
         let mut config = load_config_from_path(&config_path, false)?;
         match open_member_key(&mut config, id, password, can_show_code)? {
             None => return Ok(None),
-            Some((key, code, false)) => (key, code),
             // Something is to be saved: read it again and change it with the settings lock held, so another
             // writer's change isn't overwritten by the read from before the wait (P236).
             Some(_) => {
