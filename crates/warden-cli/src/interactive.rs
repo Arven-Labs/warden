@@ -61,7 +61,7 @@ use tokio::sync::{mpsc, oneshot};
 use unicode_width::UnicodeWidthStr;
 use warden_bootstrap::{
     build_model_for, default_limit_configs, default_model_for, load_config_from_path, remove_agent_references, remove_provider_references,
-    remove_combo, rename_provider_cascade, resolve_vault_path as bootstrap_resolve_vault_path, save_config, scope_to_agent, AgentConfig, AgentExtras, ComboConfig, FileConfig,
+    remove_combo, rename_provider_cascade, resolve_vault_path as bootstrap_resolve_vault_path, scope_to_agent, update_config, AgentConfig, AgentExtras, ComboConfig, FileConfig,
     LimitConfig, LimitScope, Overrides, Provider, ProviderConfig, SshHostConfig,
 };
 use warden_core::model::{Message, ModelProvider, StreamEvent, Usage};
@@ -2065,6 +2065,17 @@ fn validate_limit_target(scope: LimitScope, target: &str, known_agents: &[String
     }
 }
 
+/// Checks that an agent-scoped limit still names an agent in `config` (P236): the prompt checked the agent list it read before, so
+/// the change is checked again against the file the lock gives us.
+fn ensure_limit_target_exists(config: &FileConfig, limit: &LimitConfig) -> anyhow::Result<()> {
+    if let (LimitScope::Agent, Some(target)) = (limit.scope, limit.target.as_deref()) {
+        if !config.agents.iter().any(|a| a.id == target) {
+            anyhow::bail!(tr!("target.agent_missing", id = target));
+        }
+    }
+    Ok(())
+}
+
 /// The effective `[[limits]]` list a wizard edit should start from: the file's own list when it
 /// has one, or the built-in safety net materialized into real entries when it's `None` — so
 /// `/limits add`/`edit` on a config that never customized limits never silently drops the default
@@ -2189,18 +2200,28 @@ fn limits_cancelled(terminal: &mut CliTerminal, what_key: &str) -> anyhow::Resul
 }
 
 async fn wizard_limits_add(terminal: &mut CliTerminal, session: &mut CliSession) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
-    let materialized = config.limits.is_none();
-    let mut limits = effective_limit_configs(&config);
+    let config = load_fresh_config(session.config_path.as_deref())?;
+    let limits = effective_limit_configs(&config);
 
     let Some(limit) = prompt_limit(terminal, &config, &limits, None).await? else {
         return limits_cancelled(terminal, "cancelled.creation");
     };
     let id = limit.id.clone();
-    limits.push(limit);
-    config.limits = Some(limits);
-
-    save_config_and_reload(session, &config).await?;
+    let materialized = save_config_change_and_reload(session, |config| {
+        let materialized = config.limits.is_none();
+        let mut limits = effective_limit_configs(config);
+        if limits.iter().any(|l| l.id == limit.id) {
+            anyhow::bail!(tr!("limit_prompt.id_taken", id = limit.id));
+        }
+        ensure_limit_target_exists(config, &limit)?;
+        if let Err(err) = limit.to_limit() {
+            anyhow::bail!("{err:#}");
+        }
+        limits.push(limit);
+        config.limits = Some(limits);
+        Ok(materialized)
+    })
+    .await?;
     let mut lines = vec![(tr!("limits.created", id = id), Style::default())];
     if materialized {
         lines.push((tr!("limits.kept_safety_net"), dim_style()));
@@ -2209,9 +2230,8 @@ async fn wizard_limits_add(terminal: &mut CliTerminal, session: &mut CliSession)
 }
 
 async fn wizard_limits_edit(terminal: &mut CliTerminal, session: &mut CliSession, target_id: String) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
-    let materialized = config.limits.is_none();
-    let mut limits = effective_limit_configs(&config);
+    let config = load_fresh_config(session.config_path.as_deref())?;
+    let limits = effective_limit_configs(&config);
     let Some(index) = limits.iter().position(|l| l.id == target_id) else {
         return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(tr!("limits.not_found", id = target_id), Style::default())]);
     };
@@ -2221,10 +2241,51 @@ async fn wizard_limits_edit(terminal: &mut CliTerminal, session: &mut CliSession
         return limits_cancelled(terminal, "cancelled.edit");
     };
     let new_id = updated.id.clone();
-    limits[index] = updated;
-    config.limits = Some(limits);
-
-    save_config_and_reload(session, &config).await?;
+    let materialized = save_config_change_and_reload(session, |config| {
+        let materialized = config.limits.is_none();
+        let mut limits = effective_limit_configs(config);
+        let Some(index) = limits.iter().position(|l| l.id == target_id) else {
+            anyhow::bail!(tr!("limits.not_found", id = target_id));
+        };
+        if updated.id != target_id && limits.iter().any(|l| l.id == updated.id) {
+            anyhow::bail!(tr!("limit_prompt.id_taken", id = updated.id));
+        }
+        let fresh = &mut limits[index];
+        if updated.id != current.id {
+            fresh.id = updated.id.clone();
+        }
+        if updated.scope != current.scope {
+            fresh.scope = updated.scope;
+        }
+        if updated.target != current.target {
+            fresh.target = updated.target.clone();
+        }
+        if updated.window_hours != current.window_hours {
+            fresh.window_hours = updated.window_hours;
+        }
+        if updated.max_tokens != current.max_tokens {
+            fresh.max_tokens = updated.max_tokens;
+        }
+        if updated.max_cost_usd != current.max_cost_usd {
+            fresh.max_cost_usd = updated.max_cost_usd;
+        }
+        // The prompt shows these two rounded to whole percent, so "changed" is measured from the value that display parses
+        // back to, not from the stored fraction (0.825 shown as 82/83% must not look edited on Enter).
+        let percent_baseline = |value: Option<f64>| value.and_then(|n| parse_optional_percent(&format!("{:.0}", n * 100.0)).ok().flatten());
+        if updated.warn_at != percent_baseline(current.warn_at) {
+            fresh.warn_at = updated.warn_at;
+        }
+        if updated.extend_step != percent_baseline(current.extend_step) {
+            fresh.extend_step = updated.extend_step;
+        }
+        ensure_limit_target_exists(config, &limits[index])?;
+        if let Err(err) = limits[index].to_limit() {
+            anyhow::bail!("{err:#}");
+        }
+        config.limits = Some(limits);
+        Ok(materialized)
+    })
+    .await?;
     let mut lines = vec![(tr!("limits.updated", id = new_id), Style::default())];
     if materialized {
         lines.push((tr!("limits.kept_defaults"), dim_style()));
@@ -2233,8 +2294,8 @@ async fn wizard_limits_edit(terminal: &mut CliTerminal, session: &mut CliSession
 }
 
 async fn cmd_limits_remove(terminal: &mut CliTerminal, session: &mut CliSession, id: String) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
-    let mut limits = effective_limit_configs(&config);
+    let config = load_fresh_config(session.config_path.as_deref())?;
+    let limits = effective_limit_configs(&config);
     if !limits.iter().any(|l| l.id == id) {
         return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(tr!("limits.not_found", id = id), Style::default())]);
     }
@@ -2244,9 +2305,16 @@ async fn cmd_limits_remove(terminal: &mut CliTerminal, session: &mut CliSession,
     if !matches!(answer.trim().to_lowercase().as_str(), "s" | "sim" | "y" | "yes") {
         return limits_cancelled(terminal, "cancelled.removal");
     }
-    limits.retain(|l| l.id != id);
-    config.limits = Some(limits);
-    save_config_and_reload(session, &config).await?;
+    save_config_change_and_reload(session, |config| {
+        let mut limits = effective_limit_configs(config);
+        if !limits.iter().any(|l| l.id == id) {
+            anyhow::bail!(tr!("limits.not_found", id = id));
+        }
+        limits.retain(|l| l.id != id);
+        config.limits = Some(limits);
+        Ok(())
+    })
+    .await?;
     render_message_card(terminal, &tr!("limits.title"), accent_style(), vec![(tr!("limits.removed", id = id), Style::default())])
 }
 
@@ -2254,7 +2322,7 @@ async fn cmd_limits_remove(terminal: &mut CliTerminal, session: &mut CliSession,
 /// agent), hence the confirmation and the explicit warning in the prompt itself, not just the
 /// generic "(s/n)" the other confirmations use.
 async fn cmd_limits_off(terminal: &mut CliTerminal, session: &mut CliSession) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
+    let config = load_fresh_config(session.config_path.as_deref())?;
     if config.limits.as_ref().is_some_and(Vec::is_empty) {
         return render_message_card(terminal, &tr!("limits.title"), accent_style(), vec![(tr!("limits.already_off"), Style::default())]);
     }
@@ -2264,15 +2332,18 @@ async fn cmd_limits_off(terminal: &mut CliTerminal, session: &mut CliSession) ->
     if !matches!(answer.trim().to_lowercase().as_str(), "s" | "sim" | "y" | "yes") {
         return limits_cancelled(terminal, "cancelled.disable");
     }
-    config.limits = Some(Vec::new());
-    save_config_and_reload(session, &config).await?;
+    save_config_change_and_reload(session, |config| {
+        config.limits = Some(Vec::new());
+        Ok(())
+    })
+    .await?;
     render_message_card(terminal, &tr!("limits.title"), accent_style(), vec![(tr!("limits.all_off"), Style::default())])
 }
 
 /// `/limits reset` — back to the built-in safety net (`limits` field removed from the file, not
 /// written as `[]`), discarding any customized list.
 async fn cmd_limits_reset(terminal: &mut CliTerminal, session: &mut CliSession) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
+    let config = load_fresh_config(session.config_path.as_deref())?;
     if config.limits.is_none() {
         return render_message_card(terminal, &tr!("limits.title"), accent_style(), vec![(tr!("limits.already_default"), Style::default())]);
     }
@@ -2282,8 +2353,11 @@ async fn cmd_limits_reset(terminal: &mut CliTerminal, session: &mut CliSession) 
     if !matches!(answer.trim().to_lowercase().as_str(), "s" | "sim" | "y" | "yes") {
         return limits_cancelled(terminal, "cancelled.restore");
     }
-    config.limits = None;
-    save_config_and_reload(session, &config).await?;
+    save_config_change_and_reload(session, |config| {
+        config.limits = None;
+        Ok(())
+    })
+    .await?;
     render_message_card(terminal, &tr!("limits.title"), accent_style(), vec![(tr!("limits.reset_done"), Style::default())])
 }
 
@@ -2331,18 +2405,24 @@ async fn cmd_prices_list(terminal: &mut CliTerminal, session: &CliSession) -> an
 }
 
 async fn wizard_prices_add(terminal: &mut CliTerminal, session: &mut CliSession) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
+    let config = load_fresh_config(session.config_path.as_deref())?;
     let Some(price) = prompt_price(terminal, &config.prices, None).await? else {
         return render_message_card(terminal, &tr!("prices.title"), dim_style(), vec![(tr!("prices.add_cancelled"), dim_style())]);
     };
     let model = price.model.clone();
-    config.prices.push(price);
-    save_config_and_reload(session, &config).await?;
+    save_config_change_and_reload(session, |config| {
+        if config.prices.iter().any(|p| p.model == price.model) {
+            anyhow::bail!(tr!("price_prompt.model_taken", model = price.model));
+        }
+        config.prices.push(price);
+        Ok(())
+    })
+    .await?;
     render_message_card(terminal, &tr!("prices.title"), accent_style(), vec![(tr!("prices.added", model = model), Style::default())])
 }
 
 async fn wizard_prices_edit(terminal: &mut CliTerminal, session: &mut CliSession, target_model: String) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
+    let config = load_fresh_config(session.config_path.as_deref())?;
     let Some(index) = config.prices.iter().position(|p| p.model == target_model) else {
         return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(tr!("prices.not_found_list", model = target_model), Style::default())]);
     };
@@ -2351,13 +2431,31 @@ async fn wizard_prices_edit(terminal: &mut CliTerminal, session: &mut CliSession
         return render_message_card(terminal, &tr!("prices.title"), dim_style(), vec![(tr!("prices.edit_cancelled"), dim_style())]);
     };
     let model = updated.model.clone();
-    config.prices[index] = updated;
-    save_config_and_reload(session, &config).await?;
+    save_config_change_and_reload(session, |config| {
+        let Some(index) = config.prices.iter().position(|p| p.model == target_model) else {
+            anyhow::bail!(tr!("prices.not_found_list", model = target_model));
+        };
+        if updated.model != target_model && config.prices.iter().any(|p| p.model == updated.model) {
+            anyhow::bail!(tr!("price_prompt.model_taken", model = updated.model));
+        }
+        let fresh = &mut config.prices[index];
+        if updated.model != current.model {
+            fresh.model = updated.model.clone();
+        }
+        if updated.input_per_mtok != current.input_per_mtok {
+            fresh.input_per_mtok = updated.input_per_mtok;
+        }
+        if updated.output_per_mtok != current.output_per_mtok {
+            fresh.output_per_mtok = updated.output_per_mtok;
+        }
+        Ok(())
+    })
+    .await?;
     render_message_card(terminal, &tr!("prices.title"), accent_style(), vec![(tr!("prices.updated", model = model), Style::default())])
 }
 
 async fn cmd_prices_remove(terminal: &mut CliTerminal, session: &mut CliSession, model: String) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
+    let config = load_fresh_config(session.config_path.as_deref())?;
     if !config.prices.iter().any(|p| p.model == model) {
         return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(tr!("prices.not_found", model = model), Style::default())]);
     }
@@ -2367,8 +2465,14 @@ async fn cmd_prices_remove(terminal: &mut CliTerminal, session: &mut CliSession,
     if !matches!(answer.trim().to_lowercase().as_str(), "s" | "sim" | "y" | "yes") {
         return render_message_card(terminal, &tr!("prices.title"), dim_style(), vec![(tr!("prices.remove_cancelled"), dim_style())]);
     }
-    config.prices.retain(|p| p.model != model);
-    save_config_and_reload(session, &config).await?;
+    save_config_change_and_reload(session, |config| {
+        if !config.prices.iter().any(|p| p.model == model) {
+            anyhow::bail!(tr!("prices.not_found", model = model));
+        }
+        config.prices.retain(|p| p.model != model);
+        Ok(())
+    })
+    .await?;
     render_message_card(terminal, &tr!("prices.title"), accent_style(), vec![(tr!("prices.removed", model = model), Style::default())])
 }
 
@@ -2442,7 +2546,7 @@ async fn prompt_provider_id(terminal: &mut CliTerminal, providers: &[ProviderCon
 }
 
 async fn wizard_models_add(terminal: &mut CliTerminal, session: &mut CliSession) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
+    let config = load_fresh_config(session.config_path.as_deref())?;
 
     let Some(kind) = prompt_provider_kind(terminal, Provider::Gemini).await? else {
         return render_message_card(terminal, &tr!("models.title"), dim_style(), vec![(tr!("prices.add_cancelled"), dim_style())]);
@@ -2465,18 +2569,23 @@ async fn wizard_models_add(terminal: &mut CliTerminal, session: &mut CliSession)
         return render_message_card(terminal, &tr!("models.title"), dim_style(), vec![(tr!("prices.add_cancelled"), dim_style())]);
     };
 
-    let had_active_provider = config.active_provider.is_some();
-    config.providers.push(ProviderConfig { id: id.clone(), kind, api_key: non_empty(api_key), base_url, model: non_empty(model_input), node: None });
-    if !had_active_provider {
-        config.active_provider = Some(id.clone());
-    }
-
-    save_config_or_report(session, &config).await?;
+    let provider = ProviderConfig { id: id.clone(), kind, api_key: non_empty(api_key), base_url, model: non_empty(model_input), node: None };
+    save_config_change(session, |config| {
+        if config.providers.iter().any(|p| p.id == id) {
+            anyhow::bail!(tr!("models.id_taken", id = id));
+        }
+        config.providers.push(provider);
+        if config.active_provider.is_none() {
+            config.active_provider = Some(id.clone());
+        }
+        Ok(())
+    })
+    .await?;
     render_message_card(terminal, &tr!("models.title"), accent_style(), vec![(tr!("models.added", id = id), Style::default())])
 }
 
 async fn wizard_models_edit(terminal: &mut CliTerminal, session: &mut CliSession, target_id: String) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
+    let config = load_fresh_config(session.config_path.as_deref())?;
     let Some(index) = config.providers.iter().position(|p| p.id == target_id) else {
         return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(tr!("models.not_found", id = target_id), Style::default())]);
     };
@@ -2488,50 +2597,93 @@ async fn wizard_models_edit(terminal: &mut CliTerminal, session: &mut CliSession
     let Some(new_id) = prompt_provider_id(terminal, &config.providers, &current.id, Some(&current.id)).await? else {
         return render_message_card(terminal, &tr!("models.title"), dim_style(), vec![(tr!("prices.edit_cancelled"), dim_style())]);
     };
-    let Some(api_key) = prompt_field(terminal, &tr!("models.prompt_api_key"), current.api_key.as_deref().unwrap_or("")).await? else {
+    let Some(api_key_input) = prompt_field(terminal, &tr!("models.prompt_api_key"), current.api_key.as_deref().unwrap_or("")).await? else {
         return render_message_card(terminal, &tr!("models.title"), dim_style(), vec![(tr!("prices.edit_cancelled"), dim_style())]);
     };
-    let base_url = if kind == Provider::OpenaiCompatible {
-        let Some(input) = prompt_field(terminal, " base url ", current.base_url.as_deref().unwrap_or("")).await? else {
+    let api_key_changed = api_key_input != current.api_key.as_deref().unwrap_or("");
+    let api_key = non_empty(api_key_input);
+    let (base_url_changed, base_url) = if kind == Provider::OpenaiCompatible {
+        let baseline = current.base_url.as_deref().unwrap_or("");
+        let Some(input) = prompt_field(terminal, " base url ", baseline).await? else {
             return render_message_card(terminal, &tr!("models.title"), dim_style(), vec![(tr!("prices.edit_cancelled"), dim_style())]);
         };
-        non_empty(input)
+        let changed = input != baseline;
+        (changed, non_empty(input))
+    } else if current.kind == Provider::OpenaiCompatible {
+        // Leaving the OpenAI-compatible kind drops its endpoint: the new kind would carry on sending to the old server.
+        (true, None)
     } else {
-        None
+        // A base_url on another kind is set by hand (P131) and isn't shown here; leave it as it is.
+        (false, None)
     };
     let model_default = current.model.clone().unwrap_or_else(|| default_model_for(kind).unwrap_or("").to_string());
     let Some(model_input) = prompt_field(terminal, " model ", &model_default).await? else {
         return render_message_card(terminal, &tr!("models.title"), dim_style(), vec![(tr!("prices.edit_cancelled"), dim_style())]);
     };
+    let model_changed = model_input != model_default;
+    let model = non_empty(model_input);
+    let id_changed = new_id != current.id;
+    let kind_changed = kind != current.kind;
 
     let old_id = current.id.clone();
-    // A node's model (P93) isn't set up from this wizard; editing one keeps its node.
-    config.providers[index] = ProviderConfig { id: new_id.clone(), kind, api_key: non_empty(api_key), base_url, model: non_empty(model_input), node: current.node.clone() };
-    if new_id != old_id {
-        rename_provider_cascade(&mut config, &old_id, &new_id);
-        if session.provider_id.as_deref() == Some(old_id.as_str()) {
-            session.provider_id = Some(new_id.clone());
+    save_config_change(session, |config| {
+        let Some(index) = config.providers.iter().position(|p| p.id == old_id) else {
+            anyhow::bail!(tr!("models.not_found", id = old_id));
+        };
+        if new_id != old_id && config.providers.iter().any(|p| p.id == new_id) {
+            anyhow::bail!(tr!("models.id_taken", id = new_id));
         }
+        // Only the field the person changed is applied to the provider as it is now; a node (P93) or another field changed
+        // meanwhile stays. "Changed" is measured from the text the prompt showed, not from the parsed value (a default model or
+        // a rounded percent can parse differently).
+        let fresh = &mut config.providers[index];
+        if id_changed {
+            fresh.id = new_id.clone();
+        }
+        if kind_changed {
+            fresh.kind = kind;
+        }
+        if api_key_changed {
+            fresh.api_key = api_key.clone();
+        }
+        if base_url_changed {
+            fresh.base_url = base_url.clone();
+        }
+        if model_changed {
+            fresh.model = model.clone();
+        }
+        if new_id != old_id {
+            rename_provider_cascade(config, &old_id, &new_id);
+        }
+        Ok(())
+    })
+    .await?;
+    if new_id != old_id && session.provider_id.as_deref() == Some(old_id.as_str()) {
+        session.provider_id = Some(new_id.clone());
     }
-
-    save_config_or_report(session, &config).await?;
     render_message_card(terminal, &tr!("models.title"), accent_style(), vec![(tr!("models.updated", id = new_id), Style::default())])
 }
 
 async fn cmd_models_remove(terminal: &mut CliTerminal, session: &mut CliSession, id: String) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
-    let before = config.providers.len();
-    config.providers.retain(|p| p.id != id);
-    if config.providers.len() == before {
+    let config = load_fresh_config(session.config_path.as_deref())?;
+    if !config.providers.iter().any(|p| p.id == id) {
         return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(tr!("models.not_found", id = id), Style::default())]);
     }
-    remove_provider_references(&mut config, &id);
-    // Also a combo this removal emptied (and so deleted).
-    if session.provider_id.as_deref().is_some_and(|sid| sid == id || (!config.providers.iter().any(|p| p.id == sid) && !config.combos.iter().any(|c| c.id == sid))) {
+    let session_provider_id = session.provider_id.clone();
+    let clear_active = save_config_change(session, |config| {
+        let before = config.providers.len();
+        config.providers.retain(|p| p.id != id);
+        if config.providers.len() == before {
+            anyhow::bail!(tr!("models.not_found", id = id));
+        }
+        remove_provider_references(config, &id);
+        // Also a combo this removal emptied (and so deleted).
+        Ok(session_provider_id.as_deref().is_some_and(|sid| sid == id || (!config.providers.iter().any(|p| p.id == sid) && !config.combos.iter().any(|c| c.id == sid))))
+    })
+    .await?;
+    if clear_active {
         session.provider_id = None;
     }
-
-    save_config_or_report(session, &config).await?;
     render_message_card(terminal, &tr!("models.title"), accent_style(), vec![(tr!("models.removed", id = id), Style::default())])
 }
 
@@ -2546,28 +2698,36 @@ async fn cmd_combos_list(terminal: &mut CliTerminal, session: &CliSession) -> an
 
 /// `/combos add` creates the combo, or replaces the providers of one that already has this name.
 async fn cmd_combos_add(terminal: &mut CliTerminal, session: &mut CliSession, id: String, members: Vec<String>) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
-    let mut combos: Vec<ComboConfig> = config.combos.iter().filter(|c| c.id != id).cloned().collect();
-    combos.push(ComboConfig { id: id.clone(), providers: members });
-    match warden_bootstrap::settings::check_combos(combos, &config.providers) {
-        Ok(checked) => config.combos = checked,
-        Err(message) => return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(message, Style::default())]),
-    }
-    save_config_or_report(session, &config).await?;
-    let combo = config.combos.iter().find(|c| c.id == id).map(|c| c.providers.join(" → ")).unwrap_or_default();
+    let combo = save_config_change(session, |config| {
+        let mut combos: Vec<ComboConfig> = config.combos.iter().filter(|c| c.id != id).cloned().collect();
+        combos.push(ComboConfig { id: id.clone(), providers: members });
+        match warden_bootstrap::settings::check_combos(combos, &config.providers) {
+            Ok(checked) => config.combos = checked,
+            Err(message) => anyhow::bail!(message),
+        }
+        Ok(config.combos.iter().find(|c| c.id == id).map(|c| c.providers.join(" → ")).unwrap_or_default())
+    })
+    .await?;
     render_message_card(terminal, "combos", accent_style(), vec![(tr!("combos.saved", id = id, combo = combo), Style::default())])
 }
 
 async fn cmd_combos_remove(terminal: &mut CliTerminal, session: &mut CliSession, id: String) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
+    let config = load_fresh_config(session.config_path.as_deref())?;
     if !config.combos.iter().any(|c| c.id == id) {
         return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(tr!("combos.not_found", id = id), Style::default())]);
     }
-    remove_combo(&mut config, &id);
-    if session.provider_id.as_deref() == Some(id.as_str()) {
+    let session_provider_id = session.provider_id.clone();
+    let clear_active = save_config_change(session, |config| {
+        if !config.combos.iter().any(|c| c.id == id) {
+            anyhow::bail!(tr!("combos.not_found", id = id));
+        }
+        remove_combo(config, &id);
+        Ok(session_provider_id.as_deref() == Some(id.as_str()))
+    })
+    .await?;
+    if clear_active {
         session.provider_id = None;
     }
-    save_config_or_report(session, &config).await?;
     render_message_card(terminal, "combos", accent_style(), vec![(tr!("combos.removed", id = id), Style::default())])
 }
 
@@ -2835,6 +2995,22 @@ fn delegation_model_ids(config: &FileConfig) -> Vec<String> {
     config.providers.iter().map(|p| p.id.clone()).chain(config.combos.iter().map(|c| c.id.clone())).chain(config.model_policies.iter().map(|p| p.id.clone())).collect()
 }
 
+/// Checks the references an agent carries (its default provider and the models it may delegate with) against `config` (P236): the
+/// prompts checked the list they read before, so the change is checked again against the file the lock gives us.
+fn ensure_agent_references(config: &FileConfig, agent: &AgentConfig) -> anyhow::Result<()> {
+    if let Some(provider_id) = agent.provider_id.as_deref() {
+        if !config.providers.iter().any(|p| p.id == provider_id) {
+            anyhow::bail!(tr!("agents.provider_missing", id = provider_id));
+        }
+    }
+    let known = delegation_model_ids(config);
+    if let Some(missing) = agent.delegation_models.iter().find(|m| !known.iter().any(|k| k == *m)) {
+        let available = if known.is_empty() { tr!("agents.none_registered") } else { known.join(", ") };
+        anyhow::bail!(tr!("agents.model_missing", id = missing, available = available));
+    }
+    Ok(())
+}
+
 async fn prompt_agent_flag(terminal: &mut CliTerminal, title: &str, initial: bool) -> anyhow::Result<Option<bool>> {
     let initial_text = if initial { tr!("common.yes_letter") } else { "n".to_string() };
     loop {
@@ -2852,7 +3028,7 @@ async fn prompt_agent_flag(terminal: &mut CliTerminal, title: &str, initial: boo
 }
 
 async fn wizard_agents_create(terminal: &mut CliTerminal, session: &mut CliSession) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
+    let config = load_fresh_config(session.config_path.as_deref())?;
 
     let Some(id) = prompt_agent_id(terminal, &config.agents, "", None).await? else {
         return agents_cancelled(terminal, "cancelled.creation");
@@ -2906,7 +3082,7 @@ async fn wizard_agents_create(terminal: &mut CliTerminal, session: &mut CliSessi
         return agents_cancelled(terminal, "cancelled.creation");
     };
 
-    config.agents.push(AgentConfig {
+    let agent = AgentConfig {
         id: id.clone(),
         persona,
         provider_id,
@@ -2926,12 +3102,20 @@ async fn wizard_agents_create(terminal: &mut CliTerminal, session: &mut CliSessi
         can_create_workers,
         can_message_user,
         can_choose_models,
-    });
-    if let Err(message) = warden_bootstrap::org::check_hierarchy(&config.agents) {
-        return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(message, Style::default())]);
-    }
-
-    save_config_or_report(session, &config).await?;
+    };
+    let id_for_closure = id.clone();
+    save_config_change(session, move |config| {
+        if config.agents.iter().any(|a| a.id == id_for_closure) {
+            anyhow::bail!(tr!("agents.id_taken", id = id_for_closure));
+        }
+        ensure_agent_references(config, &agent)?;
+        config.agents.push(agent);
+        if let Err(message) = warden_bootstrap::org::check_hierarchy(&config.agents) {
+            anyhow::bail!(message);
+        }
+        Ok(())
+    })
+    .await?;
     render_message_card(terminal, &tr!("agents.title"), accent_style(), vec![(tr!("agents.created", id = id), Style::default())])
 }
 
@@ -2941,12 +3125,11 @@ fn agents_cancelled(terminal: &mut CliTerminal, what_key: &str) -> anyhow::Resul
 }
 
 async fn wizard_agents_edit(terminal: &mut CliTerminal, session: &mut CliSession, target_id: String) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
+    let config = load_fresh_config(session.config_path.as_deref())?;
     // P84: members' own agents are theirs — not the owner's to edit here.
-    let Some(index) = config.agents.iter().position(|a| a.id == target_id && a.owner.is_none()) else {
+    let Some(current) = config.agents.iter().find(|a| a.id == target_id && a.owner.is_none()).cloned() else {
         return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(tr!("agents.not_found", id = target_id), Style::default())]);
     };
-    let current = config.agents[index].clone();
 
     let Some(new_id) = prompt_agent_id(terminal, &config.agents, &current.id, Some(&current.id)).await? else {
         return agents_cancelled(terminal, "cancelled.edit");
@@ -3001,7 +3184,7 @@ async fn wizard_agents_edit(terminal: &mut CliTerminal, session: &mut CliSession
     };
 
     let old_id = current.id.clone();
-    config.agents[index] = AgentConfig {
+    let updated_agent = AgentConfig {
         id: new_id.clone(),
         persona,
         provider_id,
@@ -3015,44 +3198,120 @@ async fn wizard_agents_edit(terminal: &mut CliTerminal, session: &mut CliSession
         role,
         reports_to,
         owner: None,
-        shared_with: current.shared_with.clone(),
+        shared_with: Vec::new(),
         delegation_models,
         can_start_tasks,
         can_create_workers,
         can_message_user,
         can_choose_models,
     };
-    // Whoever reported to it under the old name reports to it under the new one.
-    warden_bootstrap::org::rename_in_reports(&mut config.agents, &old_id, &new_id);
-    if let Err(message) = warden_bootstrap::org::check_hierarchy(&config.agents) {
-        return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(message, Style::default())]);
-    }
+    let target = target_id.clone();
+    let new_id_for_closure = new_id.clone();
+    save_config_change(session, move |config| {
+        let Some(index) = config.agents.iter().position(|a| a.id == target && a.owner.is_none()) else {
+            anyhow::bail!(tr!("agents.not_found", id = target));
+        };
+        if updated_agent.id != current.id && config.agents.iter().any(|a| a.id == updated_agent.id) {
+            anyhow::bail!(tr!("agents.id_taken", id = updated_agent.id));
+        }
+        // Only the fields the person changed are applied to the agent as it is now; another writer's change to the same entry
+        // or to its shares stays.
+        let fresh = &mut config.agents[index];
+        if updated_agent.id != current.id {
+            fresh.id = updated_agent.id.clone();
+        }
+        if updated_agent.persona != current.persona {
+            fresh.persona = updated_agent.persona.clone();
+        }
+        if updated_agent.provider_id != current.provider_id {
+            fresh.provider_id = updated_agent.provider_id.clone();
+        }
+        if updated_agent.can_delegate_to_agents != current.can_delegate_to_agents {
+            fresh.can_delegate_to_agents = updated_agent.can_delegate_to_agents;
+        }
+        if updated_agent.can_manage_agents != current.can_manage_agents {
+            fresh.can_manage_agents = updated_agent.can_manage_agents;
+        }
+        if updated_agent.can_message_agents != current.can_message_agents {
+            fresh.can_message_agents = updated_agent.can_message_agents;
+        }
+        if updated_agent.can_manage_tasks != current.can_manage_tasks {
+            fresh.can_manage_tasks = updated_agent.can_manage_tasks;
+        }
+        let blank_keeps_no_tools = updated_agent.allowed_tools.is_none() && current.allowed_tools.as_ref().is_some_and(Vec::is_empty);
+        if updated_agent.allowed_tools != current.allowed_tools && !blank_keeps_no_tools {
+            fresh.allowed_tools = updated_agent.allowed_tools.clone();
+        }
+        if updated_agent.autonomy != current.autonomy {
+            fresh.autonomy = updated_agent.autonomy;
+        }
+        if updated_agent.approval_required != current.approval_required {
+            fresh.approval_required = updated_agent.approval_required.clone();
+        }
+        if updated_agent.role != current.role {
+            fresh.role = updated_agent.role.clone();
+        }
+        if updated_agent.reports_to != current.reports_to {
+            fresh.reports_to = updated_agent.reports_to.clone();
+        }
+        if updated_agent.delegation_models != current.delegation_models {
+            fresh.delegation_models = updated_agent.delegation_models.clone();
+        }
+        if updated_agent.can_start_tasks != current.can_start_tasks {
+            fresh.can_start_tasks = updated_agent.can_start_tasks;
+        }
+        if updated_agent.can_create_workers != current.can_create_workers {
+            fresh.can_create_workers = updated_agent.can_create_workers;
+        }
+        if updated_agent.can_message_user != current.can_message_user {
+            fresh.can_message_user = updated_agent.can_message_user;
+        }
+        if updated_agent.can_choose_models != current.can_choose_models {
+            fresh.can_choose_models = updated_agent.can_choose_models;
+        }
+        let merged = config.agents[index].clone();
+        ensure_agent_references(config, &merged)?;
+        // Whoever reported to it under the old name reports to it under the new one.
+        if new_id_for_closure != current.id {
+            warden_bootstrap::org::rename_in_reports(&mut config.agents, &current.id, &new_id_for_closure);
+        }
+        if let Err(message) = warden_bootstrap::org::check_hierarchy(&config.agents) {
+            anyhow::bail!(message);
+        }
+        Ok(())
+    })
+    .await?;
     if new_id != old_id && session.agent_id.as_deref() == Some(old_id.as_str()) {
         session.agent_id = Some(new_id.clone());
     }
 
-    save_config_or_report(session, &config).await?;
     render_message_card(terminal, &tr!("agents.title"), accent_style(), vec![(tr!("agents.updated", id = new_id), Style::default())])
 }
 
 async fn cmd_agents_remove(terminal: &mut CliTerminal, session: &mut CliSession, id: String) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
+    let config = load_fresh_config(session.config_path.as_deref())?;
     if !config.agents.iter().any(|a| a.id == id && a.owner.is_none()) {
         return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(tr!("agents.not_found", id = id), Style::default())]);
     }
     // Also takes the agent out of the SSH servers that named it: a server left with no agent is
     // switched off rather than opened to every agent, and no dangling name is left behind.
-    let effects = remove_agent_references(&mut config, &id);
-    if session.agent_id.as_deref() == Some(id.as_str()) {
+    let id_for_closure = id.clone();
+    let session_agent_id = session.agent_id.clone();
+    let (effects, clear_active) = save_config_change(session, move |config| {
+        if !config.agents.iter().any(|a| a.id == id_for_closure && a.owner.is_none()) {
+            anyhow::bail!(tr!("agents.not_found", id = id_for_closure));
+        }
+        let effects = remove_agent_references(config, &id_for_closure);
+        Ok((effects, session_agent_id.as_deref() == Some(id_for_closure.as_str())))
+    })
+    .await?;
+    if clear_active {
         session.agent_id = None;
     }
-
     // The agent itself is re-read from disk each turn; only a change to an SSH server (baked into the orchestrator by
     // `bootstrap()`) needs a rebuild.
-    if effects.is_empty() {
-        save_config_or_report(session, &config).await?;
-    } else {
-        save_config_and_reload(session, &config).await?;
+    if !effects.is_empty() {
+        session.reload_requested = true;
     }
     let mut lines = vec![(tr!("agents.removed", id = id), Style::default())];
     for effect in effects {
@@ -3175,33 +3434,88 @@ async fn prompt_ssh_host(terminal: &mut CliTerminal, config: &FileConfig, curren
 }
 
 async fn wizard_ssh_add(terminal: &mut CliTerminal, session: &mut CliSession) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
+    let config = load_fresh_config(session.config_path.as_deref())?;
     let Some(host) = prompt_ssh_host(terminal, &config, None).await? else {
         return ssh_cancelled(terminal, "cancelled.creation");
     };
     let id = host.id.clone();
-    config.ssh_hosts.push(host);
-    save_config_and_reload(session, &config).await?;
+    let host_for_closure = host;
+    save_config_change_and_reload(session, move |config| {
+        if config.ssh_hosts.iter().any(|h| h.id == host_for_closure.id) {
+            anyhow::bail!(tr!("ssh_prompt.id_invalid"));
+        }
+        if let Some(unknown) = host_for_closure.agents.iter().find(|a| !config.agents.iter().any(|known| known.id == **a)) {
+            anyhow::bail!(tr!("target.agent_missing", id = unknown));
+        }
+        config.ssh_hosts.push(host_for_closure);
+        Ok(())
+    })
+    .await?;
     render_message_card(terminal, "ssh", accent_style(), vec![(tr!("ssh.added", id = id), Style::default())])
 }
 
 async fn wizard_ssh_edit(terminal: &mut CliTerminal, session: &mut CliSession, target_id: String) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
-    let Some(index) = config.ssh_hosts.iter().position(|h| h.id == target_id) else {
+    let config = load_fresh_config(session.config_path.as_deref())?;
+    let Some(current) = config.ssh_hosts.iter().find(|h| h.id == target_id).cloned() else {
         return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(tr!("ssh.not_found", id = target_id), Style::default())]);
     };
-    let current = config.ssh_hosts[index].clone();
     let Some(host) = prompt_ssh_host(terminal, &config, Some(&current)).await? else {
         return ssh_cancelled(terminal, "cancelled.edit");
     };
     let id = host.id.clone();
-    config.ssh_hosts[index] = host;
-    save_config_and_reload(session, &config).await?;
+    let updated_host = host;
+    save_config_change_and_reload(session, move |config| {
+        let Some(index) = config.ssh_hosts.iter().position(|h| h.id == target_id) else {
+            anyhow::bail!(tr!("ssh.not_found", id = target_id));
+        };
+        if updated_host.id != target_id && config.ssh_hosts.iter().any(|h| h.id == updated_host.id) {
+            anyhow::bail!(tr!("ssh_prompt.id_invalid"));
+        }
+        if updated_host.agents != current.agents {
+            if let Some(unknown) = updated_host.agents.iter().find(|a| !config.agents.iter().any(|known| known.id == **a)) {
+                anyhow::bail!(tr!("target.agent_missing", id = unknown));
+            }
+        }
+        // Only the fields the person changed are applied to the host as it is now; another writer's change to the same entry
+        // stays.
+        let fresh = &mut config.ssh_hosts[index];
+        if updated_host.id != current.id {
+            fresh.id = updated_host.id.clone();
+        }
+        if updated_host.host != current.host {
+            fresh.host = updated_host.host.clone();
+        }
+        if updated_host.user != current.user {
+            fresh.user = updated_host.user.clone();
+        }
+        if updated_host.port != current.port {
+            fresh.port = updated_host.port;
+        }
+        if updated_host.identity_file != current.identity_file {
+            fresh.identity_file = updated_host.identity_file.clone();
+        }
+        if updated_host.enabled != current.enabled {
+            fresh.enabled = updated_host.enabled;
+        }
+        if updated_host.agents != current.agents {
+            fresh.agents = updated_host.agents.clone();
+        }
+        if updated_host.require_approval != current.require_approval {
+            fresh.require_approval = updated_host.require_approval;
+        }
+        let merged = config.ssh_hosts[index].clone();
+        if let Err(err) = merged.to_host().validate() {
+            anyhow::bail!("{err:#}");
+        }
+        config.ssh_hosts[index] = merged;
+        Ok(())
+    })
+    .await?;
     render_message_card(terminal, "ssh", accent_style(), vec![(tr!("ssh.updated", id = id), Style::default())])
 }
 
 async fn cmd_ssh_remove(terminal: &mut CliTerminal, session: &mut CliSession, id: String) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
+    let config = load_fresh_config(session.config_path.as_deref())?;
     if !config.ssh_hosts.iter().any(|h| h.id == id) {
         return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(tr!("ssh.not_found", id = id), Style::default())]);
     }
@@ -3211,18 +3525,26 @@ async fn cmd_ssh_remove(terminal: &mut CliTerminal, session: &mut CliSession, id
     if !matches!(answer.trim().to_lowercase().as_str(), "s" | "sim" | "y" | "yes") {
         return ssh_cancelled(terminal, "cancelled.removal");
     }
-    config.ssh_hosts.retain(|h| h.id != id);
-    save_config_and_reload(session, &config).await?;
+    save_config_change_and_reload(session, |config| {
+        if !config.ssh_hosts.iter().any(|h| h.id == id) {
+            anyhow::bail!(tr!("ssh.not_found", id = id));
+        }
+        config.ssh_hosts.retain(|h| h.id != id);
+        Ok(())
+    })
+    .await?;
     render_message_card(terminal, "ssh", accent_style(), vec![(tr!("ssh.removed", id = id), Style::default())])
 }
 
 async fn cmd_ssh_enable(terminal: &mut CliTerminal, session: &mut CliSession, id: String, enabled: bool) -> anyhow::Result<()> {
-    let mut config = load_fresh_config(session.config_path.as_deref())?;
-    let Some(host) = config.ssh_hosts.iter_mut().find(|h| h.id == id) else {
-        return render_message_card(terminal, &tr!("common.error"), error_style(), vec![(tr!("ssh.not_found", id = id), Style::default())]);
-    };
-    host.enabled = enabled;
-    save_config_and_reload(session, &config).await?;
+    save_config_change_and_reload(session, |config| {
+        let Some(host) = config.ssh_hosts.iter_mut().find(|h| h.id == id) else {
+            anyhow::bail!(tr!("ssh.not_found", id = id));
+        };
+        host.enabled = enabled;
+        Ok(())
+    })
+    .await?;
     let state = if enabled { tr!("ssh.enabled_for_ai") } else { tr!("ssh.blocked_for_ai") };
     render_message_card(terminal, "ssh", accent_style(), vec![(tr!("ssh.state_changed", id = id, state = state), Style::default())])
 }
@@ -3507,25 +3829,22 @@ fn non_empty(text: String) -> Option<String> {
     }
 }
 
-/// Saves `config` to `session.config_path`, surfacing "no config path available" (only possible
-/// if `dirs::config_dir()` itself returned `None` — no `$HOME`/`$XDG_CONFIG_HOME`) as the same
-/// kind of error card every other failure in a wizard gets, via `?` bubbling out of the caller.
-async fn save_config_or_report(session: &CliSession, config: &FileConfig) -> anyhow::Result<()> {
-    let path = session
-        .config_path
-        .as_deref()
-        .ok_or_else(|| anyhow::anyhow!(tr!("config.no_path")))?;
-    save_config(path, config)?;
-    Ok(())
+/// Saves a change to `session.config_path` under the settings lock (P236): `change` sees the file as it is once the lock is ours, so a
+/// change another writer made while this waited stays; an error from `change` writes nothing and leaves the file as it was. Surfaces
+/// "no config path available" (only possible if `dirs::config_dir()` itself returned `None` — no `$HOME`/`$XDG_CONFIG_HOME`) via `?`
+/// bubbling out of the caller.
+async fn save_config_change<T>(session: &CliSession, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    let path = session.config_path.as_deref().ok_or_else(|| anyhow::anyhow!(tr!("config.no_path")))?;
+    Ok(update_config(path, false, change)?)
 }
 
-/// Saves like `save_config_or_report` and, once the file is written, asks the loop to rebuild the orchestrator: for a change
+/// `save_config_change` and, once the file is written, asks the loop to rebuild the orchestrator: for a change
 /// to what `bootstrap()` builds once (spending limits and prices, SSH servers), which a running session would otherwise only
 /// see at the next start. A save that fails asks for nothing.
-async fn save_config_and_reload(session: &mut CliSession, config: &FileConfig) -> anyhow::Result<()> {
-    save_config_or_report(session, config).await?;
+async fn save_config_change_and_reload<T>(session: &mut CliSession, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    let result = save_config_change(session, change).await?;
     session.reload_requested = true;
-    Ok(())
+    Ok(result)
 }
 
 /// `/sync` — status only, no network call beyond what `SyncEngine::status` itself does (a local
@@ -4948,11 +5267,11 @@ where
             ParseOutcome::NotACommand => {}
             ParseOutcome::Recognized(Command::Exit) => break,
             ParseOutcome::Recognized(command) => {
-                // A wizard/list command's own validation failures (unknown id, blank field, ...)
-                // already return `Ok(())` after rendering their own error card — this only
-                // catches a lower-level failure (config file unreadable, no config path at all)
-                // that bubbled up via `?`, rendering it the same way `run_turn`'s own `Err` arm
-                // does below, instead of ending the whole session over a recoverable mistake.
+                // A wizard/list command's validation failures (unknown id, blank field, ...) either
+                // return `Ok(())` after rendering their own error card or bubble up as `Err` (an
+                // entry that is gone or a clash found when the change is applied under the lock);
+                // this renders them the same way `run_turn`'s own `Err` arm does below, instead of
+                // ending the whole session over a recoverable mistake.
                 if let Err(err) = handle_command(command, &mut terminal, &mut session).await {
                     render_message_card(&mut terminal, &tr!("common.error"), error_style(), vec![(format!("{err:#}"), Style::default())])?;
                 }
@@ -5035,6 +5354,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use warden_bootstrap::save_config;
 
     /// What a test that asserts on the words pins first: the language is per thread here, never the process's.
     fn speak(locale: i18n::Locale) {
@@ -5163,6 +5483,44 @@ mod tests {
         assert_eq!(rebuilds.get(), 1, "asking is not sticky");
     }
 
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        use warden_bootstrap::{save_config_locked, ConfigLock};
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
+
+    #[tokio::test]
+    async fn a_config_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let dir = history_dir("config-change-lock");
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        let orchestrator = orchestrator_with_tool("old_tool");
+        let mut session = idle_session(&orchestrator);
+        session.config_path = Some(path.clone());
+        let ready = another_writer_changes(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
+        ready.recv().unwrap();
+        save_config_change(&session, |config| {
+            config.enable_shell = Some(true);
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let loaded = load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert_eq!(loaded.enable_shell, Some(true));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[tokio::test]
     async fn saving_a_config_change_asks_for_a_reload() {
         let dir = std::env::temp_dir().join(format!("warden-cli-save-reload-{}", now_millis()));
@@ -5171,10 +5529,15 @@ mod tests {
         let mut session = idle_session(&orchestrator);
         session.config_path = Some(dir.join("config.toml"));
 
-        save_config_and_reload(&mut session, &FileConfig::default()).await.expect("the config is written");
+        save_config_change_and_reload(&mut session, |config| {
+            config.enable_shell = Some(true);
+            Ok(())
+        })
+        .await
+        .expect("the config is written");
 
         assert!(session.reload_requested);
-        assert!(dir.join("config.toml").exists());
+        assert_eq!(load_config_from_path(&dir.join("config.toml"), true).unwrap().enable_shell, Some(true));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5183,7 +5546,12 @@ mod tests {
         let orchestrator = orchestrator_with_tool("old_tool");
         let mut session = idle_session(&orchestrator);
 
-        assert!(save_config_and_reload(&mut session, &FileConfig::default()).await.is_err(), "no config path to write to");
+        let result = save_config_change_and_reload(&mut session, |config| {
+            config.enable_shell = Some(true);
+            Ok(())
+        })
+        .await;
+        assert!(result.is_err(), "no config path to write to");
         assert!(!session.reload_requested);
     }
 
@@ -8743,5 +9111,62 @@ mod tests {
             drop(guard);
             assert_eq!(*refusing.offered.borrow(), ON);
         }
+    }
+}
+
+#[cfg(test)]
+mod p236_tests {
+    use super::*;
+
+    fn test_agent(id: &str) -> AgentConfig {
+        AgentConfig {
+            id: id.into(),
+            persona: "Ana helps".into(),
+            provider_id: None,
+            can_delegate_to_agents: false,
+            can_manage_agents: false,
+            can_message_agents: false,
+            can_manage_tasks: false,
+            allowed_tools: None,
+            autonomy: warden_bootstrap::default_autonomy(),
+            approval_required: Vec::new(),
+            role: None,
+            reports_to: None,
+            owner: None,
+            shared_with: Vec::new(),
+            delegation_models: Vec::new(),
+            can_start_tasks: true,
+            can_create_workers: true,
+            can_message_user: true,
+            can_choose_models: true,
+        }
+    }
+
+    #[test]
+    fn a_limit_for_an_agent_and_an_agent_references_are_checked_against_the_fresh_config() {
+        let config = FileConfig::default();
+        let limit = LimitConfig { id: "l".into(), scope: LimitScope::Agent, target: Some("ana".into()), window_hours: 24, max_tokens: Some(1), max_cost_usd: None, warn_at: None, extend_step: None };
+        assert_eq!(ensure_limit_target_exists(&config, &limit).unwrap_err().to_string(), tr!("target.agent_missing", id = "ana"));
+
+        let mut agent = test_agent("ana");
+        agent.provider_id = Some("missing".into());
+        assert_eq!(ensure_agent_references(&config, &agent).unwrap_err().to_string(), tr!("agents.provider_missing", id = "missing"));
+        agent.provider_id = None;
+        agent.delegation_models = vec!["ghost".into()];
+        assert_eq!(
+            ensure_agent_references(&config, &agent).unwrap_err().to_string(),
+            tr!("agents.model_missing", id = "ghost", available = tr!("agents.none_registered"))
+        );
+        agent.delegation_models.clear();
+        assert!(ensure_agent_references(&config, &agent).is_ok());
+
+        let mut with_agent = config;
+        with_agent.agents.push(agent);
+        with_agent.providers.push(ProviderConfig { id: "p".into(), kind: Provider::Openai, api_key: None, base_url: None, model: None, node: None });
+        assert!(ensure_limit_target_exists(&with_agent, &limit).is_ok());
+        let mut bia = test_agent("bia");
+        bia.provider_id = Some("p".into());
+        bia.delegation_models = vec!["p".into()];
+        assert!(ensure_agent_references(&with_agent, &bia).is_ok());
     }
 }
