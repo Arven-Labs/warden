@@ -123,7 +123,9 @@ pub fn apply_webhook_change(config_path: &std::path::Path, tokens: &WebhookToken
             Ok(None)
         }
         WebhookChange::SetEnabled { id, enabled } => {
-            update_config(config_path, |config| set_webhook_enabled(config, &id, enabled))?;
+            let mut config = load_config_from_path(config_path, false)?;
+            set_webhook_enabled(&mut config, &id, enabled)?;
+            warden_bootstrap::save_config(config_path, &config)?;
             Ok(None)
         }
         WebhookChange::Delete { id } => {
