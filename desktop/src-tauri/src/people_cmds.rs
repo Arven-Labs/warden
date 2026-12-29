@@ -35,14 +35,11 @@ fn change(apply: impl FnOnce(&mut warden_bootstrap::FileConfig) -> anyhow::Resul
 /// `change` on the config at `path` (P236): applies `apply` and saves under the settings lock, so a change another writer made
 /// while this waited stays.
 fn change_at(path: &std::path::Path, apply: impl FnOnce(&mut warden_bootstrap::FileConfig) -> anyhow::Result<Option<String>>) -> Result<PeoplePayload, String> {
-    let (users, temp_password) = warden_bootstrap::update_config(path, false, |config| {
-        let temp_password = apply(config)?;
-        let policy = warden_bootstrap::users::workspace_policy(config);
-        let users: Vec<UserInfoDto> = config.users.iter().map(|u| user_info(u, &config.agents, policy)).collect();
-        Ok((users, temp_password))
-    })
-    .map_err(|e| format!("{e:#}"))?;
-    Ok(PeoplePayload { users, temp_password, invite_code: None })
+    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
+    let temp_password = apply(&mut config).map_err(|e| format!("{e:#}"))?;
+    warden_bootstrap::save_config(path, &config).map_err(|e| format!("{e:#}"))?;
+    let policy = warden_bootstrap::users::workspace_policy(&config);
+    Ok(PeoplePayload { users: config.users.iter().map(|u| user_info(u, &config.agents, policy)).collect(), temp_password, invite_code: None })
 }
 
 #[tauri::command]
