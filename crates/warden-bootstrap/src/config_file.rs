@@ -262,7 +262,7 @@ model = "gemini-3.5-pro"
         assert!(text.contains("[[limits]]") && text.contains("max_tokens = 100"), "{text}");
         let cleared = FileConfig { limits: Some(Vec::new()), ..with_one };
         let text = render_config(Some(&text), &cleared).unwrap();
-        assert!(text.contains("limits = []"), "{text}");
+        assert!(text.lines().any(|line| line.trim_start().starts_with("limits") && line.contains("[]")), "the file carries an empty limits list:\n{text}");
         assert!(!text.contains("[[limits]]"), "{text}");
         round_trips(&text, &cleared);
     }
