@@ -182,12 +182,12 @@ async fn link(config_path: &Path, member: &str, hub: Option<&str>, out: &mut imp
 /// Remembers the bots' hub address in `[bot_hub]` (P236): the file is read and written under the settings lock, so a change
 /// another writer made while this waited stays.
 fn remember_hub_url(config_path: &Path, url: &str) -> anyhow::Result<()> {
-    update_config(config_path, false, |config| {
-        if config.bot_hub.as_ref().map(|h| h.url.as_str()) != Some(url) {
-            config.bot_hub = Some(BotHubSettings { url: url.to_string() });
-        }
-        Ok(())
-    })
+    let mut config = load_config_from_path(config_path, false)?;
+    if config.bot_hub.as_ref().map(|h| h.url.as_str()) != Some(url) {
+        config.bot_hub = Some(BotHubSettings { url: url.to_string() });
+        warden_bootstrap::save_config(config_path, &config)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
