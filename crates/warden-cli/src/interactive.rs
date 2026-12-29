@@ -2609,7 +2609,11 @@ async fn wizard_models_edit(terminal: &mut CliTerminal, session: &mut CliSession
         };
         let changed = input != baseline;
         (changed, non_empty(input))
+    } else if current.kind == Provider::OpenaiCompatible {
+        // Leaving the OpenAI-compatible kind drops its endpoint: the new kind would carry on sending to the old server.
+        (true, None)
     } else {
+        // A base_url on another kind is set by hand (P131) and isn't shown here; leave it as it is.
         (false, None)
     };
     let model_default = current.model.clone().unwrap_or_else(|| default_model_for(kind).unwrap_or("").to_string());
@@ -3234,9 +3238,8 @@ async fn wizard_agents_edit(terminal: &mut CliTerminal, session: &mut CliSession
         if updated_agent.can_manage_tasks != current.can_manage_tasks {
             fresh.can_manage_tasks = updated_agent.can_manage_tasks;
         }
-        if updated_agent.allowed_tools != current.allowed_tools
-            && !(updated_agent.allowed_tools.is_none() && current.allowed_tools.as_ref().is_some_and(Vec::is_empty))
-        {
+        let blank_keeps_no_tools = updated_agent.allowed_tools.is_none() && current.allowed_tools.as_ref().is_some_and(Vec::is_empty);
+        if updated_agent.allowed_tools != current.allowed_tools && !blank_keeps_no_tools {
             fresh.allowed_tools = updated_agent.allowed_tools.clone();
         }
         if updated_agent.autonomy != current.autonomy {
