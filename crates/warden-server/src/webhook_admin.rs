@@ -174,7 +174,7 @@ pub(crate) async fn handle_webhook_change(access: &WebhookAccess<'_>, request_id
 #[cfg(test)]
 mod tests {
     use super::*;
-    use warden_bootstrap::FileConfig;
+    use warden_bootstrap::{save_config, FileConfig};
 
     fn setup(name: &str) -> (std::path::PathBuf, WebhookTokenStore) {
         let dir = std::env::temp_dir().join(format!("warden-webhook-admin-{name}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
