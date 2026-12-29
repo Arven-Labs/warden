@@ -623,7 +623,7 @@ fn put_back(path: &Path, previous: &Option<Vec<u8>>, previous_secrets: &Option<V
         // The lock's own "busy" text speaks of a save that did not happen, which is not what failed here.
         let cause = format!("{err:#}").replace("; the settings were not saved, try again", "");
         tracing::warn!("could not put the previous settings back: {cause}");
-        anyhow::anyhow!("the refused settings are still in config.toml and its secrets file: check them before restarting the hub")
+        anyhow::anyhow!("the refused settings may still be in config.toml and its secrets file: check them before restarting the hub")
     };
     let _lock = ConfigLock::acquire(path).map_err(still_refused)?;
     if !on_disk(path, Some(&written.config), written.secrets.as_deref()).map_err(still_refused)? {
@@ -1179,7 +1179,7 @@ api_key = "sk-ant-original-secret-9999"
         let config = host.config_path();
         std::thread::spawn(move || done.send(put_back(&config, &Some(START.as_bytes().to_vec()), &None, &wrote_refused()).map_err(|e| format!("{e:#}"))));
         let err = result.recv_timeout(std::time::Duration::from_secs(30)).expect("it waited without limit").unwrap_err();
-        assert_eq!(err, "the refused settings are still in config.toml and its secrets file: check them before restarting the hub");
+        assert_eq!(err, "the refused settings may still be in config.toml and its secrets file: check them before restarting the hub");
         assert_eq!(std::fs::read_to_string(host.config_path()).unwrap(), "refused = 1\n");
         std::fs::remove_dir_all(&host.dir).unwrap();
     }
@@ -1343,7 +1343,7 @@ api_key = "sk-ant-original-secret-9999"
         std::fs::remove_file(host.config_path()).unwrap();
         std::fs::create_dir(host.config_path()).unwrap();
         let err = put_back(&host.config_path(), &Some(START.as_bytes().to_vec()), &None, &wrote_refused()).unwrap_err();
-        assert_eq!(format!("{err:#}"), "the refused settings are still in config.toml and its secrets file: check them before restarting the hub");
+        assert_eq!(format!("{err:#}"), "the refused settings may still be in config.toml and its secrets file: check them before restarting the hub");
         std::fs::remove_dir_all(&host.dir).unwrap();
     }
 

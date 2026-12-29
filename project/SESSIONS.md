@@ -8,7 +8,7 @@
 
 ### 2026-12-28 (5) — P236, 2ª parte, fatia a: a tela do hub não grava por cima de mudança alheia (warden#1101)
 
-- **Decisões do dono**: recusa `the settings changed while this was being saved — nothing was saved, reload and try again`; rollback que não desfaz `the settings were changed again before the refused ones could be undone: check config.toml and its secrets file before restarting the hub`.
+- **Decisões do dono**: recusa `the settings changed while this was being saved — nothing was saved, reload and try again`; rollback que não desfaz `the settings were changed again before the refused ones could be undone: check config.toml and its secrets file before restarting the hub`. Depois do `merge-gate` barrar o "are still" (o hub não olhou o disco), o texto do 1º PR passou a `the refused settings may still be in config.toml and its secrets file: check them before restarting the hub`; esse ajuste não tem rodada vermelha.
 - **O que mudou**: `crates/warden-server/src/settings.rs`: a gravação e o rollback comparam, já com a trava, os dois arquivos com o que foi lido; a versão devolvida é a do que foi gravado; ADR 0008.
 - **Rodada vermelha** (`61ef7dda`, esqueleto): caíram os 8 testes novos. **Verde** em `73e82849`, já com os ajustes das revisões.
 - **Revisões** (`security-auditor` e `adversarial-reviewer`, no diff e no delta): nada crítico nem alto. O achado principal veio dos dois: a versão era lida depois do religamento, e o salvar seguinte apagava a mudança alheia. Corrigido no mesmo PR. Os 7 testes que entraram com essa correção não têm rodada vermelha; a prova é a mutação.
