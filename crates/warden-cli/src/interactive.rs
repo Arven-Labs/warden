@@ -5302,17 +5302,17 @@ mod tests {
         let orchestrator = orchestrator_with_tool("old_tool");
         let mut session = idle_session(&orchestrator);
         session.config_path = Some(path.clone());
-        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        let ready = another_writer_changes(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
         ready.recv().unwrap();
         save_config_change(&session, |config| {
-            config.limits = Some(Vec::new());
+            config.enable_shell = Some(true);
             Ok(())
         })
         .await
         .unwrap();
         let loaded = load_config_from_path(&path, true).unwrap();
-        assert_eq!(loaded.enable_shell, Some(true), "the other writer's change stays");
-        assert!(loaded.limits.as_ref().is_some_and(Vec::is_empty));
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert_eq!(loaded.enable_shell, Some(true));
         std::fs::remove_dir_all(&dir).ok();
     }
 
