@@ -314,16 +314,12 @@ pub fn stop_embedded_server(state: State<'_, AppState>) -> Result<(), String> {
 /// Marks the embedded hub as off at `path` (P236), under the settings lock: a change another writer made while this stopped
 /// stays, and a file without `[embedded_server]` gets none. A missing config file is not created.
 fn mark_embedded_server_stopped(path: &std::path::Path) -> Result<(), String> {
-    if !path.exists() {
-        return Ok(());
+    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
+    if let Some(current) = config.embedded_server.as_mut() {
+        current.enabled = false;
+        warden_bootstrap::save_config(path, &config).map_err(|e| format!("{e:#}"))?;
     }
-    warden_bootstrap::update_config(path, false, |config| {
-        if let Some(current) = config.embedded_server.as_mut() {
-            current.enabled = false;
-        }
-        Ok(())
-    })
-    .map_err(|e| format!("{e:#}"))
+    Ok(())
 }
 
 /// Stops the embedded hub, if it's running, and starts it again from the saved config — after a
