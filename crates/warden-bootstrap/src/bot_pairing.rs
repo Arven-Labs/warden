@@ -203,7 +203,9 @@ impl BotPairing {
         let wanted = normalize(code);
         let Some(request) = requests.iter().find(|r| r.code == wanted).cloned() else { bail!("no pending pairing with code {}: it may have expired", display_code(&wanted)) };
 
+        let stale = crate::load_config_from_path(config_path, false)?;
         update_config(config_path, |config| {
+            *config = stale;
             if let Some(member) = member {
                 if !config.users.iter().any(|u| u.id == member) {
                     bail!("there is no member '{member}' in this workspace");
