@@ -3835,7 +3835,10 @@ fn non_empty(text: String) -> Option<String> {
 /// bubbling out of the caller.
 async fn save_config_change<T>(session: &CliSession, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
     let path = session.config_path.as_deref().ok_or_else(|| anyhow::anyhow!(tr!("config.no_path")))?;
-    Ok(update_config(path, false, change)?)
+    let mut config = load_config_from_path(path, false)?;
+    let result = change(&mut config)?;
+    warden_bootstrap::save_config(path, &config)?;
+    Ok(result)
 }
 
 /// `save_config_change` and, once the file is written, asks the loop to rebuild the orchestrator: for a change
