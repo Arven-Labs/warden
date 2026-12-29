@@ -42,8 +42,10 @@ fn merge_table(old: &mut Table, new: &Table, next_position: &mut isize) {
             Some(old_item) => merge_item(old_item, new_item, next_position),
             // `to_string_pretty` writes `providers = []`, `[api_keys]` and the like even when
             // they're empty; every such field is `#[serde(default)]`, so leaving them out of a
-            // file that didn't have them reads back the same.
-            None if is_empty(new_item) => {}
+            // file that didn't have them reads back the same. `limits` is the exception: absent
+            // means the built-in safety net and `limits = []` means every limit off, so its empty
+            // list must be written (P236).
+            None if is_empty(new_item) && key != "limits" => {}
             None => {
                 let mut item = new_item.clone();
                 // A table added under one that's already in the file (a member's `[users.key]`)
@@ -241,6 +243,28 @@ model = "gemini-3.5-pro"
     #[test]
     fn saving_the_same_config_keeps_the_file_byte_for_byte() {
         assert_eq!(render_config(Some(HAND_WRITTEN), &original()).unwrap(), HAND_WRITTEN);
+    }
+
+    #[test]
+    fn an_empty_limits_list_is_written_to_a_file_that_did_not_have_it() {
+        let config = FileConfig { limits: Some(Vec::new()), ..original() };
+        let text = render_config(Some(HAND_WRITTEN), &config).unwrap();
+        assert!(text.contains("limits = []"), "{text}");
+        assert!(!text.contains("providers = []") && !text.contains("prices = []"), "other empty lists still stay out:\n{text}");
+        round_trips(&text, &config);
+    }
+
+    #[test]
+    fn an_empty_limits_list_replaces_the_limits_in_the_file() {
+        let one = crate::LimitConfig { id: "day".into(), scope: crate::LimitScope::Global, target: None, window_hours: 24, max_tokens: Some(100), max_cost_usd: None, warn_at: None, extend_step: None };
+        let with_one = FileConfig { limits: Some(vec![one]), ..original() };
+        let text = render_config(Some(HAND_WRITTEN), &with_one).unwrap();
+        assert!(text.contains("[[limits]]") && text.contains("max_tokens = 100"), "{text}");
+        let cleared = FileConfig { limits: Some(Vec::new()), ..with_one };
+        let text = render_config(Some(&text), &cleared).unwrap();
+        assert!(text.lines().any(|line| line.trim_start().starts_with("limits") && line.contains("[]")), "the file carries an empty limits list:\n{text}");
+        assert!(!text.contains("[[limits]]"), "{text}");
+        round_trips(&text, &cleared);
     }
 
     #[test]
