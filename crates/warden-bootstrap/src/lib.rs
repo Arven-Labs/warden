@@ -1866,10 +1866,23 @@ pub fn load_config(explicit_path: Option<&str>) -> anyhow::Result<FileConfig> {
     }
 }
 
+/// The `toml` error without the source line it prints (P241): that line can hold a secret (`git_sync.token`, a provider key).
+/// The location the parser stopped at stays, so whoever fixes the file knows where to look; the description may quote the value,
+/// so it is left out too.
+pub(crate) fn safe_toml_error(err: toml::de::Error) -> anyhow::Error {
+    let text = err.to_string();
+    let first = text.lines().next().unwrap_or_default();
+    if first.starts_with("TOML parse error at line ") {
+        anyhow::anyhow!("{first}")
+    } else {
+        anyhow::anyhow!("TOML parse error")
+    }
+}
+
 pub fn load_config_from_path(path: &Path, required: bool) -> anyhow::Result<FileConfig> {
     match std::fs::read_to_string(path) {
         Ok(contents) => {
-            let mut config: FileConfig = toml::from_str(&contents).with_context(|| format!("failed to parse config file at {}", path.display()))?;
+            let mut config: FileConfig = toml::from_str(&contents).map_err(safe_toml_error).with_context(|| format!("failed to parse config file at {}", path.display()))?;
             migrate_legacy_fallbacks(&mut config);
             secrets::merge_into(&mut config, path)?;
             Ok(config)

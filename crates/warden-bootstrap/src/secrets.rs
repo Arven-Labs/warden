@@ -106,7 +106,7 @@ pub fn secrets_path(config_path: &Path) -> PathBuf {
 
 fn read_secrets(path: &Path) -> anyhow::Result<SecretsFile> {
     match std::fs::read_to_string(path) {
-        Ok(text) => toml::from_str(&text).with_context(|| format!("failed to parse secrets file at {}", path.display())),
+        Ok(text) => toml::from_str(&text).map_err(crate::safe_toml_error).with_context(|| format!("failed to parse secrets file at {}", path.display())),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(SecretsFile::default()),
         Err(err) => Err(err).with_context(|| format!("failed to read secrets file at {}", path.display())),
     }

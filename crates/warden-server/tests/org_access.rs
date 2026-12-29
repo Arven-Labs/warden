@@ -270,6 +270,7 @@ async fn a_member_without_access_is_not_told_the_line_of_a_broken_config() {
     let reply = list(&mut ana).await;
     let message = settings_message(&reply);
     assert!(message.contains("failed to parse config file"), "she still hears the file can't be parsed: {message}");
+    assert!(message.contains("TOML parse error at line 3"), "she still learns where the parser stopped: {message}");
     assert!(!message.contains(CONFIG_SECRET), "the reply carries the secret line of config.toml: {message}");
 }
 
@@ -284,6 +285,7 @@ async fn a_member_without_access_is_not_told_the_line_of_a_broken_config_on_an_e
     let reply = edit(&mut ana, "", position("dev", "chief")).await;
     let message = settings_message(&reply);
     assert!(message.contains("failed to parse config file"), "she still hears the file can't be parsed: {message}");
+    assert!(message.contains("TOML parse error at line 3"), "she still learns where the parser stopped: {message}");
     assert!(!message.contains(CONFIG_SECRET), "the reply carries the secret line of config.toml: {message}");
     assert_eq!(boss_of(&hub, "dev").as_deref(), Some("lead"), "the refused edit changed nothing");
 }
@@ -298,6 +300,7 @@ async fn a_member_without_access_is_not_told_the_line_of_a_broken_secrets_file()
     let reply = list(&mut ana).await;
     let message = settings_message(&reply);
     assert!(message.contains("failed to parse secrets file"), "she still hears the file can't be parsed: {message}");
+    assert!(message.contains("TOML parse error at line 2"), "she still learns where the parser stopped: {message}");
     assert!(!message.contains(SECRETS_SECRET), "the reply carries the secret line of config.secrets.toml: {message}");
 }
 
