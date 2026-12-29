@@ -1119,7 +1119,7 @@ fn run_spaces_command(action: SpacesAction, config: Option<String>) -> anyhow::R
             println!("Members see it at {}/{}/ in their vault, from their next message.", warden_core::memory::MOUNTS_DIR, space.id);
         }
         SpacesAction::Remove { id } => {
-            update_config(&config_path, required, |file| remove_space(file, &id))?;
+            update_config(&config_path, false, |file| remove_space(file, &id))?;
             println!("'{id}' is no longer shared — the folder and its notes stay in your vault");
         }
     }
