@@ -351,4 +351,36 @@ mod tests {
         let err = fetch_index(&HttpsFetcher::default(), &arweave(), &ana(&w), 0).await.unwrap_err();
         assert!(err.contains("only https://"), "{err}");
     }
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &Path, change: impl FnOnce(&mut crate::FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = crate::ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = crate::load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            crate::save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
+
+    #[test]
+    fn saving_the_curators_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let dir = std::env::temp_dir().join(format!("warden-curator-lock-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        crate::save_config(&path, &crate::FileConfig::default()).unwrap();
+        let curator = Curator { name: "Ana".into(), key: "ab".repeat(32), url: "https://example.com/index.json".into() };
+        let ready = another_writer_changes(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
+        ready.recv().unwrap();
+        let saved = set_curators(&path, std::slice::from_ref(&curator)).unwrap();
+        let loaded = crate::load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert_eq!(loaded.curators, saved);
+        assert_eq!(loaded.curators, vec![curator]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

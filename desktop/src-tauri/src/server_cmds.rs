@@ -258,26 +258,37 @@ fn weak_auth_key_message() -> String {
 #[tauri::command]
 pub fn save_embedded_server_config(config: EmbeddedServerConfigPayload) -> Result<(), String> {
     let path = config_path()?;
-    let mut file = load_config_from_path(&path, false).map_err(|e| format!("{e:#}"))?;
+    save_embedded_server_in(&path, config)
+}
+
+/// Saves the embedded hub's form at `path` (P236 skeleton: reads before the lock is taken).
+fn save_embedded_server_in(path: &std::path::Path, config: EmbeddedServerConfigPayload) -> Result<(), String> {
+    let mut file = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
     let enabled = file.embedded_server.as_ref().is_some_and(|c| c.enabled);
     file.embedded_server = Some(config.into_config(enabled)?);
-    save_config(&path, &file).map_err(|e| format!("{e:#}"))
+    save_config(path, &file).map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
 pub async fn start_embedded_server(state: State<'_, AppState>) -> Result<EmbeddedServerStatusPayload, String> {
     let path = config_path()?;
-    let mut config = load_config_from_path(&path, false).map_err(|e| format!("{e:#}"))?;
+    let config = load_config_from_path(&path, false).map_err(|e| format!("{e:#}"))?;
     let server_config = config.embedded_server.clone().ok_or_else(|| "set the port and the auth key before turning it on".to_string())?;
 
     let handle = start_embedded_server_inner(&state, &server_config).await.map_err(|e| format!("{e:#}"))?;
     let status = EmbeddedServerStatusPayload::running(&handle);
     *state.embedded_server.lock().unwrap() = Some(handle);
 
-    config.embedded_server = Some(EmbeddedServerConfig { enabled: true, ..server_config });
-    save_config(&path, &config).map_err(|e| format!("{e:#}"))?;
+    mark_embedded_server_running(&path, &server_config)?;
 
     Ok(status)
+}
+
+/// Marks the embedded hub as on at `path` (P236 skeleton: reads before the lock is taken).
+fn mark_embedded_server_running(path: &std::path::Path, server_config: &EmbeddedServerConfig) -> Result<(), String> {
+    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
+    config.embedded_server = Some(EmbeddedServerConfig { enabled: true, ..server_config.clone() });
+    save_config(path, &config).map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -287,10 +298,15 @@ pub fn stop_embedded_server(state: State<'_, AppState>) -> Result<(), String> {
     }
 
     let path = config_path()?;
-    let mut config = load_config_from_path(&path, false).map_err(|e| format!("{e:#}"))?;
+    mark_embedded_server_stopped(&path)
+}
+
+/// Marks the embedded hub as off at `path` (P236 skeleton: reads before the lock is taken).
+fn mark_embedded_server_stopped(path: &std::path::Path) -> Result<(), String> {
+    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
     if let Some(server_config) = config.embedded_server.clone() {
         config.embedded_server = Some(EmbeddedServerConfig { enabled: false, ..server_config });
-        save_config(&path, &config).map_err(|e| format!("{e:#}"))?;
+        save_config(path, &config).map_err(|e| format!("{e:#}"))?;
     }
     Ok(())
 }
@@ -655,5 +671,80 @@ mod tests {
             serde_json::to_string(&EmbeddedServerStatusPayload::stopped()).unwrap(),
             r#"{"running":false,"boundAddr":null,"serverName":null,"secure":false,"secureUrl":null,"webUrl":null}"#
         );
+    }
+
+    fn temp_config(name: &str, config: &warden_bootstrap::FileConfig) -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "warden-server-cmds-{name}-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        warden_bootstrap::save_config(&path, config).unwrap();
+        path
+    }
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &std::path::Path, change: impl FnOnce(&mut warden_bootstrap::FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = warden_bootstrap::ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = warden_bootstrap::load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            warden_bootstrap::save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
+
+    #[test]
+    fn saving_the_embedded_config_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let path = temp_config("save-embedded-lock", &warden_bootstrap::FileConfig::default());
+        let ready = another_writer_changes(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
+        ready.recv().unwrap();
+        save_embedded_server_in(&path, form()).unwrap();
+        let loaded = warden_bootstrap::load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert_eq!(loaded.embedded_server.map(|c| (c.port, c.enabled)), Some((7420, false)));
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn marking_the_embedded_hub_running_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let key = "k".repeat(64);
+        let seed = EmbeddedServerConfig::new(8080, &key);
+        let path = temp_config("running-lock", &warden_bootstrap::FileConfig { embedded_server: Some(seed.clone()), ..Default::default() });
+        let ready = another_writer_changes(&path, |config| {
+            config.topup_url = Some("https://example.com/credits".into());
+            if let Some(current) = config.embedded_server.as_mut() {
+                current.port = 9090;
+            }
+        });
+        ready.recv().unwrap();
+        mark_embedded_server_running(&path, &seed).unwrap();
+        let loaded = warden_bootstrap::load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        let embedded = loaded.embedded_server.unwrap();
+        assert_eq!((embedded.enabled, embedded.port), (true, 9090), "the port the other writer saved stays");
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn marking_the_embedded_hub_stopped_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let key = "k".repeat(64);
+        let seed = EmbeddedServerConfig { enabled: true, ..EmbeddedServerConfig::new(8080, &key) };
+        let path = temp_config("stopped-lock", &warden_bootstrap::FileConfig { embedded_server: Some(seed), ..Default::default() });
+        let ready = another_writer_changes(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
+        ready.recv().unwrap();
+        mark_embedded_server_stopped(&path).unwrap();
+        let loaded = warden_bootstrap::load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert_eq!(loaded.embedded_server.map(|c| c.enabled), Some(false));
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 }

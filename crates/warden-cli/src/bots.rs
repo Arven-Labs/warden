@@ -167,8 +167,7 @@ async fn link(config_path: &Path, member: &str, hub: Option<&str>, out: &mut imp
     let user = bot_hub::link(config_path, &hub_url, &member, &password).await?;
     // Only after it worked: a hub address that failed isn't worth remembering.
     if config.bot_hub.as_ref().map(|h| h.url.as_str()) != Some(hub_url.as_str()) {
-        config.bot_hub = Some(BotHubSettings { url: hub_url.clone() });
-        save_config(config_path, &config)?;
+        remember_hub_url(config_path, &hub_url)?;
     }
     writeln!(out, "{}", tr!("bots.linked", name = user.name, member = member, hub = hub_url))?;
     if user.must_change_password {
@@ -180,10 +179,21 @@ async fn link(config_path: &Path, member: &str, hub: Option<&str>, out: &mut imp
     Ok(())
 }
 
+/// Remembers the bots' hub address in `[bot_hub]` (P236 skeleton: reads before the lock is taken).
+fn remember_hub_url(config_path: &Path, url: &str) -> anyhow::Result<()> {
+    let mut config = load_config_from_path(config_path, false)?;
+    if config.bot_hub.as_ref().map(|h| h.url.as_str()) != Some(url) {
+        config.bot_hub = Some(BotHubSettings { url: url.to_string() });
+        save_config(config_path, &config)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use warden_bootstrap::bot_pairing::{Issued, TELEGRAM};
+    use warden_bootstrap::{save_config_locked, ConfigLock};
 
     /// A password prompt that was never meant to be asked.
     fn no_password(_: &str) -> anyhow::Result<String> {
@@ -291,5 +301,29 @@ mod tests {
         assert!(say(&config, BotsCommand::Unlink { member: "ana".into() }).await.unwrap().contains("no longer linked"));
         assert!(say(&config, BotsCommand::Unlink { member: "ana".into() }).await.unwrap().contains("wasn't linked"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn remembering_the_hub_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let dir = std::env::temp_dir().join(format!("warden-cli-bots-lock-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        save_config(&path, &warden_bootstrap::FileConfig::default()).unwrap();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let writer_path = path.clone();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&writer_path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&writer_path, false).unwrap();
+            config.topup_url = Some("https://example.com/credits".into());
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready.recv().unwrap();
+        remember_hub_url(&path, "ws://127.0.0.1:7420").unwrap();
+        let loaded = load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert_eq!(loaded.bot_hub.map(|h| h.url), Some("ws://127.0.0.1:7420".to_string()));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

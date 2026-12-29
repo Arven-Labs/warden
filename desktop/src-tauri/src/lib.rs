@@ -743,22 +743,36 @@ fn get_settings() -> Result<SettingsSnapshot, String> {
 
 #[tauri::command]
 async fn save_settings(state: State<'_, AppState>, payload: SettingsFormPayload) -> Result<(), String> {
+    let path = default_config_path().ok_or_else(|| "could not determine the OS config directory".to_string())?;
+    let config = save_settings_config(&path, payload)?;
+    apply_grant_policy(&state, &path, &config);
+    reload_orchestrator(&state).await;
+    Ok(())
+}
+
+/// Builds and saves the Settings form's config at `path` (P236 skeleton: checks and reads before the lock is taken).
+fn save_settings_config(path: &std::path::Path, payload: SettingsFormPayload) -> Result<FileConfig, String> {
+    // P78: the hub's web settings write this same file. A form loaded before such a save would
+    // otherwise put the old values (keys included) straight back.
+    if config_version(path).map_err(|e| format!("{e:#}"))? != payload.version {
+        return Err("the settings changed since this screen loaded them (from the web settings or by hand) — reopen Settings to see them".to_string());
+    }
+    let existing = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
+    let config = build_settings_config(payload, &existing)?;
+    save_config(path, &config).map_err(|e| format!("{e:#}"))?;
+    Ok(config)
+}
+
+/// Builds the config a Settings form save writes, carrying forward what the form does not own (P236).
+fn build_settings_config(payload: SettingsFormPayload, existing: &FileConfig) -> Result<FileConfig, String> {
     fn non_empty(s: String) -> Option<String> {
         let trimmed = s.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_string())
     }
 
-    let path = default_config_path().ok_or_else(|| "could not determine the OS config directory".to_string())?;
     // The Telegram bot token is edited in the bots section (P118) and the delegation ceilings in the web
     // settings (P119); this form has neither, so it carries them forward. Loaded up front so every
     // "carry forward instead of wiping" field below can reference it.
-    // P78: the hub's web settings write this same file. A form loaded before such a save would
-    // otherwise put the old values (keys included) straight back.
-    if config_version(&path).map_err(|e| format!("{e:#}"))? != payload.version {
-        return Err("the settings changed since this screen loaded them (from the web settings or by hand) — reopen Settings to see them".to_string());
-    }
-    let existing = load_config_from_path(&path, false).map_err(|e| format!("{e:#}"))?;
-
     let providers = check_providers(
         payload
             .providers
@@ -949,11 +963,7 @@ async fn save_settings(state: State<'_, AppState>, payload: SettingsFormPayload)
     let mut config = config;
     warden_bootstrap::prune_delegation_models(&mut config);
 
-    save_config(&path, &config).map_err(|e| format!("{e:#}"))?;
-
-    apply_grant_policy(&state, &path, &config);
-    reload_orchestrator(&state).await;
-    Ok(())
+    Ok(config)
 }
 
 /// Tells the "always" of this computer, and of the embedded hub when it runs, how `config` wants them kept (P122: `persist_grants`,
@@ -972,15 +982,20 @@ fn apply_grant_policy(state: &AppState, config_path: &std::path::Path, config: &
 #[tauri::command]
 async fn edit_agent_org(state: State<'_, AppState>, edit: warden_server_protocol::protocol::AgentOrgEdit) -> Result<(), String> {
     let path = default_config_path().ok_or_else(|| "could not determine the OS config directory".to_string())?;
-    let mut config = load_config_from_path(&path, false).map_err(|e| format!("{e:#}"))?;
-    warden_bootstrap::org_edit::apply_org_edit(&mut config, &edit)?;
-    save_config(&path, &config).map_err(|e| format!("{e:#}"))?;
+    edit_agent_org_at(&path, &edit)?;
     reload_orchestrator(&state).await;
     // P140: a ready-made agent works with skills of the skills gallery, so they go in the vault with it.
     if let warden_server_protocol::protocol::AgentOrgEdit::InstallCatalogAgent { id, .. } = &edit {
         agent_catalog_cmds::install_skills_of(&state, id);
     }
     Ok(())
+}
+
+/// Applies one organization edit to the config at `path` and saves it (P236 skeleton: reads before the lock is taken).
+fn edit_agent_org_at(path: &std::path::Path, edit: &warden_server_protocol::protocol::AgentOrgEdit) -> Result<(), String> {
+    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
+    warden_bootstrap::org_edit::apply_org_edit(&mut config, edit)?;
+    save_config(path, &config).map_err(|e| format!("{e:#}"))
 }
 
 /// Rebuilds the orchestrator from the config file for the desktop's chat and, when the embedded
@@ -1750,5 +1765,101 @@ mod tests {
 
         assert!(read_text_file(path("missing.txt")).is_err());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    fn settings_test_dir(name: &str) -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "warden-desktop-settings-{name}-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes_settings(path: &std::path::Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = warden_bootstrap::ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            warden_bootstrap::save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
+
+    fn settings_payload(version: &str, enable_shell: bool) -> SettingsFormPayload {
+        SettingsFormPayload {
+            version: version.to_string(),
+            providers: Vec::new(),
+            active_provider: String::new(),
+            vault_path: String::new(),
+            generated_path: String::new(),
+            tavily_key: String::new(),
+            whisper_key: String::new(),
+            enable_shell,
+            mcp_servers: Vec::new(),
+            agents: Vec::new(),
+            git_sync: None,
+            combos: Vec::new(),
+            model_policies: None,
+            outreach: None,
+            tool_categories: None,
+            persist_grants: None,
+            grant_ttl_days: None,
+            ssh_hosts: Vec::new(),
+            limits: None,
+            prices: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_settings_save_with_the_current_version_writes_the_form() {
+        let dir = settings_test_dir("current-version");
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        let version = config_version(&path).unwrap();
+        let saved = save_settings_config(&path, settings_payload(&version, true)).unwrap();
+        assert_eq!(saved.enable_shell, Some(true));
+        assert_eq!(load_config_from_path(&path, true).unwrap().enable_shell, Some(true));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_settings_save_whose_file_changed_while_it_waited_is_refused_and_keeps_the_other_change() {
+        let dir = settings_test_dir("changed-lock");
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        let version = config_version(&path).unwrap();
+        let ready = another_writer_changes_settings(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
+        ready.recv().unwrap();
+        let result = save_settings_config(&path, settings_payload(&version, true));
+        let err = result.expect_err("the version the screen loaded is no longer the file's");
+        assert!(err.contains("the settings changed since this screen loaded them"), "{err}");
+        let loaded = load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert_ne!(loaded.enable_shell, Some(true), "the refused form was not saved");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_org_edit_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let dir = settings_test_dir("org-lock");
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        let ready = another_writer_changes_settings(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
+        ready.recv().unwrap();
+        let edit = warden_server_protocol::protocol::AgentOrgEdit::AddReport { id: "ana".into(), persona: "Ana helps".into(), role: None, reports_to: None };
+        edit_agent_org_at(&path, &edit).unwrap();
+        let loaded = load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert!(loaded.agents.iter().any(|a| a.id == "ana"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

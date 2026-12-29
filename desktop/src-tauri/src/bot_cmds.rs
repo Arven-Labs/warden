@@ -82,10 +82,15 @@ pub fn get_bots_settings() -> Result<BotsPayload, String> {
 #[tauri::command]
 pub fn save_bots_settings(update: BotsUpdate) -> Result<BotsPayload, String> {
     let path = config_path()?;
-    let mut config = load_config_from_path(&path, false).map_err(|e| format!("{e:#}"))?;
+    save_bots_in(&path, update)
+}
+
+/// Saves the bots block and token at `path` (P236 skeleton: reads before the lock is taken).
+fn save_bots_in(path: &std::path::Path, update: BotsUpdate) -> Result<BotsPayload, String> {
+    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
     apply(&mut config, update)?;
-    save_config(&path, &config).map_err(|e| format!("{e:#}"))?;
-    Ok(payload(&config, &path))
+    save_config(path, &config).map_err(|e| format!("{e:#}"))?;
+    Ok(payload(&config, path))
 }
 
 /// Lets the sender behind `code` talk to their bot (P117): they land on its allow-list. With `member`, the chat
@@ -219,5 +224,32 @@ mod tests {
         good["learningProvider"] = "cheap".into();
         apply(&mut config, update(serde_json::json!({ "bots": good }))).unwrap();
         assert_eq!(config.learning.provider.as_deref(), Some("cheap"));
+    }
+
+    #[test]
+    fn saving_the_bots_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        use warden_bootstrap::{save_config_locked, ConfigLock};
+        let dir = std::env::temp_dir().join(format!("warden-bot-cmds-save-lock-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let writer_path = path.clone();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&writer_path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&writer_path, false).unwrap();
+            config.topup_url = Some("https://example.com/credits".into());
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready.recv().unwrap();
+        let saved = save_bots_in(&path, update(serde_json::json!({ "bots": block(), "telegramToken": "new" }))).unwrap();
+        assert_eq!(saved.telegram_token.set, true);
+        let loaded = load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert_eq!(loaded.api_keys.telegram_bot_token.as_deref(), Some("new"));
+        assert!(loaded.learning.enabled);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
