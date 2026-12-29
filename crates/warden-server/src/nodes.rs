@@ -235,7 +235,7 @@ pub fn node_infos(registry: &NodeRegistry, pairing: &PairingStore, nodes: &[Node
 /// Writes `id`'s `[[nodes]]` entry, creating it the first time.
 pub fn set_node_access(config_path: &Path, access: NodeAccessConfig) -> anyhow::Result<()> {
     anyhow::ensure!(!access.id.trim().is_empty(), "a node needs its device id");
-    update_config(config_path, |config| {
+    update_config(config_path, false, |config| {
         for agent in &access.agents {
             anyhow::ensure!(config.agents.iter().any(|a| &a.id == agent), "there is no agent '{agent}'");
         }

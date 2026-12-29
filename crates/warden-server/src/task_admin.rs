@@ -83,7 +83,7 @@ pub async fn handle_task_change(access: &TaskAccess<'_>, request_id: u64, pairin
             anyhow::ensure!(started, "task '{id}' is still running");
             Ok(())
         })(),
-        change => update_config(&config_path, |config| match change {
+        change => update_config(&config_path, false, |config| match change {
             TaskChange::Save { original_id, task } => upsert_task(config, original_id.as_deref(), task.into()),
             TaskChange::SetEnabled { id, enabled } => set_task_enabled(config, &id, enabled),
             TaskChange::Delete { id } => remove_task(config, &id),

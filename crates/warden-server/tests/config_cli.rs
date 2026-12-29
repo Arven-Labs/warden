@@ -359,4 +359,5 @@ fn an_explicit_config_that_does_not_exist_is_refused() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("failed to read config file"), "{stderr}");
     assert!(!missing.exists());
+    assert!(!home.join("somewhere").exists(), "a refused path creates no folder or lock file");
 }

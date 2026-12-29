@@ -109,7 +109,7 @@ pub fn apply_webhook_change(config_path: &std::path::Path, tokens: &WebhookToken
             let hook = config_of(webhook)?;
             let new_id = hook.id.trim().to_string();
             let new_auth = hook.auth;
-            let before = update_config(config_path, |config| {
+            let before = update_config(config_path, false, |config| {
                 let before = original_id.as_deref().and_then(|original| config.webhooks.iter().find(|h| h.id == original)).cloned();
                 save_webhook(config, original_id.as_deref(), hook)?;
                 Ok(before)
@@ -123,11 +123,11 @@ pub fn apply_webhook_change(config_path: &std::path::Path, tokens: &WebhookToken
             Ok(None)
         }
         WebhookChange::SetEnabled { id, enabled } => {
-            update_config(config_path, |config| set_webhook_enabled(config, &id, enabled))?;
+            update_config(config_path, false, |config| set_webhook_enabled(config, &id, enabled))?;
             Ok(None)
         }
         WebhookChange::Delete { id } => {
-            update_config(config_path, |config| remove_webhook(config, &id))?;
+            update_config(config_path, false, |config| remove_webhook(config, &id))?;
             tokens.revoke(&id)?;
             Ok(None)
         }

@@ -773,11 +773,17 @@ pub fn save_config(path: &Path, config: &FileConfig) -> anyhow::Result<()> {
 
 /// Reads `config.toml`, hands it to `change`, and writes it back with the settings lock held the whole time (P236). `change`
 /// sees the file as it is once the lock is ours, so a change another writer made while this waited stays; an error from
-/// `change` writes nothing and leaves the file as it was. `change` runs with the lock already ours, so it must not call
-/// `save_config`, `update_config` or `ConfigLock::acquire` (that would wait on itself and fail).
-pub fn update_config<T>(path: &Path, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
+/// `change` writes nothing and leaves the file as it was. `required` is `load_config_from_path`'s: when `true`, a missing
+/// file is an error instead of an empty config (a CLI given an explicit `--config` must not create a new one by accident).
+/// `change` runs with the lock already ours, so it must not call `save_config`, `update_config` or `ConfigLock::acquire`
+/// (that would wait on itself and fail).
+pub fn update_config<T>(path: &Path, required: bool, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    // A missing file that `required` refuses fails before the lock is taken, without creating its folder and `config.lock`.
+    if required && !path.exists() {
+        let _: FileConfig = load_config_from_path(path, true)?;
+    }
     let lock = ConfigLock::acquire(path)?;
-    let mut config = load_config_from_path(path, false)?;
+    let mut config = load_config_from_path(path, required)?;
     let result = change(&mut config)?;
     save_config_locked(&lock, &config)?;
     Ok(result)
@@ -3234,7 +3240,7 @@ oauth = true
         let before_config = std::fs::read(&path).unwrap();
         let secrets = crate::secrets::secrets_path(&path);
         let before_secrets = std::fs::read(&secrets).unwrap();
-        let err = update_config::<()>(&path, |config| {
+        let err = update_config::<()>(&path, false, |config| {
             config.enable_shell = Some(true);
             anyhow::bail!("refused")
         })
