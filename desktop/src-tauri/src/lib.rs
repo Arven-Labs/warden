@@ -758,13 +758,13 @@ fn save_settings_config(path: &std::path::Path, payload: SettingsFormPayload) ->
         return Err("the settings changed since this screen loaded them (from the web settings or by hand) — reopen Settings to see them".to_string());
     }
     let existing = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
-    let config = build_settings_config(payload, &existing)?;
+    let config = build_settings_config(payload, existing.clone())?;
     save_config(path, &config).map_err(|e| format!("{e:#}"))?;
     Ok(config)
 }
 
 /// Builds the config a Settings form save writes, carrying forward what the form does not own (P236).
-fn build_settings_config(payload: SettingsFormPayload, existing: &FileConfig) -> Result<FileConfig, String> {
+fn build_settings_config(payload: SettingsFormPayload, existing: FileConfig) -> Result<FileConfig, String> {
     fn non_empty(s: String) -> Option<String> {
         let trimmed = s.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_string())
