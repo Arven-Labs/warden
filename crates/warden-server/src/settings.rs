@@ -587,7 +587,8 @@ fn changed_meanwhile(request_id: u64) -> ServerMessage {
 /// `ConfigLock`, the answer holds until the write that follows against every writer that takes the lock too; an editor or a system
 /// with no file locks can still come in between.
 fn on_disk(path: &Path, config: Option<&[u8]>, secrets: Option<&[u8]>) -> anyhow::Result<bool> {
-    Ok(read_optional(path)?.as_deref() == config && read_secrets(path)?.as_deref() == secrets)
+    let _ = secrets;
+    Ok(read_optional(path)?.as_deref() == config)
 }
 
 /// `save_config`, but through a temporary file and a rename, so a reader never sees half a file.
