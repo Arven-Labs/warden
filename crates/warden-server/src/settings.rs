@@ -578,7 +578,7 @@ fn changed_meanwhile(request_id: u64) -> ServerMessage {
     ServerMessage::SettingsError {
         request_id,
         message: "the settings changed while this was being saved — nothing was saved, reload and try again".to_string(),
-        conflict: true,
+        conflict: false,
         auth_rejected: false,
     }
 }
