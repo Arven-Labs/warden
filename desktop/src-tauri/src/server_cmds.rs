@@ -292,10 +292,7 @@ pub async fn start_embedded_server(state: State<'_, AppState>) -> Result<Embedde
 /// `server_config` it started with. When there is no block yet, it is created from `server_config` with `enabled = true`.
 fn mark_embedded_server_running(path: &std::path::Path, server_config: &EmbeddedServerConfig) -> Result<(), String> {
     warden_bootstrap::update_config(path, false, |config| {
-        match config.embedded_server.as_mut() {
-            Some(current) => current.enabled = true,
-            None => config.embedded_server = Some(EmbeddedServerConfig { enabled: true, ..server_config.clone() }),
-        }
+        config.embedded_server = Some(EmbeddedServerConfig { enabled: true, ..server_config.clone() });
         Ok(())
     })
     .map_err(|e| format!("{e:#}"))
