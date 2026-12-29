@@ -1871,14 +1871,14 @@ pub fn load_config(explicit_path: Option<&str>) -> anyhow::Result<FileConfig> {
 /// would read as a parse error at line 1. Any other error keeps only the line and column it stopped at, or becomes a plain
 /// "TOML parse error", because a type error can quote the value it got.
 pub(crate) fn safe_toml_error(err: toml::de::Error) -> anyhow::Error {
-    let message = err.message();
-    if message.starts_with("missing field `") {
-        return anyhow::anyhow!("{message}");
-    }
     let text = err.to_string();
     let first = text.lines().next().unwrap_or_default();
     if first.starts_with("TOML parse error at line ") {
         return anyhow::anyhow!("{first}");
+    }
+    let message = err.message();
+    if message.starts_with("missing field `") {
+        return anyhow::anyhow!("{message}");
     }
     anyhow::anyhow!("TOML parse error")
 }
