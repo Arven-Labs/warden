@@ -744,7 +744,7 @@ mod tests {
     }
 
     #[test]
-    fn marking_the_embedded_hub_running_sets_the_running_config_when_the_block_was_removed() {
+    fn marking_the_embedded_hub_running_sets_the_running_config_when_there_is_no_block() {
         let key = "k".repeat(64);
         let seed = EmbeddedServerConfig::new(8080, &key);
         let path = temp_config("running-none", &warden_bootstrap::FileConfig::default());

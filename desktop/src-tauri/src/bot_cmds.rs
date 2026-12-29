@@ -89,11 +89,12 @@ pub fn save_bots_settings(update: BotsUpdate) -> Result<BotsPayload, String> {
 /// writer made while this waited stays. The payload comes from the config that was just saved (inside the lock), so it is the
 /// state this call wrote, not whatever another writer leaves on disk later.
 fn save_bots_in(path: &std::path::Path, update: BotsUpdate) -> Result<BotsPayload, String> {
-    warden_bootstrap::update_config(path, false, |config| {
+    let saved = warden_bootstrap::update_config(path, false, |config| {
         apply(config, update).map_err(anyhow::Error::msg)?;
-        Ok(payload(config, path))
+        Ok(config.clone())
     })
-    .map_err(|e| format!("{e:#}"))
+    .map_err(|e| format!("{e:#}"))?;
+    Ok(payload(&saved, path))
 }
 
 /// Lets the sender behind `code` talk to their bot (P117): they land on its allow-list. With `member`, the chat
