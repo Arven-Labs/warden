@@ -1880,7 +1880,7 @@ pub(crate) fn safe_toml_error(err: toml::de::Error) -> anyhow::Error {
     if first.starts_with("TOML parse error at line ") {
         return anyhow::anyhow!("{first}");
     }
-    anyhow::anyhow!("TOML parse error")
+    anyhow::anyhow!("{text}")
 }
 
 pub fn load_config_from_path(path: &Path, required: bool) -> anyhow::Result<FileConfig> {
