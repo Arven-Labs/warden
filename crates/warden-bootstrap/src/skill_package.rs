@@ -72,14 +72,16 @@ pub fn validate_publishers(list: &[TrustedPublisher]) -> Result<Vec<TrustedPubli
     Ok(valid)
 }
 
-/// Replaces `[[trusted_publishers]]` in the config at `path` with `list` (checked by `validate_publishers`), leaving the rest of the
-/// file as it was read, and returns what was saved. For a computer that edits its own config; the hub does the same under its
-/// settings lock.
+/// Replaces `[[trusted_publishers]]` in the config at `path` with `list` (checked by `validate_publishers`) under the settings lock,
+/// leaving the rest of the file as it is when the lock is ours, and returns what was saved. For a computer that edits its own
+/// config; the hub does the same under its settings lock.
 pub fn set_trusted_publishers(path: &std::path::Path, list: &[TrustedPublisher]) -> Result<Vec<TrustedPublisher>, String> {
     let valid = validate_publishers(list)?;
-    let mut config = crate::load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
-    config.trusted_publishers = valid.clone();
-    crate::save_config(path, &config).map_err(|e| format!("{e:#}"))?;
+    crate::update_config(path, false, |config| {
+        config.trusted_publishers = valid.clone();
+        Ok(())
+    })
+    .map_err(|e| format!("{e:#}"))?;
     Ok(valid)
 }
 
@@ -532,6 +534,36 @@ mod tests {
         assert_eq!(crate::load_config_from_path(&path, false).unwrap().trusted_publishers, saved);
         assert_eq!(set_trusted_publishers(&path, &[]).unwrap(), Vec::new());
         assert!(crate::load_config_from_path(&path, false).unwrap().trusted_publishers.is_empty());
+    }
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &std::path::Path, change: impl FnOnce(&mut crate::FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = crate::ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let mut config = crate::load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            crate::save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
+
+    #[test]
+    fn saving_the_trusted_publishers_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let dir = std::env::temp_dir().join(format!("warden-trusted-lock-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        crate::save_config(&path, &crate::FileConfig::default()).unwrap();
+        let ready = another_writer_changes(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
+        ready.recv().unwrap();
+        let saved = set_trusted_publishers(&path, &[publisher(&"AB".repeat(32), "Fabio")]).unwrap();
+        let loaded = crate::load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert_eq!(loaded.trusted_publishers, saved);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// `name` as it is in `store`, exported as `version` and signed with `pkcs8`.

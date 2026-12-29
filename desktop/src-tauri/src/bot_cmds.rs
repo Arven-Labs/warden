@@ -6,10 +6,10 @@
 
 use serde::{Deserialize, Serialize};
 use warden_bootstrap::bot_access::unix_now;
-use warden_bootstrap::bot_hub::bot_members;
+use warden_bootstrap::bot_hub::HubTokens;
 use warden_bootstrap::bot_pairing::BotPairing;
 use warden_bootstrap::settings::{apply_bots_settings, bots_settings, secret_status};
-use warden_bootstrap::{load_config_from_path, save_config};
+use warden_bootstrap::load_config_from_path;
 use warden_server_protocol::protocol::{BotMemberDto, BotPairingDto, BotsSettingsDto, SecretStatusDto};
 
 /// What the section shows: the shared block plus whether a Telegram token is saved (never the token).
@@ -39,7 +39,7 @@ fn config_path() -> Result<std::path::PathBuf, String> {
     warden_bootstrap::default_config_path().ok_or_else(|| "could not determine the OS config directory".to_string())
 }
 
-/// `config` as the section shows it, with the pairing requests waiting beside the file at `path`.
+/// `config` as the section shows it, with the pairing requests and linked members stored beside the file at `path`.
 fn payload(config: &warden_bootstrap::FileConfig, path: &std::path::Path) -> BotsPayload {
     let pairings = match BotPairing::beside(path).list(unix_now()) {
         Ok(requests) => requests.into_iter().map(Into::into).collect(),
@@ -48,10 +48,13 @@ fn payload(config: &warden_bootstrap::FileConfig, path: &std::path::Path) -> Bot
             Vec::new()
         }
     };
-    let members = bot_members(path).unwrap_or_else(|err| {
-        eprintln!("can't read who a chat may speak as: {err:#}");
-        Vec::new()
-    });
+    let members = match HubTokens::beside(path).linked() {
+        Ok(linked) => config.users.iter().map(|u| BotMemberDto { id: u.id.clone(), name: u.name.clone(), linked: linked.contains(&u.id) }).collect(),
+        Err(err) => {
+            eprintln!("can't read who a chat may speak as: {err:#}");
+            Vec::new()
+        }
+    };
     BotsPayload {
         bots: bots_settings(config),
         telegram_token: secret_status(config.api_keys.telegram_bot_token.as_deref()),
@@ -82,10 +85,18 @@ pub fn get_bots_settings() -> Result<BotsPayload, String> {
 #[tauri::command]
 pub fn save_bots_settings(update: BotsUpdate) -> Result<BotsPayload, String> {
     let path = config_path()?;
-    let mut config = load_config_from_path(&path, false).map_err(|e| format!("{e:#}"))?;
-    apply(&mut config, update)?;
-    save_config(&path, &config).map_err(|e| format!("{e:#}"))?;
-    Ok(payload(&config, &path))
+    save_bots_in(&path, update)
+}
+
+/// Saves the bots block and token at `path` (P236): applies `update` and saves under the settings lock, so a change another
+/// writer made while this waited stays. The payload is built from the config the closure just saved, not from a later read.
+fn save_bots_in(path: &std::path::Path, update: BotsUpdate) -> Result<BotsPayload, String> {
+    let saved = warden_bootstrap::update_config(path, false, |config| {
+        apply(config, update).map_err(anyhow::Error::msg)?;
+        Ok(config.clone())
+    })
+    .map_err(|e| format!("{e:#}"))?;
+    Ok(payload(&saved, path))
 }
 
 /// Lets the sender behind `code` talk to their bot (P117): they land on its allow-list. With `member`, the chat
@@ -115,7 +126,7 @@ pub fn deny_bot_pairing(code: String) -> Result<BotsPayload, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use warden_bootstrap::{ComboConfig, FileConfig};
+    use warden_bootstrap::{save_config, ComboConfig, FileConfig};
 
     // The frontend (`desktop/src/types.ts`) sends the update in exactly this shape.
     fn update(json: serde_json::Value) -> BotsUpdate {
@@ -219,5 +230,32 @@ mod tests {
         good["learningProvider"] = "cheap".into();
         apply(&mut config, update(serde_json::json!({ "bots": good }))).unwrap();
         assert_eq!(config.learning.provider.as_deref(), Some("cheap"));
+    }
+
+    #[test]
+    fn saving_the_bots_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        use warden_bootstrap::{save_config_locked, ConfigLock};
+        let dir = std::env::temp_dir().join(format!("warden-bot-cmds-save-lock-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let writer_path = path.clone();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&writer_path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let mut config = load_config_from_path(&writer_path, false).unwrap();
+            config.topup_url = Some("https://example.com/credits".into());
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready.recv().unwrap();
+        let saved = save_bots_in(&path, update(serde_json::json!({ "bots": block(), "telegramToken": "new" }))).unwrap();
+        assert!(saved.telegram_token.set);
+        let loaded = load_config_from_path(&path, true).unwrap();
+        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert_eq!(loaded.api_keys.telegram_bot_token.as_deref(), Some("new"));
+        assert!(loaded.learning.enabled);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
