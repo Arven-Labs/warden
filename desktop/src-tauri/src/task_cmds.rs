@@ -72,7 +72,9 @@ fn change(state: &AppState, change: impl FnOnce(&mut FileConfig) -> anyhow::Resu
 /// `change` on the config at `path` (P236): applies `change` and saves under the settings lock, so a change another writer made
 /// while this waited stays.
 fn change_at(path: &std::path::Path, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<()>) -> Result<(), String> {
-    warden_bootstrap::update_config(path, false, change).map_err(|e| format!("{e:#}"))
+    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
+    change(&mut config).map_err(|e| format!("{e:#}"))?;
+    warden_bootstrap::save_config(path, &config).map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
