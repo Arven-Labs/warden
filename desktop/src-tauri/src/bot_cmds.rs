@@ -91,12 +91,10 @@ pub fn save_bots_settings(update: BotsUpdate) -> Result<BotsPayload, String> {
 /// Saves the bots block and token at `path` (P236): applies `update` and saves under the settings lock, so a change another
 /// writer made while this waited stays. The payload is built from the config the closure just saved, not from a later read.
 fn save_bots_in(path: &std::path::Path, update: BotsUpdate) -> Result<BotsPayload, String> {
-    let saved = warden_bootstrap::update_config(path, false, |config| {
-        apply(config, update).map_err(anyhow::Error::msg)?;
-        Ok(config.clone())
-    })
-    .map_err(|e| format!("{e:#}"))?;
-    Ok(payload(&saved, path))
+    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
+    apply(&mut config, update)?;
+    warden_bootstrap::save_config(path, &config).map_err(|e| format!("{e:#}"))?;
+    Ok(payload(&config, path))
 }
 
 /// Lets the sender behind `code` talk to their bot (P117): they land on its allow-list. With `member`, the chat
