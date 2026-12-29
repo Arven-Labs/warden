@@ -769,9 +769,6 @@ fn save_settings_config(path: &std::path::Path, payload: SettingsFormPayload) ->
     warden_bootstrap::update_config(path, false, |existing| {
         // P78: the hub's web settings write this same file. A form loaded before such a save would
         // otherwise put the old values (keys included) straight back.
-        if settings_version(path)? != payload.version {
-            anyhow::bail!("the settings changed since this screen loaded them (from the web settings or by hand) — reopen Settings to see them");
-        }
         let config = build_settings_config(payload, existing.clone()).map_err(anyhow::Error::msg)?;
         *existing = config.clone();
         Ok(config)
