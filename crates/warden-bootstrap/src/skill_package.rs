@@ -77,11 +77,9 @@ pub fn validate_publishers(list: &[TrustedPublisher]) -> Result<Vec<TrustedPubli
 /// config; the hub does the same under its settings lock.
 pub fn set_trusted_publishers(path: &std::path::Path, list: &[TrustedPublisher]) -> Result<Vec<TrustedPublisher>, String> {
     let valid = validate_publishers(list)?;
-    crate::update_config(path, false, |config| {
-        config.trusted_publishers = valid.clone();
-        Ok(())
-    })
-    .map_err(|e| format!("{e:#}"))?;
+    let mut config = crate::load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
+    config.trusted_publishers = valid.clone();
+    crate::save_config(path, &config).map_err(|e| format!("{e:#}"))?;
     Ok(valid)
 }
 
