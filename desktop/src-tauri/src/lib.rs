@@ -1010,8 +1010,9 @@ async fn edit_agent_org(state: State<'_, AppState>, edit: warden_server_protocol
 /// Applies one organization edit to the config at `path` and saves it under the settings lock (P236), so a change another writer
 /// made while this waited stays.
 fn edit_agent_org_at(path: &std::path::Path, edit: &warden_server_protocol::protocol::AgentOrgEdit) -> Result<(), String> {
-    warden_bootstrap::update_config(path, false, |config| warden_bootstrap::org_edit::apply_org_edit(config, edit).map_err(anyhow::Error::msg))
-        .map_err(|e| format!("{e:#}"))
+    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
+    warden_bootstrap::org_edit::apply_org_edit(&mut config, edit)?;
+    warden_bootstrap::save_config(path, &config).map_err(|e| format!("{e:#}"))
 }
 
 /// Rebuilds the orchestrator from the config file for the desktop's chat and, when the embedded
