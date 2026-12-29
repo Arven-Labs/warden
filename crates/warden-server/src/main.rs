@@ -1080,7 +1080,7 @@ fn run_users_command(action: UsersAction, config: Option<String>) -> anyhow::Res
                 let (users_dir, conversations) = member_data_dirs()?;
                 for dir in [users_dir.join(&id), warden_bootstrap::users::user_conversations_dir(&conversations, &id)] {
                     if dir.exists() {
-                        std::fs::remove_dir_all(&dir).with_context(|| format!("failed to delete {}", dir.display()))?;
+                        std::fs::remove_dir(&dir).with_context(|| format!("failed to delete {}", dir.display()))?;
                     }
                 }
                 Ok(())
