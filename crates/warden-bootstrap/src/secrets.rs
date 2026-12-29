@@ -17,6 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
+use warden_sync::lock::ConfigLock;
 
 use crate::{FileConfig, McpServerConfig};
 
@@ -232,7 +233,10 @@ fn holds_plain_keys(existing: &str) -> bool {
 /// secrets file. Order matters: the secrets are written (and read back) before `config.toml` loses
 /// them, so a failure in between leaves the keys in both places and never in neither. The first time a
 /// plain key is moved, the old `config.toml` is kept as `config.toml.bak` (mode 0600 too).
-pub fn store_and_strip(config: &FileConfig, config_path: &Path, existing: Option<&str>) -> anyhow::Result<FileConfig> {
+///
+/// It takes the settings lock (P236) instead of a path, so that whoever writes through here is holding it.
+pub fn store_and_strip(config: &FileConfig, lock: &ConfigLock, existing: Option<&str>) -> anyhow::Result<FileConfig> {
+    let config_path = lock.config_path();
     let (stripped, secrets) = split(config);
     let path = secrets_path(config_path);
     // Nothing to keep and no file yet: don't leave an empty file lying around.
@@ -308,6 +312,74 @@ mod tests {
 
     fn config(providers: Vec<ProviderConfig>) -> FileConfig {
         FileConfig { providers, ..FileConfig::default() }
+    }
+
+    /// P236: another writer of the settings holds their lock until told to let go (or for `at_most`), and says what `watched` held then.
+    fn hold_config(watched: &Path, at_most: std::time::Duration) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<Option<String>>) {
+        let (lock, watched) = (watched.with_extension("lock"), watched.to_path_buf());
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock).unwrap();
+            file.lock().unwrap();
+            ready.send(()).unwrap();
+            let _ = released.recv_timeout(at_most);
+            std::fs::read_to_string(watched).ok()
+        });
+        is_ready.recv().unwrap();
+        (release, holder)
+    }
+
+    #[test]
+    fn a_save_waits_for_the_one_who_holds_the_settings_lock() {
+        let path = dir("lock-wait").join("config.toml");
+        std::fs::write(&path, "# before\n").unwrap();
+        let (_release, holder) = hold_config(&path, std::time::Duration::from_millis(700));
+        save_config(&path, &config(vec![provider("main", Some("sk-one"))])).unwrap();
+        assert_eq!(holder.join().unwrap().as_deref(), Some("# before\n"), "nothing was written while another writer held it");
+        assert_eq!(load_config_from_path(&path, true).unwrap().providers[0].api_key.as_deref(), Some("sk-one"));
+    }
+
+    #[test]
+    fn a_save_that_never_gets_the_settings_lock_says_so_and_writes_nothing() {
+        let path = dir("lock-busy").join("config.toml");
+        std::fs::write(&path, "# before\n").unwrap();
+        let (release, holder) = hold_config(&path, std::time::Duration::from_secs(60));
+        let (done, result) = std::sync::mpsc::channel();
+        let target = path.clone();
+        std::thread::spawn(move || done.send(save_config(&target, &config(vec![provider("main", Some("sk-one"))])).map_err(|e| e.to_string())));
+        let result = result.recv_timeout(std::time::Duration::from_secs(30)).expect("it waited without limit");
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        assert_eq!(result.unwrap_err(), "another Warden process is changing the settings; the settings were not saved, try again");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# before\n");
+        assert!(!secrets_path(&path).exists());
+    }
+
+    /// Without the lock, one save reads back the secrets the other one has just put there and refuses.
+    #[test]
+    fn saves_at_the_same_time_do_not_cross_their_secrets_files() {
+        let path = dir("lock-cross").join("config.toml");
+        // Many rounds, so that two saves do cross. The lock has no queue, so on a slow disk one writer may starve the other past the
+        // wait; that answer is left out here (the tests above cover it).
+        let together = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let writers: Vec<_> = ["first", "second"]
+            .into_iter()
+            .map(|who| {
+                let (path, together) = (path.clone(), together.clone());
+                std::thread::spawn(move || {
+                    together.wait();
+                    (0..150).filter_map(|n| save_config(&path, &config(vec![provider(who, Some(&format!("sk-{who}-{n}")))])).err()).map(|e| format!("{e:#}")).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut errors: Vec<String> = writers.into_iter().flat_map(|w| w.join().unwrap()).collect();
+        errors.retain(|e| !e.contains("another Warden process is changing the settings"));
+        assert!(errors.is_empty(), "{} saves failed, the first with: {}", errors.len(), errors[0]);
+        // The two files left behind come from the same writer.
+        let last = load_config_from_path(&path, true).unwrap();
+        let (id, key) = (last.providers[0].id.clone(), last.providers[0].api_key.clone().unwrap_or_default());
+        assert!(key.starts_with(&format!("sk-{id}-")), "{id} was left with the key '{key}'");
     }
 
     #[test]

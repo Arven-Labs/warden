@@ -759,21 +759,28 @@ pub fn default_model_for(provider: Provider) -> Option<&'static str> {
     }
 }
 
+/// The settings lock, for who writes the files without `save_config` (the hub's Settings screen), or takes it before doing something
+/// that the save has to follow.
+pub use warden_sync::lock::ConfigLock;
+
 /// Writes `config` as TOML to `path`, creating the parent directory if it doesn't exist yet
 /// (the default OS config dir may never have been created before the first save from a
 /// settings UI). An existing file keeps its comments and layout (P82, see `render_config`).
+/// One write at a time across processes (P236, `ConfigLock`).
 pub fn save_config(path: &Path, config: &FileConfig) -> anyhow::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create config directory at {}", parent.display()))?;
-    }
+    save_config_locked(&ConfigLock::acquire(path)?, config)
+}
+
+/// `save_config` for who already holds the settings lock.
+pub fn save_config_locked(lock: &ConfigLock, config: &FileConfig) -> anyhow::Result<()> {
+    let path = lock.config_path();
     let existing = match std::fs::read_to_string(path) {
         Ok(text) => Some(text),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
         Err(err) => return Err(err).with_context(|| format!("failed to read config file at {}", path.display())),
     };
     // P131: the provider keys go to the secrets file first; `config.toml` is written without them.
-    let stripped = secrets::store_and_strip(config, path, existing.as_deref())?;
+    let stripped = secrets::store_and_strip(config, lock, existing.as_deref())?;
     let contents = render_config(existing.as_deref(), &stripped)?;
     secrets::write_private(path, contents.as_bytes())
 }

@@ -23,7 +23,7 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use warden_bootstrap::member_crypto;
 use warden_bootstrap::users::{user_conversations_dir, UserConfig};
-use warden_bootstrap::{load_config_from_path, save_config};
+use warden_bootstrap::{load_config_from_path, save_config_locked, ConfigLock};
 
 const MEMBERS_FILE: &str = "members.toml";
 
@@ -82,6 +82,8 @@ pub fn restore_members(config_path: &Path, users_dir: &Path, conversations_root:
         None => "the backup has no members".to_string(),
     });
 
+    // Held from here to the save (P236): a restore that can't get it must stop before it replaces anyone's data.
+    let lock = ConfigLock::acquire(config_path)?;
     let mut config = load_config_from_path(config_path, false)?;
     // Checked for everyone before anything is copied, so a refusal leaves nothing half done.
     for user in &chosen {
@@ -111,7 +113,7 @@ pub fn restore_members(config_path: &Path, users_dir: &Path, conversations_root:
         config.removed_users.retain(|u| u.id != user.id);
         restored.push(user.id.clone());
     }
-    save_config(config_path, &config)?;
+    save_config_locked(&lock, &config)?;
     Ok(restored)
 }
 
@@ -140,7 +142,7 @@ fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use warden_bootstrap::users::{add_user, change_password};
-    use warden_bootstrap::FileConfig;
+    use warden_bootstrap::{save_config, FileConfig};
 
     struct Setup {
         dir: std::path::PathBuf,
@@ -236,6 +238,54 @@ mod tests {
         // Or with nothing but the recovery code.
         let by_code = member_crypto::unwrap_with_code(&ana.key.as_ref().unwrap().by_recovery, &s.code).unwrap();
         assert_eq!(*by_code, *key);
+    }
+
+    /// P236: a restore that can't take the settings lock stops before it replaces anyone's data.
+    #[test]
+    fn a_restore_that_cannot_take_the_settings_lock_touches_no_data() {
+        let s = setup();
+        let out = temp_dir("out");
+        backup_members(&s.config_path, &s.users_dir, &s.conversations, &out, Some("ana")).unwrap();
+        std::fs::write(s.users_dir.join("ana/kept-only-here"), "x").unwrap();
+
+        let other = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(s.config_path.with_extension("lock")).unwrap();
+        other.lock().unwrap();
+        // On another thread, so a lock that never gives up fails the test instead of hanging it.
+        let (done, result) = std::sync::mpsc::channel();
+        let (config, users, conversations) = (s.config_path.clone(), s.users_dir.clone(), s.conversations.clone());
+        std::thread::spawn(move || done.send(restore_members(&config, &users, &conversations, &out, None, true).map(|_| ()).map_err(|e| e.to_string())));
+        let err = result.recv_timeout(std::time::Duration::from_secs(30)).expect("it waited without limit").unwrap_err();
+        assert!(err.contains("the settings were not saved"), "{err}");
+        assert!(s.users_dir.join("ana/kept-only-here").exists(), "her folder was not replaced");
+    }
+
+    /// P236: the config is read with the lock held, so a change made while the restore waited is not written over.
+    #[test]
+    fn a_member_added_while_a_restore_waits_for_the_lock_stays() {
+        let s = setup();
+        let out = temp_dir("out");
+        backup_members(&s.config_path, &s.users_dir, &s.conversations, &out, Some("ana")).unwrap();
+        let mut newer = load_config_from_path(&s.config_path, false).unwrap();
+        add_user(&mut newer, "carla", "Carla", "provisional-3").unwrap();
+        let aside = s.dir.join("newer.toml");
+        save_config(&aside, &newer).unwrap();
+        let newer = std::fs::read_to_string(aside).unwrap();
+
+        let (lock, config) = (s.config_path.with_extension("lock"), s.config_path.clone());
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock).unwrap();
+            file.lock().unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            std::fs::write(config, newer).unwrap();
+        });
+        is_ready.recv().unwrap();
+
+        restore_members(&s.config_path, &s.users_dir, &s.conversations, &out, None, true).unwrap();
+        holder.join().unwrap();
+        let config = load_config_from_path(&s.config_path, false).unwrap();
+        assert!(config.users.iter().any(|u| u.id == "carla"), "what the other writer added is still there");
     }
 
     #[test]

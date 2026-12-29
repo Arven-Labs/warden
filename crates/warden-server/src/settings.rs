@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use warden_bootstrap::settings::{apply_hub_settings, config_version, hub_settings};
 use warden_bootstrap::users::OrgAccess;
 use warden_bootstrap::secrets::secrets_path;
-use warden_bootstrap::{load_config_from_path, render_config, FileConfig};
+use warden_bootstrap::{load_config_from_path, render_config, ConfigLock, FileConfig};
 use warden_core::orchestrator::Orchestrator;
 use warden_core::tool::Tool;
 use warden_server_protocol::protocol::{AgentOrgEdit, CatalogAgentDto, CuratorDto, HubSettingsDto, HubSettingsUpdate, OrgAgentDto, TrustedPublisherDto};
@@ -556,7 +556,9 @@ fn write_config(path: &Path, previous: Option<&[u8]>, config: &FileConfig) -> an
     // P131: the secrets (provider keys, MCP values, `[api_keys]`) go to `config.secrets.toml` first, as in `save_config`; before this the
     // hub's own save wrote them back into `config.toml` in plain text.
     let previous = previous.and_then(|bytes| std::str::from_utf8(bytes).ok());
-    let stripped = warden_bootstrap::secrets::store_and_strip(config, path, previous)?;
+    // P236: the two files are written as one turn, after any other writer's.
+    let lock = ConfigLock::acquire(path)?;
+    let stripped = warden_bootstrap::secrets::store_and_strip(config, &lock, previous)?;
     let contents = render_config(previous, &stripped)?;
     write_atomic(path, contents.as_bytes())
 }
@@ -564,6 +566,11 @@ fn write_config(path: &Path, previous: Option<&[u8]>, config: &FileConfig) -> an
 /// Undoes `write_config`: the config file and the secrets file next to it go back to what they were (a file there was not goes away).
 /// Both, because the save moved the secrets across: a config put back alone would run on the keys the refused save wrote.
 fn put_back(path: &Path, previous: &Option<Vec<u8>>, previous_secrets: &Option<Vec<u8>>) -> anyhow::Result<()> {
+    // P236: with no lock the files stay as the refused save left them, and that is what the person has to hear.
+    let _lock = ConfigLock::acquire(path).map_err(|err| {
+        tracing::warn!("could not put the previous settings back: {err:#}");
+        anyhow::anyhow!("the refused settings are still in config.toml and its secrets file: check them before restarting the hub")
+    })?;
     match previous {
         Some(bytes) => write_atomic(path, bytes)?,
         None => std::fs::remove_file(path).context("failed to remove the new config file")?,
@@ -1017,11 +1024,104 @@ api_key = "sk-ant-original-secret-9999"
         assert_eq!(std::fs::read_to_string(host.config_path()).unwrap(), START, "the previous file is back");
         assert!(Arc::ptr_eq(&before, &shared.current()));
         assert_eq!(host.installed.load(Ordering::SeqCst), 0);
-        // The one-time copy of a file that held plain keys (P131) stays; no temporary does, and no secrets file.
+        // The one-time copy of a file that held plain keys (P131) and the lock (P236) stay; no temporary does, and no secrets file.
         let mut expected = files;
+        expected.push("config.lock".to_string());
         expected.push("config.toml.bak".to_string());
         expected.sort();
         assert_eq!(names_in(&host.dir), expected);
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    /// P236: another process holds the settings lock of `host` for a while and, before letting go, says what the config held.
+    fn hold_config(host: &TestHost) -> std::thread::JoinHandle<String> {
+        let config = host.config_path();
+        let lock = config.with_extension("lock");
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock).unwrap();
+            file.lock().unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            std::fs::read_to_string(config).unwrap()
+        });
+        is_ready.recv().unwrap();
+        holder
+    }
+
+    #[tokio::test]
+    async fn a_save_from_the_screen_waits_for_the_settings_lock() {
+        let (host, shared) = setup("locked-save").await;
+        let (settings, version, _) = load(&host, &shared, true);
+        let mut update = untouched(&settings);
+        update.providers[0].model = "claude-test".into();
+        let holder = hold_config(&host);
+        let reply = save(&host, &shared, true, KEY, &version, update).await;
+        assert!(matches!(reply, ServerMessage::SettingsSaved { .. }), "{reply:?}");
+        assert_eq!(holder.join().unwrap(), START, "nothing was written while another writer held it");
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_edit_of_the_organization_waits_for_the_settings_lock() {
+        let (host, shared) = setup("locked-org").await;
+        let holder = hold_config(&host);
+        let lock = tokio::sync::Mutex::new(());
+        let edit = AgentOrgEdit::AddReport { id: "reviewer".into(), persona: "Reviews code.".into(), role: None, reports_to: None };
+        let reply = handle_edit_agent_org(&access(Some(&host), &shared, &lock, true), 5, KEY, &edit).await;
+        assert!(matches!(reply, ServerMessage::SettingsSaved { .. }), "{reply:?}");
+        assert_eq!(holder.join().unwrap(), START, "nothing was written while another writer held it");
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn saving_the_trusted_publishers_waits_for_the_settings_lock() {
+        let (host, shared) = setup("locked-publishers").await;
+        let holder = hold_config(&host);
+        let lock = tokio::sync::Mutex::new(());
+        let publishers = [TrustedPublisherDto { key: "ab".repeat(32), name: "Ana".into() }];
+        let reply = handle_save_trusted_publishers(&access(Some(&host), &shared, &lock, true), 6, None, KEY, &publishers).await;
+        assert!(matches!(reply, ServerMessage::TrustedPublishers { .. }), "{reply:?}");
+        assert_eq!(holder.join().unwrap(), START, "nothing was written while another writer held it");
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn saving_the_curators_waits_for_the_settings_lock() {
+        let (host, shared) = setup("locked-curators").await;
+        let holder = hold_config(&host);
+        let lock = tokio::sync::Mutex::new(());
+        let curators = [CuratorDto { name: "Ana".into(), key: "cd".repeat(32), url: "https://example.com/index.json".into() }];
+        let reply = handle_save_curators(&access(Some(&host), &shared, &lock, true), 7, None, KEY, &curators).await;
+        assert!(matches!(reply, ServerMessage::Curators { .. }), "{reply:?}");
+        assert_eq!(holder.join().unwrap(), START, "nothing was written while another writer held it");
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn putting_the_previous_files_back_waits_for_the_settings_lock() {
+        let (host, _shared) = setup("locked-rollback").await;
+        std::fs::write(host.config_path(), "refused = 1\n").unwrap();
+        let holder = hold_config(&host);
+        put_back(&host.config_path(), &Some(START.as_bytes().to_vec()), &None).unwrap();
+        assert_eq!(holder.join().unwrap(), "refused = 1\n", "nothing was written while another writer held it");
+        assert_eq!(std::fs::read_to_string(host.config_path()).unwrap(), START);
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn previous_files_that_cannot_be_put_back_are_said_to_be_still_refused() {
+        let (host, _shared) = setup("stuck-rollback").await;
+        std::fs::write(host.config_path(), "refused = 1\n").unwrap();
+        let other = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(host.config_path().with_extension("lock")).unwrap();
+        other.lock().unwrap();
+        // On another thread, so a lock that never gives up fails the test instead of hanging it.
+        let (done, result) = std::sync::mpsc::channel();
+        let config = host.config_path();
+        std::thread::spawn(move || done.send(put_back(&config, &Some(START.as_bytes().to_vec()), &None).map_err(|e| format!("{e:#}"))));
+        let err = result.recv_timeout(std::time::Duration::from_secs(30)).expect("it waited without limit").unwrap_err();
+        assert_eq!(err, "the refused settings are still in config.toml and its secrets file: check them before restarting the hub");
+        assert_eq!(std::fs::read_to_string(host.config_path()).unwrap(), "refused = 1\n");
         std::fs::remove_dir_all(&host.dir).unwrap();
     }
 

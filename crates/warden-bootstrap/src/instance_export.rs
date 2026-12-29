@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::secrets::{secrets_path, write_private};
-use crate::{load_config_from_path, resolve_vault_path, save_config, Overrides, Provider};
+use crate::{load_config_from_path, resolve_vault_path, save_config, save_config_locked, Overrides, Provider};
+use warden_sync::lock::ConfigLock;
 
 pub const FORMAT_VERSION: u32 = 1;
 pub const MANIFEST_FILE: &str = "warden-export.json";
@@ -124,6 +125,12 @@ pub fn export_instance(data_dir: &Path, out: &Path, options: &ExportOptions) -> 
         }
     }
     save_config(&out.join(CONFIG_FILE), &config)?;
+    // The save's lock is a file of this machine, not something the package carries (P236).
+    match std::fs::remove_file(out.join(CONFIG_FILE).with_extension("lock")) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err).context("failed to remove the package's lock file"),
+    }
     if !options.with_secrets {
         let _ = std::fs::remove_file(out.join(SECRETS_FILE));
         needs_keys.extend(had_mcp_secret);
@@ -176,6 +183,9 @@ pub fn import_instance(package: &Path, data_dir: &Path, options: &ImportOptions)
     }
     anyhow::ensure!(targets.iter().any(|(_, _, relative)| relative == Path::new(CONFIG_FILE)), "the package has no {CONFIG_FILE}");
 
+    // Held from the check to the last save (P236), so a config written while this waits is not written over without `--force`.
+    let config_path = data_dir.join(CONFIG_FILE);
+    let lock = ConfigLock::acquire(&config_path)?;
     if !options.force {
         let busy = data_dir.join(CONFIG_FILE).exists() || dir_has_files(&data_dir.join(VAULT_DIR));
         anyhow::ensure!(!busy, "{} already has a config or a vault — stop the hub and import into an empty folder, or pass --force to write over it", data_dir.display());
@@ -193,10 +203,9 @@ pub fn import_instance(package: &Path, data_dir: &Path, options: &ImportOptions)
     }
 
     // The vault arrives as `<data dir>/vault`; point the config there, whatever it said where it came from.
-    let config_path = data_dir.join(CONFIG_FILE);
     let mut config = load_config_from_path(&config_path, false)?;
     config.vault_path = Some(data_dir.join(VAULT_DIR).to_string_lossy().into_owned());
-    save_config(&config_path, &config)?;
+    save_config_locked(&lock, &config)?;
 
     Ok(ImportReport { files: targets.len(), needs_keys: manifest.needs_keys })
 }
@@ -461,6 +470,65 @@ mod tests {
         std::fs::write(package.join(MANIFEST_FILE), serde_json::to_vec(&manifest).unwrap()).unwrap();
         let err = import_instance(&package, &temp_dir("evil-dst"), &ImportOptions::default()).unwrap_err();
         assert!(err.to_string().contains("not a relative path"), "{err}");
+    }
+
+    /// P236: the lock belongs to the machine that wrote the files, not to the package.
+    #[test]
+    fn a_package_carries_no_settings_lock() {
+        let source = data_dir("lockless-src");
+        for with_secrets in [false, true] {
+            let package = temp_dir("lockless-pkg").join("export");
+            export_instance(&source, &package, &ExportOptions { with_secrets }).unwrap();
+            assert!(package.join(CONFIG_FILE).is_file());
+            assert!(!package.join("config.lock").exists());
+        }
+    }
+
+    /// P236: an import writes over the config of a folder a hub may be using, so it waits its turn.
+    #[test]
+    fn an_import_waits_for_the_settings_lock_before_it_writes_over_the_config() {
+        let package = temp_dir("locked-pkg").join("export");
+        export_instance(&data_dir("locked-src"), &package, &ExportOptions { with_secrets: true }).unwrap();
+        let destination = temp_dir("locked-dst");
+        write(&destination, CONFIG_FILE, "# mine\n");
+
+        let (lock, config) = (destination.join("config.lock"), destination.join(CONFIG_FILE));
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock).unwrap();
+            file.lock().unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            (std::fs::read_to_string(&config).unwrap(), config.with_file_name(SECRETS_FILE).exists())
+        });
+        is_ready.recv().unwrap();
+
+        import_instance(&package, &destination, &ImportOptions { force: true }).unwrap();
+        assert_eq!(holder.join().unwrap(), ("# mine\n".to_string(), false), "nothing is written while another writer holds it");
+        assert!(destination.join(SECRETS_FILE).is_file());
+    }
+
+    #[test]
+    fn a_config_written_while_an_import_waits_is_not_written_over_without_force() {
+        let package = temp_dir("late-pkg").join("export");
+        export_instance(&data_dir("late-src"), &package, &ExportOptions::default()).unwrap();
+        let destination = temp_dir("late-dst");
+
+        let (lock, config) = (destination.join("config.lock"), destination.join(CONFIG_FILE));
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock).unwrap();
+            file.lock().unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            std::fs::write(config, "# a hub's first save\n").unwrap();
+        });
+        is_ready.recv().unwrap();
+
+        let err = import_instance(&package, &destination, &ImportOptions::default()).unwrap_err();
+        holder.join().unwrap();
+        assert!(err.to_string().contains("--force"), "{err}");
+        assert_eq!(std::fs::read_to_string(destination.join(CONFIG_FILE)).unwrap(), "# a hub's first save\n");
     }
 
     #[test]

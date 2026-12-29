@@ -6,6 +6,22 @@
 
 ---
 
+### 2026-12-28 (4) — P236, 1ª parte: trava entre processos no `config.toml` (warden#1088)
+
+- **Decisões do dono**: dois PRs (trava de escrita primeiro, ler e gravar juntos depois); texto de espera `another Warden process is changing the settings; the settings were not saved, try again`; no rollback sem trava, `the refused settings are still in config.toml and its secrets file: check them before restarting the hub`.
+- **O plano mudou antes do código**: arquiteto e auditor mostraram que segurar a trava no religamento do hub deixaria o CLI regravar a configuração recusada. A etapa 0 achou mais um gravador (a importação de instância).
+- **Vermelha** (`1cd2bc3`): 17 testes caíram, os esperados. **Verde** (`c59c231`), antes dos ajustes dos revisores.
+- **Revisões de `c59c231`** (segurança, adversarial e arquitetura): nada crítico; ajustes aplicados no commit seguinte, **ainda não relidos**. Os 3 testes novos desse commit não têm rodada vermelha, e o de concorrência caiu de 150 para 30 voltas (sem a trava, só a mutação dirá se ainda cai).
+- **Próximo passo**: (1) reler o delta `c59c231..` com `security-auditor` e `adversarial-reviewer`; (2) mutações: trava sem `try_lock`, prazo infinito, fallback para qualquer erro, `put_back` sem trava, curadores sem trava, export sem apagar o `config.lock`, restore e import pegando a trava depois; (3) `merge-gate` e merge. Plano: `~/.claude/plans/eager-skipping-corbato-of-fad027d1-09f4-4475-b625-202eda93bcc1.md`.
+- **Retomada (mesma data):** `security-auditor` e `adversarial-reviewer` releram `c59c231..bb7fc2f`: nada crítico nem alto no código de produção. Entraram só testes (`d203a43`, CI verde): três testes que ficariam presos se a trava não desistisse passaram a chamar em outra thread com prazo; o de concorrência voltou a 150 voltas, ignora a recusa por espera e confere que os dois arquivos são do mesmo gravador; um teste deixou de olhar a trava uma única vez; um novo prova que a restauração lê a config já com a trava. Esses testes não têm rodada vermelha.
+- **Mutações** (#1089 a #1100, base `d203a43`, fechadas): 12 de 12 derrubaram exatamente os testes previstos, pelos nomes. "Prazo infinito" virou prazo 6x e prazo /100 (infinito penduraria o CI), e "curadores sem trava" não compila (o tipo exige a guarda).
+- **Arquitetura** (relida no head, porque o relatório da primeira não tinha sido salvo): nada crítico. A garantia do compilador só vale para `store_and_strip` (corpo do PR corrigido). O ADR da trava fica para o 2º PR (decisão do dono).
+- **Ficou:** os limites no P236, com o que as releituras acrescentaram, e o 2º PR.
+- **Não verificado:** Windows, macOS, NFS; nenhum cenário num hub real.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-28 (3) — P239: o token do git sync sai dos argumentos do `git` (warden#1076, este PR)
 
 - **Objetivo**: outro usuário da máquina não pode ler o token nos argumentos durante o sync.

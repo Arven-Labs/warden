@@ -10,6 +10,7 @@ use warden_core::memory::Vault;
 use warden_truthid::crypto::{decrypt_pin_content, encrypt_pin_content};
 
 use crate::diff::{sha256_hex, VaultDiff};
+use crate::lock::ConfigLock;
 use crate::manifest::{SyncDirection, SyncManifest};
 use crate::syncignore::SyncIgnore;
 
@@ -122,6 +123,9 @@ pub fn decrypt_bundle(blob: &[u8], vault_key: &[u8; 32]) -> anyhow::Result<SyncB
 /// by comparing current on-disk hashes against the *previous* manifest before calling this).
 pub fn apply_bundle(bundle: &SyncBundle, vault: &Vault, config_path: &Path) -> anyhow::Result<ApplyReport> {
     let ignore = SyncIgnore::load(vault)?;
+    // Taken before this bundle writes anything, so one that can't get it leaves no part of itself behind (P236). A git pull of several
+    // commits applies one bundle at a time, and the ones before stay applied.
+    let _settings = (bundle.config_toml.is_some() || bundle.config_deleted).then(|| ConfigLock::acquire(config_path)).transpose()?;
     let mut files_written = 0;
     let mut files_ignored = 0;
     for (relative, encoded) in &bundle.vault_files {
@@ -235,6 +239,43 @@ mod tests {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
         ));
         Vault::new(dir)
+    }
+
+    /// P236: another writer of the settings holds their lock for a while and, before letting go, says what the config held and whether
+    /// the note the bundle brings had been written.
+    fn hold_config(config: &std::path::Path, note: PathBuf) -> std::thread::JoinHandle<(Option<String>, bool)> {
+        let (lock, config) = (config.with_extension("lock"), config.to_path_buf());
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock).unwrap();
+            file.lock().unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            (std::fs::read_to_string(config).ok(), note.exists())
+        });
+        is_ready.recv().unwrap();
+        holder
+    }
+
+    #[test]
+    fn a_pull_waits_for_the_settings_lock_before_it_writes_or_removes_the_config() {
+        for (config_toml, deleted, after) in [(Some(BASE64.encode("theirs = 1\n")), false, Some("theirs = 1\n")), (None, true, None)] {
+            let dest = temp_vault("config-held");
+            std::fs::create_dir_all(dest.root()).unwrap();
+            let config = dest.root().join("config.toml");
+            std::fs::write(&config, "mine = 1\n").unwrap();
+            let bundle: SyncBundle = serde_json::from_value(serde_json::json!({
+                "schema_version": 1, "manifest_counter": 1, "created_at_ms": 0, "device_id": "a",
+                "vault_files": { "notes/a.md": BASE64.encode("hi") }, "deleted_vault_files": [],
+                "config_toml": config_toml, "config_deleted": deleted,
+            }))
+            .unwrap();
+            let holder = hold_config(&config, dest.root().join("notes/a.md"));
+            apply_bundle(&bundle, &dest, &config).unwrap();
+            assert_eq!(holder.join().unwrap(), (Some("mine = 1\n".to_string()), false), "nothing is written while another writer holds it");
+            assert_eq!(std::fs::read_to_string(&config).ok().as_deref(), after);
+            assert!(dest.root().join("notes/a.md").exists());
+        }
     }
 
     #[test]
