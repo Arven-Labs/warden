@@ -2978,6 +2978,7 @@ oauth = true
     /// P241: an error that comes with no location at all does not echo its message, which could quote a value.
     #[test]
     fn an_error_without_a_location_becomes_a_plain_toml_error() {
+        #[derive(Debug)]
         struct Boom;
         impl<'de> serde::Deserialize<'de> for Boom {
             fn deserialize<D: serde::Deserializer<'de>>(_deserializer: D) -> Result<Self, D::Error> {
