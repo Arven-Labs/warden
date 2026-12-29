@@ -783,8 +783,8 @@ pub fn update_config<T>(path: &Path, required: bool, change: impl FnOnce(&mut Fi
     if required && !path.exists() {
         let _: FileConfig = load_config_from_path(path, true)?;
     }
-    let lock = ConfigLock::acquire(path)?;
     let mut config = load_config_from_path(path, required)?;
+    let lock = ConfigLock::acquire(path)?;
     let result = change(&mut config)?;
     save_config_locked(&lock, &config)?;
     Ok(result)
