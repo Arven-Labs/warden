@@ -347,7 +347,7 @@ async fn save_org_edit(
         .map_err(|err| fail(format!("{err:#}")))?
         .ok_or_else(|| Box::new(changed_meanwhile(request_id)))?;
     match host.build().await {
-        Ok(orchestrator) => Ok((config, orchestrator, warden_core::memory::content_version(&written.config))),
+        Ok(orchestrator) => Ok((config, orchestrator, config_version(&path).unwrap_or_default())),
         Err(err) => {
             let restored = put_back(&path, &previous, &previous_secrets, &written);
             let mut message = format!("not changed — the hub couldn't start with it: {err:#}");
