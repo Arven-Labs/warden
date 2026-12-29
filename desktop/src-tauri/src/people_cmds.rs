@@ -158,12 +158,10 @@ fn change_spaces(apply: impl FnOnce(&mut warden_bootstrap::FileConfig) -> anyhow
 /// `change_spaces` on the config at `path` (P236): applies `apply` and saves under the settings lock, so a change another writer
 /// made while this waited stays.
 fn change_spaces_at(path: &std::path::Path, apply: impl FnOnce(&mut warden_bootstrap::FileConfig) -> anyhow::Result<()>) -> Result<Vec<SpaceDto>, String> {
-    warden_bootstrap::update_config(path, false, |config| {
-        apply(config)?;
-        let spaces: Vec<SpaceDto> = config.spaces.iter().map(space_dto).collect();
-        Ok(spaces)
-    })
-    .map_err(|e| format!("{e:#}"))
+    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
+    apply(&mut config).map_err(|e| format!("{e:#}"))?;
+    warden_bootstrap::save_config(path, &config).map_err(|e| format!("{e:#}"))?;
+    Ok(config.spaces.iter().map(space_dto).collect())
 }
 
 #[cfg(test)]
