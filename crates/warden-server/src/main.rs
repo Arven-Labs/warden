@@ -1158,7 +1158,7 @@ fn run_recovery_command(action: RecoveryAction, config: Option<String>) -> anyho
             }
         }
         RecoveryAction::Recover { id, key, code } => {
-            let recovered = update_config(&config_path, required, |file| recover_member(file, &id, &key, code.as_deref()))?;
+            let recovered = update_config(&config_path, false, |file| recover_member(file, &id, &key, code.as_deref()))?;
             println!("'{id}' recovered under the {} policy. Provisional password (shown only now): {}", recovered.kind.as_str(), recovered.temp_password);
             println!("They sign in with it and pick their own; their data is intact. It's recorded, and they're told at their next sign-in.");
         }
