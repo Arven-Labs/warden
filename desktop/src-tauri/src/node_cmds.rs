@@ -26,6 +26,6 @@ pub fn list_nodes(state: State<'_, AppState>) -> Result<Vec<NodeInfoDto>, String
 #[tauri::command]
 pub fn save_node_access(state: State<'_, AppState>, device_id: String, enabled: bool, agents: Vec<String>, require_approval: bool) -> Result<Vec<NodeInfoDto>, String> {
     let access = warden_bootstrap::NodeAccessConfig { id: device_id.trim().to_string(), enabled, agents, require_approval };
-    set_node_access(&config_path()?, access).map_err(|e| format!("{e:#}"))?;
+    set_node_access(&config_path()?, false, access).map_err(|e| format!("{e:#}"))?;
     list_nodes(state)
 }

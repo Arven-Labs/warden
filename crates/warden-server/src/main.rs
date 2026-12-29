@@ -1074,10 +1074,10 @@ fn run_users_command(action: UsersAction, config: Option<String>) -> anyhow::Res
             println!("'{id}' is back, with the password they had. Their devices were revoked when they were removed: they pair again.");
         }
         UsersAction::Purge { id, yes } => {
-            anyhow::ensure!(yes, "this deletes '{id}'s vault and conversations for good — run it again with --yes");
-            let (users_dir, conversations) = member_data_dirs()?;
             update_config(&config_path, required, |file| {
+                anyhow::ensure!(yes, "this deletes '{id}'s vault and conversations for good — run it again with --yes");
                 purge_removed_user(file, &id)?;
+                let (users_dir, conversations) = member_data_dirs()?;
                 for dir in [users_dir.join(&id), warden_bootstrap::users::user_conversations_dir(&conversations, &id)] {
                     if dir.exists() {
                         std::fs::remove_dir_all(&dir).with_context(|| format!("failed to delete {}", dir.display()))?;
@@ -1139,9 +1139,11 @@ fn run_recovery_command(action: RecoveryAction, config: Option<String>) -> anyho
             println!("private: nobody recovers a member's data · consent: you and the member's recovery code together · company: you alone, recorded and told to them");
         }
         RecoveryAction::Policy { policy, new_key } => {
-            let parsed = policy.as_deref().map(RecoveryPolicy::parse).transpose()?;
             let (chosen, secret) = update_config(&config_path, required, |file| {
-                let chosen = parsed.unwrap_or(file.recovery_policy);
+                let chosen = match policy.as_deref() {
+                    Some(text) => RecoveryPolicy::parse(text)?,
+                    None => file.recovery_policy,
+                };
                 let secret = set_recovery_policy(file, chosen, new_key);
                 Ok((chosen, secret))
             })?;
@@ -1248,7 +1250,7 @@ fn run_nodes_command(action: NodesAction, config: Option<String>) -> anyhow::Res
             }
         }
         NodesAction::Allow { id, agents, approval } => {
-            warden_server::nodes::set_node_access(&config_path, warden_bootstrap::NodeAccessConfig { id: id.clone(), enabled: true, agents, require_approval: approval })?;
+            warden_server::nodes::set_node_access(&config_path, config.is_some(), warden_bootstrap::NodeAccessConfig { id: id.clone(), enabled: true, agents, require_approval: approval })?;
             let store = PairingStore::new(devices_path()?);
             match store.status(&id)? {
                 Some(warden_server::PairingStatus::Approved) => println!("node '{id}' allowed"),
@@ -1398,11 +1400,11 @@ fn run_webhooks_command(args: WebhooksArgs) -> anyhow::Result<()> {
             }
         }
         WebhooksCommand::Add { id, prompt, agent, auth } => {
-            let auth = WebhookAuth::parse(&auth)?;
-            let hook = WebhookConfig { id: id.clone(), agent, prompt, enabled: true, auth };
-            update_config(&config_path, required, |config| {
+            let auth = update_config(&config_path, required, |config| {
                 anyhow::ensure!(!config.webhooks.iter().any(|h| h.id == id), "there's already a webhook named '{id}'");
-                upsert_webhook(config, hook)
+                let auth = WebhookAuth::parse(&auth)?;
+                upsert_webhook(config, WebhookConfig { id: id.clone(), agent, prompt, enabled: true, auth })?;
+                Ok(auth)
             })?;
             println!("webhook '{id}' added ({}) — it takes no calls until it has a credential: `warden-server webhooks token {id}`", auth.as_str());
         }

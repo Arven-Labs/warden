@@ -32,26 +32,44 @@ fn read(home: &Path) -> FileConfig {
     load_config_from_path(&config_path(home), true).unwrap()
 }
 
-/// Segura a trava, sobe o comando (que fica esperando), deixa o outro gravador mudar o arquivo e solta a trava. Se o comando não
-/// esperar a trava antes de ler, ele grava a leitura velha e apaga `enable_shell = true`.
+/// Segura a trava, sobe o comando, espera ele abrir `config.lock` (o fd no `/proc/<pid>/fd`), deixa o outro gravador mudar o
+/// arquivo e solta a trava. No código novo o comando abre a trava antes de ler; no antigo ele lê antes e só abre a trava depois —
+/// então quando o fd aparece, o código antigo já leu a versão velha e vai gravar por cima da mudança do outro.
 fn run_while_another_writer_changes(home: &Path, args: &[&str], change: impl FnOnce(&mut FileConfig)) -> (bool, String, String) {
     let path = config_path(home);
     let lock = ConfigLock::acquire(&path).unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_warden-server"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_warden-server"))
         .args(args)
         .env("XDG_CONFIG_HOME", home)
+        .env_remove("WARDEN_DATA_DIR")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    // Tempo para o processo terminar de subir e chegar à leitura (código antigo) ou à espera da trava (código novo).
-    std::thread::sleep(std::time::Duration::from_millis(2000));
+    wait_until_waiting_on_the_lock(&mut child, home);
     let mut config = load_config_from_path(&path, false).unwrap();
     change(&mut config);
     save_config_locked(&lock, &config).unwrap();
     drop(lock);
     let out = child.wait_with_output().unwrap();
     (out.status.success(), String::from_utf8_lossy(&out.stdout).to_string(), String::from_utf8_lossy(&out.stderr).to_string())
+}
+
+fn wait_until_waiting_on_the_lock(child: &mut std::process::Child, home: &Path) {
+    let lock = home.join("warden").join("config.lock");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!("the command ended ({status}) before reaching the settings lock");
+        }
+        let fds = std::fs::read_dir(format!("/proc/{}/fd", child.id())).expect("read /proc/<pid>/fd");
+        let holds_lock_file = fds.filter_map(|entry| entry.ok()).any(|entry| std::fs::read_link(entry.path()).is_ok_and(|target| target == lock));
+        if holds_lock_file {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "the command did not reach the settings lock within 20 s");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 fn other_writer_sets_enable_shell(config: &mut FileConfig) {
@@ -154,6 +172,19 @@ fn users_remove_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
 }
 
 #[test]
+fn users_remove_with_encrypted_data_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+    let home = fresh_home("users-remove-encrypted");
+    write(&home, &config_with_encrypted_ana());
+    let (ok, stdout, stderr) = run_while_another_writer_changes(&home, &["users", "remove", "ana"], other_writer_sets_enable_shell);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("users restore ana"), "{stdout}");
+    let config = read(&home);
+    assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
+    assert!(config.users.is_empty());
+    assert!(config.removed_users.iter().any(|u| u.id == "ana"), "the key stays for restore");
+}
+
+#[test]
 fn users_restore_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
     let home = fresh_home("users-restore");
     let mut config = config_with_encrypted_ana();
@@ -202,6 +233,22 @@ fn spaces_add_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
 }
 
 #[test]
+fn spaces_add_updates_an_existing_space_when_another_writer_created_it_while_it_waited_for_the_lock() {
+    let home = fresh_home("spaces-add-existing");
+    write(&home, &config_with_user());
+    let (ok, stdout, stderr) = run_while_another_writer_changes(&home, &["spaces", "add", "casa", "--folder", "notes", "--reader", "ana"], |config| {
+        config.enable_shell = Some(true);
+        save_space(config, None, SpaceConfig { id: "casa".into(), folder: "old".into(), readers: Vec::new(), writers: Vec::new() }).unwrap();
+    });
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("'casa' updated"), "{stdout}");
+    let config = read(&home);
+    assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
+    assert_eq!(config.spaces.len(), 1);
+    assert_eq!(config.spaces[0].folder, "notes");
+}
+
+#[test]
 fn spaces_remove_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
     let home = fresh_home("spaces-remove");
     write(&home, &config_with_space());
@@ -224,6 +271,23 @@ fn recovery_policy_keeps_what_another_writer_wrote_while_it_waited_for_the_lock(
     assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
     assert_eq!(config.recovery_policy, RecoveryPolicy::Company);
     assert!(config.recovery_public_key.is_some());
+}
+
+#[test]
+fn recovery_policy_new_key_keeps_the_policy_and_what_another_writer_wrote_while_it_waited_for_the_lock() {
+    let home = fresh_home("recovery-policy-new-key");
+    let mut config = FileConfig::default();
+    set_recovery_policy(&mut config, RecoveryPolicy::Consent, false).expect("a first key is made");
+    let old_key = config.recovery_public_key.clone().unwrap();
+    write(&home, &config);
+    let (ok, stdout, stderr) = run_while_another_writer_changes(&home, &["recovery", "policy", "--new-key"], other_writer_sets_enable_shell);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("recovery policy: consent"), "{stdout}");
+    assert!(stdout.contains("Your recovery key"), "{stdout}");
+    let config = read(&home);
+    assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
+    assert_eq!(config.recovery_policy, RecoveryPolicy::Consent, "no policy given keeps the one in the file");
+    assert_ne!(config.recovery_public_key.as_deref(), Some(old_key.as_str()), "a new key replaced the old one");
 }
 
 #[test]
@@ -347,17 +411,31 @@ fn webhooks_remove_keeps_what_another_writer_wrote_while_it_waited_for_the_lock(
 }
 
 #[test]
-fn an_explicit_config_that_does_not_exist_is_refused() {
+fn an_explicit_config_that_does_not_exist_is_refused_by_every_writing_command() {
     let home = fresh_home("missing-config");
     let missing = home.join("somewhere").join("config.toml");
-    let out = Command::new(env!("CARGO_BIN_EXE_warden-server"))
-        .args(["users", "--config", missing.to_str().unwrap(), "add", "ana", "--name", "Ana"])
-        .env("XDG_CONFIG_HOME", &home)
-        .output()
-        .unwrap();
-    assert!(!out.status.success(), "a missing explicit config is an error");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("failed to read config file"), "{stderr}");
+    let path = missing.to_str().unwrap();
+    let commands: &[&[&str]] = &[
+        &["users", "--config", path, "add", "ana", "--name", "Ana"],
+        &["users", "--config", path, "restore", "ana"],
+        &["spaces", "--config", path, "add", "casa", "--folder", "notes"],
+        &["recovery", "--config", path, "policy", "company"],
+        &["nodes", "--config", path, "deny", "n1"],
+        &["nodes", "--config", path, "allow", "n1"],
+        &["tasks", "--config", path, "add", "daily", "--prompt", "write", "--every", "1d"],
+        &["webhooks", "--config", path, "add", "hook", "--prompt", "write"],
+    ];
+    for args in commands {
+        let out = Command::new(env!("CARGO_BIN_EXE_warden-server"))
+            .args(*args)
+            .env("XDG_CONFIG_HOME", &home)
+            .env_remove("WARDEN_DATA_DIR")
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?}: a missing explicit config is an error");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("failed to read config file"), "{args:?}: {stderr}");
+    }
     assert!(!missing.exists());
     assert!(!home.join("somewhere").exists(), "a refused path creates no folder or lock file");
 }
