@@ -96,9 +96,10 @@ pub struct Created {
     pub kind: WebhookAuth,
 }
 
-/// Applies `change` to the config at `config_path` and to the credentials in `tokens`, with no key asked and no lock held:
-/// the hub's handler does both first, and the desktop (the owner's own machine) needs neither. `Some` for a credential
-/// just made, which is the only time it exists.
+/// Applies `change` to the config at `config_path` and to the credentials in `tokens`, with no key asked and no hub lock
+/// held: the hub's handler does both first, and the desktop (the owner's own machine) needs neither. The config read and
+/// write happen together under `ConfigLock` (`update_config`). `Some` for a credential just made, which is the only time it
+/// exists.
 ///
 /// The credential follows the name when a webhook is renamed, a webhook that now wants the other kind of credential loses
 /// the one it had (it would prove nothing), and a removed webhook leaves none behind.
@@ -188,6 +189,21 @@ mod tests {
         WebhookDto { id: id.into(), agent_id: None, prompt: "p".into(), enabled: true, auth: auth.into() }
     }
 
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &std::path::Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = warden_bootstrap::ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut loaded = load_config_from_path(&path, false).unwrap();
+            change(&mut loaded);
+            warden_bootstrap::save_config_locked(&lock, &loaded).unwrap();
+        });
+        is_ready
+    }
+
     /// What the desktop calls, with no hub, no key and no lock: the same rules as the hub's handler.
     #[test]
     fn a_change_applied_directly_keeps_the_rules_the_hub_keeps() {
@@ -225,24 +241,45 @@ mod tests {
     }
 
     #[test]
-    fn a_webhook_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
-        let (config, tokens) = setup("keeps-other-writer");
+    fn a_webhook_set_enabled_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (config, tokens) = setup("set-enabled-keeps-other-writer");
         apply_webhook_change(&config, &tokens, WebhookChange::Save { original_id: None, webhook: dto("build", "token") }).unwrap();
-        let path = config.clone();
-        let (ready, is_ready) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let lock = warden_bootstrap::ConfigLock::acquire(&path).unwrap();
-            ready.send(()).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(700));
-            let mut loaded = load_config_from_path(&path, false).unwrap();
-            loaded.enable_shell = Some(true);
-            warden_bootstrap::save_config_locked(&lock, &loaded).unwrap();
-        });
-        is_ready.recv().unwrap();
+        let ready = another_writer_changes(&config, |loaded| loaded.enable_shell = Some(true));
+        ready.recv().unwrap();
         apply_webhook_change(&config, &tokens, WebhookChange::SetEnabled { id: "build".into(), enabled: false }).unwrap();
         let loaded = load_config_from_path(&config, true).unwrap();
         assert_eq!(loaded.enable_shell, Some(true), "the other writer's change stays");
         assert!(!loaded.webhooks.iter().find(|h| h.id == "build").unwrap().enabled);
+    }
+
+    #[test]
+    fn a_webhook_save_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (config, tokens) = setup("save-keeps-other-writer");
+        apply_webhook_change(&config, &tokens, WebhookChange::Save { original_id: None, webhook: dto("build", "token") }).unwrap();
+        assert!(apply_webhook_change(&config, &tokens, WebhookChange::CreateCredential { id: "build".into() }).unwrap().is_some());
+        assert_eq!(tokens.kind_of("build").unwrap(), Some(WebhookAuth::Token));
+        let ready = another_writer_changes(&config, |loaded| loaded.enable_shell = Some(true));
+        ready.recv().unwrap();
+        apply_webhook_change(&config, &tokens, WebhookChange::Save { original_id: Some("build".into()), webhook: dto("ci", "hmac") }).unwrap();
+        let loaded = load_config_from_path(&config, true).unwrap();
+        assert_eq!(loaded.enable_shell, Some(true), "the other writer's change stays");
+        assert_eq!(loaded.webhooks.iter().find(|h| h.id == "ci").map(|h| h.auth), Some(WebhookAuth::Hmac));
+        assert_eq!(tokens.kind_of("ci").unwrap(), None, "the old token is dropped when the mode changes");
+        assert_eq!(tokens.kind_of("build").unwrap(), None);
+    }
+
+    #[test]
+    fn a_webhook_delete_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (config, tokens) = setup("delete-keeps-other-writer");
+        apply_webhook_change(&config, &tokens, WebhookChange::Save { original_id: None, webhook: dto("build", "token") }).unwrap();
+        assert!(apply_webhook_change(&config, &tokens, WebhookChange::CreateCredential { id: "build".into() }).unwrap().is_some());
+        let ready = another_writer_changes(&config, |loaded| loaded.enable_shell = Some(true));
+        ready.recv().unwrap();
+        apply_webhook_change(&config, &tokens, WebhookChange::Delete { id: "build".into() }).unwrap();
+        let loaded = load_config_from_path(&config, true).unwrap();
+        assert_eq!(loaded.enable_shell, Some(true), "the other writer's change stays");
+        assert!(loaded.webhooks.is_empty());
+        assert_eq!(tokens.kind_of("build").unwrap(), None);
     }
 
     #[test]

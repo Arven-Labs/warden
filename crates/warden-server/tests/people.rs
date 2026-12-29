@@ -2161,7 +2161,7 @@ async fn a_member_saving_her_own_agent_keeps_what_another_writer_wrote_while_it_
     std::thread::spawn(move || {
         let lock = ConfigLock::acquire(&other).unwrap();
         ready.send(()).unwrap();
-        std::thread::sleep(Duration::from_millis(700));
+        std::thread::sleep(Duration::from_millis(1500));
         let mut config = load_config_from_path(&other, false).unwrap();
         config.enable_shell = Some(true);
         save_config_locked(&lock, &config).unwrap();
@@ -2193,5 +2193,22 @@ async fn a_member_saving_her_own_agent_keeps_what_another_writer_wrote_while_it_
     assert!(agent_ids(&reply(&mut ana).await).contains(&("cook".to_string(), Some("ana".to_string()))));
     let config = load_config_from_path(&config_path, true).unwrap();
     assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
+
+    // Deleting her own agent takes the same path under the lock.
+    let other = config_path.clone();
+    let (ready, is_ready) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let lock = ConfigLock::acquire(&other).unwrap();
+        ready.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        let mut config = load_config_from_path(&other, false).unwrap();
+        config.enable_shell = Some(false);
+        save_config_locked(&lock, &config).unwrap();
+    });
+    is_ready.recv().unwrap();
+    ana.send(&ClientMessage::DeleteOwnAgent { request_id: 6, id: "cook".into() }).await.unwrap();
+    assert!(!agent_ids(&reply(&mut ana).await).iter().any(|(id, _)| id == "cook"));
+    let config = load_config_from_path(&config_path, true).unwrap();
+    assert_eq!(config.enable_shell, Some(false), "the other writer's change stays");
     std::fs::remove_dir_all(&hub.dir).ok();
 }
