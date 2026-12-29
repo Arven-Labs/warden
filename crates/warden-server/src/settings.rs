@@ -293,7 +293,7 @@ pub async fn handle_save_settings(
     if let Some(grants) = grants {
         grants.set_policy(warden_bootstrap::grant_policy(&path, &config));
     }
-    ServerMessage::SettingsSaved { request_id, settings, version: warden_core::memory::content_version(&written.config) }
+    ServerMessage::SettingsSaved { request_id, settings, version: config_version(&path).unwrap_or_default() }
 }
 
 /// Answers `EditAgentOrg` (P120): one change to the organization of the agents from the tree, with the pairing key. It writes only the
