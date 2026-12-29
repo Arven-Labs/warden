@@ -264,12 +264,10 @@ pub fn save_embedded_server_config(config: EmbeddedServerConfigPayload) -> Resul
 /// Saves the embedded hub's form at `path` (P236): reads, applies and writes under the settings lock, so a change another writer
 /// made while this waited stays.
 fn save_embedded_server_in(path: &std::path::Path, config: EmbeddedServerConfigPayload) -> Result<(), String> {
-    warden_bootstrap::update_config(path, false, |file| {
-        let enabled = file.embedded_server.as_ref().is_some_and(|c| c.enabled);
-        file.embedded_server = Some(config.into_config(enabled).map_err(anyhow::Error::msg)?);
-        Ok(())
-    })
-    .map_err(|e| format!("{e:#}"))
+    let mut file = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
+    let enabled = file.embedded_server.as_ref().is_some_and(|c| c.enabled);
+    file.embedded_server = Some(config.into_config(enabled)?);
+    warden_bootstrap::save_config(path, &file).map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
