@@ -181,9 +181,20 @@ impl DataDirs<'_> {
     }
 }
 
-/// Opens (or turns on) the member's key on `config`, saying whether the config changed and has to be saved. A
-/// client that can't show the recovery code leaves a member without a key as they are.
-fn open_member_key(config: &mut FileConfig, id: &str, password: &str, can_show_code: bool) -> anyhow::Result<Option<(MemberKey, Option<String>, bool)>> {
+/// What `open_member_key` found or created on `config`.
+struct OpenedKey {
+    key: MemberKey,
+    new_code: Option<String>,
+    /// `config` changed and has to be saved.
+    changed: bool,
+    /// The key was already saved in `config`; not created now by `enable_encryption`.
+    existed: bool,
+}
+
+/// Opens (or turns on) the member's key on `config`. `changed` says whether the config changed and has to be saved;
+/// `existed` says whether the key was already saved there (instead of created now by `enable_encryption`). A client
+/// that can't show the recovery code leaves a member without a key as they are.
+fn open_member_key(config: &mut FileConfig, id: &str, password: &str, can_show_code: bool) -> anyhow::Result<Option<OpenedKey>> {
     let user = config.users.iter().find(|u| u.id == id).ok_or_else(|| anyhow::anyhow!("no user named '{id}'"))?;
     match open_key(user, password)? {
         Some(key) => {
@@ -192,14 +203,68 @@ fn open_member_key(config: &mut FileConfig, id: &str, password: &str, can_show_c
             let before = user.key.clone();
             let outcome = sync_recovery_policy(config, id, &key, false, can_show_code)?;
             let changed = config.users.iter().find(|u| u.id == id).map(|u| &u.key) != Some(&before);
-            Ok(Some((key, outcome.new_code, changed)))
+            Ok(Some(OpenedKey { key, new_code: outcome.new_code, changed, existed: true }))
         }
         // A client that can't show the code they'd have to keep leaves the data as it is.
         None if !can_show_code => Ok(None),
         None => match enable_encryption(config, id, password)? {
-            Some((key, code)) => Ok(Some((key, Some(code), true))),
+            Some((key, code)) => Ok(Some(OpenedKey { key, new_code: Some(code), changed: true, existed: false })),
             None => Ok(None),
         },
+    }
+}
+
+/// The key `password` opens for `id` on the config at `config_path` as it is now, if any. Used after the settings
+/// lock couldn't be taken at sign-in, so a password reset, a removed member or a key waiting for the recovery code
+/// made while this waited isn't ignored (P236).
+fn still_opened_key(config_path: &Path, id: &str, password: &str) -> anyhow::Result<Option<MemberKey>> {
+    let config = load_config_from_path(config_path, false)?;
+    Ok(config.users.iter().find(|u| u.id == id).map(|u| open_key(u, password)).transpose()?.flatten())
+}
+
+/// Opens the key for a sign-in at `config_path`, returning it with the recovery code to show (if any).
+/// A key that was already saved still opens the vault when the settings lock is unavailable or the
+/// recovery-policy sync can't be written (P236): the policy stays for the next sign-in and no new
+/// recovery code is shown, since it wasn't saved. If the lock isn't taken, the file is read again and
+/// the saved key only opens the vault if `open_key` still opens it there (a reset, removal or needed
+/// recovery code closes it). A key created now by `enable_encryption` is only used — and its code
+/// only shown — once it has been saved; otherwise the sign-in goes on closed.
+fn open_key_at_sign_in(config_path: &Path, id: &str, password: &str, can_show_code: bool) -> anyhow::Result<Option<(MemberKey, Option<String>)>> {
+    // A sign-in that changes nothing (the common case) doesn't need the settings lock (P236).
+    let mut config = load_config_from_path(config_path, false)?;
+    let Some(opened) = open_member_key(&mut config, id, password, can_show_code)? else { return Ok(None) };
+    if !opened.changed {
+        return Ok(Some((opened.key, opened.new_code)));
+    }
+    // Something is to be saved: read it again and change it with the settings lock held, so another
+    // writer's change isn't overwritten by the read from before the wait (P236).
+    let config_lock = match ConfigLock::acquire(config_path) {
+        Ok(config_lock) => config_lock,
+        Err(err) if opened.existed => {
+            // The lock wasn't taken: re-read the file so a change another writer made while this waited (a password
+            // reset, the key removed, a recovery code now required) is respected. The saved key only opens the vault
+            // if `still_opened_key` finds it still opens the file as it is when read (P236).
+            let Some(key) = still_opened_key(config_path, id, password)? else { return Ok(None) };
+            tracing::warn!(member = %id, "couldn't take the settings lock at sign-in; opening the vault with the saved key and applying the recovery policy next time: {err:#}");
+            return Ok(Some((key, None)));
+        }
+        Err(err) => return Err(err),
+    };
+    let mut config = load_config_from_path(config_path, false)?;
+    match open_member_key(&mut config, id, password, can_show_code)? {
+        None => Ok(None),
+        Some(second) => {
+            if second.changed {
+                if let Err(err) = save_config_locked(&config_lock, &config) {
+                    if second.existed {
+                        tracing::warn!(member = %id, "couldn't save the recovery policy at sign-in; opening the vault with the saved key and applying it next time: {err:#}");
+                        return Ok(Some((second.key, None)));
+                    }
+                    return Err(err);
+                }
+            }
+            Ok(Some((second.key, second.new_code)))
+        }
     }
 }
 
@@ -219,30 +284,11 @@ pub async fn open_member_data_at_sign_in(
 ) -> anyhow::Result<Option<String>> {
     let Some(settings) = settings else { return Ok(None) };
     let config_path = settings.config_path();
-    let (key, new_code) = {
+    let opened = {
         let _serialized = lock.lock().await;
-        // A sign-in that changes nothing (the common case) doesn't need the settings lock (P236).
-        let mut config = load_config_from_path(&config_path, false)?;
-        match open_member_key(&mut config, id, password, can_show_code)? {
-            None => return Ok(None),
-            Some((key, code, false)) => (key, code),
-            // Something is to be saved: read it again and change it with the settings lock held, so another
-            // writer's change isn't overwritten by the read from before the wait (P236).
-            Some(_) => {
-                let config_lock = ConfigLock::acquire(&config_path)?;
-                let mut config = load_config_from_path(&config_path, false)?;
-                match open_member_key(&mut config, id, password, can_show_code)? {
-                    Some((key, code, changed)) => {
-                        if changed {
-                            save_config_locked(&config_lock, &config)?;
-                        }
-                        (key, code)
-                    }
-                    None => return Ok(None),
-                }
-            }
-        }
+        open_key_at_sign_in(&config_path, id, password, can_show_code)?
     };
+    let Some((key, new_code)) = opened else { return Ok(None) };
     dirs.use_key(id, key).await?;
     Ok(new_code)
 }
@@ -786,6 +832,190 @@ mod tests {
         let ana = config.users.iter().find(|u| u.id == "ana").unwrap();
         assert!(ana.truthid.is_some());
         assert!(ana.invite.is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Replaces the regular `config.lock` created by `setup` with a directory, so `ConfigLock::acquire` fails at once.
+    fn make_lock_unavailable(path: &Path) {
+        let lock_path = path.with_extension("lock");
+        std::fs::remove_file(&lock_path).unwrap();
+        std::fs::create_dir(&lock_path).unwrap();
+    }
+
+    fn data_root(name: &str) -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "warden-user-data-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_with_a_saved_key_opens_the_vault_when_the_settings_lock_is_unavailable() {
+        let mut config = keyed_config("ana", "member-pass-123");
+        // Leaving consent would make a new recovery code; with the lock unavailable it can't be saved, so none is shown.
+        config.users[0].key.as_mut().unwrap().policy = RecoveryPolicy::Consent;
+        let (dir, path) = setup("open-key-no-lock", &config);
+        let data = data_root("open-key-no-lock");
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        make_lock_unavailable(&path);
+        let users_dir = data.join("users");
+        let conversations_root = data.join("conversations");
+        let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
+        let before = std::fs::read(&path).unwrap();
+        let code = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", true).await.unwrap();
+        assert!(code.is_none(), "a recovery code that wasn't saved is not shown");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "the config wasn't rewritten");
+        assert!(
+            matches!(warden_bootstrap::member_crypto::dir_state(&users_dir.join("ana")), warden_bootstrap::member_crypto::DirState::Unlocked(_)),
+            "the saved key opened the vault"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_with_a_saved_key_opens_the_vault_without_a_code_when_the_policy_change_cannot_be_saved() {
+        // A key really made under company (sealed to the owner's key), then the workspace turned private: a
+        // stronger policy that makes no new code but has to save the member's key.
+        let owner = warden_bootstrap::recovery::generate_escrow_keypair();
+        let mut config = FileConfig { recovery_policy: RecoveryPolicy::Company, recovery_public_key: Some(owner.public_hex), ..Default::default() };
+        add_user(&mut config, "ana", "A Member", "provisional-1").unwrap();
+        change_password(&mut config, "ana", "provisional-1", "member-pass-123", None).unwrap();
+        config.recovery_policy = RecoveryPolicy::Private;
+        assert_eq!(config.users[0].key.as_ref().unwrap().policy, RecoveryPolicy::Company);
+        assert!(config.users[0].key.as_ref().unwrap().by_escrow.is_some());
+        let (dir, path) = setup("open-key-no-lock-no-code", &config);
+        let data = data_root("open-key-no-lock-no-code");
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        make_lock_unavailable(&path);
+        let users_dir = data.join("users");
+        let conversations_root = data.join("conversations");
+        let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
+        let before = std::fs::read(&path).unwrap();
+        let code = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", true).await.unwrap();
+        assert!(code.is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), before, "the config wasn't rewritten");
+        assert!(
+            matches!(warden_bootstrap::member_crypto::dir_state(&users_dir.join("ana")), warden_bootstrap::member_crypto::DirState::Unlocked(_)),
+            "the saved key opened the vault"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_sign_in_with_a_saved_key_opens_the_vault_when_the_recovery_policy_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut config = keyed_config("ana", "member-pass-123");
+        config.users[0].key.as_mut().unwrap().policy = RecoveryPolicy::Consent;
+        let (dir, path) = setup("open-key-readonly", &config);
+        let data = data_root("open-key-readonly");
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        drop(ConfigLock::acquire(&path).unwrap());
+        let before = std::fs::read(&path).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let probe = dir.join(".probe");
+        if std::fs::write(&probe, b"x").is_err() {
+            let users_dir = data.join("users");
+            let conversations_root = data.join("conversations");
+            let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
+            let code = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", true).await.unwrap();
+            assert!(code.is_none(), "a recovery code that wasn't saved is not shown");
+            assert_eq!(std::fs::read(&path).unwrap(), before, "the config wasn't rewritten");
+            assert!(
+                matches!(warden_bootstrap::member_crypto::dir_state(&users_dir.join("ana")), warden_bootstrap::member_crypto::DirState::Unlocked(_)),
+                "the saved key opened the vault"
+            );
+        } else {
+            let _ = std::fs::remove_file(&probe);
+            eprintln!("skipped: running as root, the read-only folder stays writable");
+        }
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_that_creates_a_key_does_not_use_it_when_the_settings_lock_is_unavailable() {
+        let mut config = member_config("ana", "member-pass-123");
+        config.users[0].must_change_password = false;
+        let (dir, path) = setup("new-key-no-lock", &config);
+        let data = data_root("new-key-no-lock");
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        make_lock_unavailable(&path);
+        let users_dir = data.join("users");
+        let conversations_root = data.join("conversations");
+        let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
+        let before = std::fs::read(&path).unwrap();
+        let err = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", true).await.expect_err("a key that couldn't be saved is not used");
+        assert!(format!("{err:#}").contains("config.lock is not a regular file"), "{err:#}");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "no key was written");
+        assert!(
+            matches!(warden_bootstrap::member_crypto::dir_state(&users_dir.join("ana")), warden_bootstrap::member_crypto::DirState::Plain),
+            "the data was not opened"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_sign_in_that_creates_a_key_does_not_use_it_when_it_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut config = member_config("ana", "member-pass-123");
+        config.users[0].must_change_password = false;
+        let (dir, path) = setup("new-key-readonly", &config);
+        let data = data_root("new-key-readonly");
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        drop(ConfigLock::acquire(&path).unwrap());
+        let before = std::fs::read(&path).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let probe = dir.join(".probe");
+        if std::fs::write(&probe, b"x").is_err() {
+            let users_dir = data.join("users");
+            let conversations_root = data.join("conversations");
+            let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
+            let err = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", true).await.expect_err("a key that couldn't be saved is not used");
+            assert!(format!("{err:#}").contains("failed to write"), "{err:#}");
+            assert_eq!(std::fs::read(&path).unwrap(), before, "no key was written");
+            assert!(
+                matches!(warden_bootstrap::member_crypto::dir_state(&users_dir.join("ana")), warden_bootstrap::member_crypto::DirState::Plain),
+                "the data was not opened"
+            );
+        } else {
+            let _ = std::fs::remove_file(&probe);
+            eprintln!("skipped: running as root, the read-only folder stays writable");
+        }
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    #[test]
+    fn the_saved_key_only_still_opens_when_the_file_read_after_the_lock_failure_allows_it() {
+        let mut good = keyed_config("ana", "member-pass-123");
+        let (dir, path) = setup("still-opens", &good);
+        assert!(still_opened_key(&path, "ana", "member-pass-123").unwrap().is_some(), "the saved key still opens");
+        let mut reset = good.clone();
+        change_password(&mut reset, "ana", "member-pass-123", "new-pass-456", None).unwrap();
+        save_config(&path, &reset).unwrap();
+        assert!(still_opened_key(&path, "ana", "member-pass-123").is_err(), "the old password no longer opens the re-wrapped key");
+        assert!(still_opened_key(&path, "ana", "new-pass-456").unwrap().is_some(), "the new password opens the re-wrapped key");
+        assert!(still_opened_key(&path, "bia", "new-pass-456").unwrap().is_none(), "a removed member has no key to open");
+        good.users[0].key_needs_recovery = true;
+        save_config(&path, &good).unwrap();
+        assert!(still_opened_key(&path, "ana", "member-pass-123").unwrap().is_none(), "a key waiting for the recovery code doesn't open");
         std::fs::remove_dir_all(&dir).ok();
     }
 }
