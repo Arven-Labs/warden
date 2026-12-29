@@ -626,7 +626,7 @@ fn put_back(path: &Path, previous: &Option<Vec<u8>>, previous_secrets: &Option<V
         anyhow::anyhow!("the refused settings are still in config.toml and its secrets file: check them before restarting the hub")
     };
     let _lock = ConfigLock::acquire(path).map_err(still_refused)?;
-    if !on_disk(path, Some(&written.config), written.secrets.as_deref()).map_err(still_refused)? {
+    if !on_disk(path, Some(&written.config), written.secrets.as_deref())? {
         tracing::warn!("the refused settings were not undone: config.toml or its secrets file changed since they were written");
         anyhow::bail!("the settings were changed again before the refused ones could be undone: check config.toml and its secrets file before restarting the hub");
     }
