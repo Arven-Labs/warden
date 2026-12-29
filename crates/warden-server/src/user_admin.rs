@@ -181,9 +181,19 @@ impl DataDirs<'_> {
     }
 }
 
+/// What `open_member_key` found or created on `config`.
+struct OpenedKey {
+    key: MemberKey,
+    new_code: Option<String>,
+    /// `config` changed and has to be saved.
+    changed: bool,
+    /// The key was already saved in `config`; not created now by `enable_encryption`.
+    existed: bool,
+}
+
 /// Opens (or turns on) the member's key on `config`, saying whether the config changed and has to be saved. A
 /// client that can't show the recovery code leaves a member without a key as they are.
-fn open_member_key(config: &mut FileConfig, id: &str, password: &str, can_show_code: bool) -> anyhow::Result<Option<(MemberKey, Option<String>, bool)>> {
+fn open_member_key(config: &mut FileConfig, id: &str, password: &str, can_show_code: bool) -> anyhow::Result<Option<OpenedKey>> {
     let user = config.users.iter().find(|u| u.id == id).ok_or_else(|| anyhow::anyhow!("no user named '{id}'"))?;
     match open_key(user, password)? {
         Some(key) => {
@@ -192,14 +202,54 @@ fn open_member_key(config: &mut FileConfig, id: &str, password: &str, can_show_c
             let before = user.key.clone();
             let outcome = sync_recovery_policy(config, id, &key, false, can_show_code)?;
             let changed = config.users.iter().find(|u| u.id == id).map(|u| &u.key) != Some(&before);
-            Ok(Some((key, outcome.new_code, changed)))
+            Ok(Some(OpenedKey { key, new_code: outcome.new_code, changed, existed: true }))
         }
         // A client that can't show the code they'd have to keep leaves the data as it is.
         None if !can_show_code => Ok(None),
         None => match enable_encryption(config, id, password)? {
-            Some((key, code)) => Ok(Some((key, Some(code), true))),
+            Some((key, code)) => Ok(Some(OpenedKey { key, new_code: Some(code), changed: true, existed: false })),
             None => Ok(None),
         },
+    }
+}
+
+/// Opens the key for a sign-in at `config_path`, returning it with the recovery code to show (if any).
+/// A key that was already saved still opens the vault when the settings lock is unavailable or the
+/// recovery-policy sync can't be written (P236): the policy stays for the next sign-in and no new
+/// recovery code is shown, since it wasn't saved. A key created now by `enable_encryption` is only
+/// used — and its code only shown — once it has been saved; otherwise the sign-in goes on closed.
+fn open_key_at_sign_in(config_path: &Path, id: &str, password: &str, can_show_code: bool) -> anyhow::Result<Option<(MemberKey, Option<String>)>> {
+    // A sign-in that changes nothing (the common case) doesn't need the settings lock (P236).
+    let mut config = load_config_from_path(config_path, false)?;
+    let Some(opened) = open_member_key(&mut config, id, password, can_show_code)? else { return Ok(None) };
+    if !opened.changed {
+        return Ok(Some((opened.key, opened.new_code)));
+    }
+    // Something is to be saved: read it again and change it with the settings lock held, so another
+    // writer's change isn't overwritten by the read from before the wait (P236).
+    let config_lock = match ConfigLock::acquire(config_path) {
+        Ok(config_lock) => config_lock,
+        Err(err) if opened.existed => {
+            tracing::warn!(member = %id, "couldn't take the settings lock at sign-in; opening the vault with the saved key and applying the recovery policy next time: {err:#}");
+            return Ok(Some((opened.key, None)));
+        }
+        Err(err) => return Err(err),
+    };
+    let mut config = load_config_from_path(config_path, false)?;
+    match open_member_key(&mut config, id, password, can_show_code)? {
+        None => Ok(None),
+        Some(second) => {
+            if second.changed {
+                if let Err(err) = save_config_locked(&config_lock, &config) {
+                    if second.existed {
+                        tracing::warn!(member = %id, "couldn't save the recovery policy at sign-in; opening the vault with the saved key and applying it next time: {err:#}");
+                        return Ok(Some((second.key, None)));
+                    }
+                    return Err(err);
+                }
+            }
+            Ok(Some((second.key, second.new_code)))
+        }
     }
 }
 
@@ -219,30 +269,11 @@ pub async fn open_member_data_at_sign_in(
 ) -> anyhow::Result<Option<String>> {
     let Some(settings) = settings else { return Ok(None) };
     let config_path = settings.config_path();
-    let (key, new_code) = {
+    let opened = {
         let _serialized = lock.lock().await;
-        // A sign-in that changes nothing (the common case) doesn't need the settings lock (P236).
-        let mut config = load_config_from_path(&config_path, false)?;
-        match open_member_key(&mut config, id, password, can_show_code)? {
-            None => return Ok(None),
-            Some((key, code, false)) => (key, code),
-            // Something is to be saved: read it again and change it with the settings lock held, so another
-            // writer's change isn't overwritten by the read from before the wait (P236).
-            Some(_) => {
-                let config_lock = ConfigLock::acquire(&config_path)?;
-                let mut config = load_config_from_path(&config_path, false)?;
-                match open_member_key(&mut config, id, password, can_show_code)? {
-                    Some((key, code, changed)) => {
-                        if changed {
-                            save_config_locked(&config_lock, &config)?;
-                        }
-                        (key, code)
-                    }
-                    None => return Ok(None),
-                }
-            }
-        }
+        open_key_at_sign_in(&config_path, id, password, can_show_code)?
     };
+    let Some((key, new_code)) = opened else { return Ok(None) };
     dirs.use_key(id, key).await?;
     Ok(new_code)
 }
