@@ -1007,8 +1007,12 @@ mod tests {
         let mut good = keyed_config("ana", "member-pass-123");
         let (dir, path) = setup("still-opens", &good);
         assert!(still_opened_key(&path, "ana", "member-pass-123").unwrap().is_some(), "the saved key still opens");
-        assert!(still_opened_key(&path, "ana", "wrong-password").is_err(), "a password that changed doesn't open the saved key");
-        assert!(still_opened_key(&path, "bia", "member-pass-123").unwrap().is_none(), "a removed member has no key to open");
+        let mut reset = good.clone();
+        change_password(&mut reset, "ana", "member-pass-123", "new-pass-456", None).unwrap();
+        save_config(&path, &reset).unwrap();
+        assert!(still_opened_key(&path, "ana", "member-pass-123").is_err(), "the old password no longer opens the re-wrapped key");
+        assert!(still_opened_key(&path, "ana", "new-pass-456").unwrap().is_some(), "the new password opens the re-wrapped key");
+        assert!(still_opened_key(&path, "bia", "new-pass-456").unwrap().is_none(), "a removed member has no key to open");
         good.users[0].key_needs_recovery = true;
         save_config(&path, &good).unwrap();
         assert!(still_opened_key(&path, "ana", "member-pass-123").unwrap().is_none(), "a key waiting for the recovery code doesn't open");
