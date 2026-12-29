@@ -1886,7 +1886,7 @@ pub(crate) fn safe_toml_error(err: toml::de::Error) -> anyhow::Error {
 pub fn load_config_from_path(path: &Path, required: bool) -> anyhow::Result<FileConfig> {
     match std::fs::read_to_string(path) {
         Ok(contents) => {
-            let mut config: FileConfig = toml::from_str(&contents).map_err(safe_toml_error).with_context(|| format!("failed to parse config file at {}", path.display()))?;
+            let mut config: FileConfig = toml::from_str(&contents).with_context(|| format!("failed to parse config file at {}", path.display()))?;
             migrate_legacy_fallbacks(&mut config);
             secrets::merge_into(&mut config, path)?;
             Ok(config)
