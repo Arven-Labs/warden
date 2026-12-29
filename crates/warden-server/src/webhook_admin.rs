@@ -127,7 +127,9 @@ pub fn apply_webhook_change(config_path: &std::path::Path, tokens: &WebhookToken
             Ok(None)
         }
         WebhookChange::Delete { id } => {
-            update_config(config_path, |config| remove_webhook(config, &id))?;
+            let mut config = load_config_from_path(config_path, false)?;
+            remove_webhook(&mut config, &id)?;
+            warden_bootstrap::save_config(config_path, &config)?;
             tokens.revoke(&id)?;
             Ok(None)
         }
