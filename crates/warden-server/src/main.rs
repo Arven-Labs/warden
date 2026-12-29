@@ -1321,7 +1321,7 @@ async fn run_tasks_command(args: TasksArgs) -> anyhow::Result<()> {
             }
         }
         TasksCommand::Pause { id } => {
-            update_config(&config_path, required, |config| {
+            update_config(&config_path, false, |config| {
                 let i = position(config, &id)?;
                 config.tasks[i].enabled = false;
                 Ok(())
