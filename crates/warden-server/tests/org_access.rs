@@ -248,6 +248,75 @@ async fn the_owner_always_sees_the_tree_and_a_wrong_pairing_key_still_changes_no
     assert_eq!(boss_of(&hub, "dev").as_deref(), Some("lead"));
 }
 
+fn settings_message(reply: &ServerMessage) -> &str {
+    match reply {
+        ServerMessage::SettingsError { message, .. } => message,
+        other => panic!("expected a settings error, got {other:?}"),
+    }
+}
+
+const CONFIG_SECRET: &str = "ghp_p241_config_secret_0123456789";
+const SECRETS_SECRET: &str = "sk-p241-secrets-secret-0123456789";
+
+/// P241: the TOML error prints the line where it stopped, and a broken `config.toml` can hold a secret on that
+/// line. A member with no access to the organization must not be handed that line when she asks for the list.
+#[tokio::test]
+async fn a_member_without_access_is_not_told_the_line_of_a_broken_config() {
+    let hub = spin_up().await;
+    let mut ana = ana(&hub).await;
+    assert!(refused(&list(&mut ana).await), "the baseline: she has no access to the organization");
+    std::fs::write(&hub.path, format!("[git_sync]\nremote_url = \"https://gitea.example.com/ana/vault.git\"\ntoken = \"{CONFIG_SECRET}\" oops\n")).unwrap();
+
+    let reply = list(&mut ana).await;
+    let message = settings_message(&reply);
+    assert!(message.contains("failed to parse config file"), "she still hears the file can't be parsed: {message}");
+    assert!(message.contains("TOML parse error at line 3"), "she still learns where the parser stopped: {message}");
+    assert!(!message.contains(CONFIG_SECRET), "the reply carries the secret line of config.toml: {message}");
+}
+
+/// The same on an edit: the permission check of `save_org_edit` reads the file first, and a member whose edit is
+/// refused must not be handed the line either.
+#[tokio::test]
+async fn a_member_without_access_is_not_told_the_line_of_a_broken_config_on_an_edit() {
+    let hub = spin_up().await;
+    let mut ana = ana(&hub).await;
+    assert!(refused(&edit(&mut ana, "", position("dev", "chief")).await), "the baseline: she has no access to the organization");
+    let broken = format!("[git_sync]\nremote_url = \"https://gitea.example.com/ana/vault.git\"\ntoken = \"{CONFIG_SECRET}\" oops\n");
+    std::fs::write(&hub.path, &broken).unwrap();
+
+    let reply = edit(&mut ana, "", position("dev", "chief")).await;
+    let message = settings_message(&reply);
+    assert!(message.contains("failed to parse config file"), "she still hears the file can't be parsed: {message}");
+    assert!(message.contains("TOML parse error at line 3"), "she still learns where the parser stopped: {message}");
+    assert!(!message.contains(CONFIG_SECRET), "the reply carries the secret line of config.toml: {message}");
+    assert_eq!(std::fs::read_to_string(&hub.path).unwrap(), broken, "the refused edit changed nothing");
+    assert_eq!(hub.builds.load(Ordering::SeqCst), 0, "the hub did not start again");
+}
+
+/// And the secrets file next to it, whose line holds a provider's key.
+#[tokio::test]
+async fn a_member_without_access_is_not_told_the_line_of_a_broken_secrets_file() {
+    let hub = spin_up().await;
+    let mut ana = ana(&hub).await;
+    assert!(refused(&list(&mut ana).await), "the baseline: she has no access to the organization");
+    let before = std::fs::read_to_string(&hub.path).unwrap();
+    std::fs::write(warden_bootstrap::secrets::secrets_path(&hub.path), format!("[providers.main]\napi_key = \"{SECRETS_SECRET}\" oops\n")).unwrap();
+
+    let reply = list(&mut ana).await;
+    let message = settings_message(&reply);
+    assert!(message.contains("failed to parse secrets file"), "she still hears the file can't be parsed: {message}");
+    assert!(message.contains("TOML parse error at line 2"), "she still learns where the parser stopped: {message}");
+    assert!(!message.contains(SECRETS_SECRET), "the reply carries the secret line of config.secrets.toml: {message}");
+
+    let reply = edit(&mut ana, "", position("dev", "chief")).await;
+    let message = settings_message(&reply);
+    assert!(message.contains("failed to parse secrets file"), "the edit hears the same: {message}");
+    assert!(message.contains("TOML parse error at line 2"), "and where it stopped: {message}");
+    assert!(!message.contains(SECRETS_SECRET), "the edit reply carries no secret line: {message}");
+    assert_eq!(std::fs::read_to_string(&hub.path).unwrap(), before, "the refused edit changed nothing");
+    assert_eq!(hub.builds.load(Ordering::SeqCst), 0, "the hub did not start again");
+}
+
 /// What the connection is told next, apart from the chatter every connection gets; `None` when nothing comes.
 async fn pushed(conn: &mut ServerConnection, wait: Duration) -> Option<ServerMessage> {
     loop {

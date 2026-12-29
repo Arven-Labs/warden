@@ -1866,10 +1866,27 @@ pub fn load_config(explicit_path: Option<&str>) -> anyhow::Result<FileConfig> {
     }
 }
 
+/// The `toml` error without the source line it prints (P241): that line can hold a secret (`git_sync.token`, a provider key).
+/// A missing field keeps its message (a static field name, with no value): the library gives it the table's location, which
+/// would read as a parse error at line 1. Any other error keeps only the line and column it stopped at, or becomes a plain
+/// "TOML parse error", because a type error can quote the value it got.
+pub(crate) fn safe_toml_error(err: toml::de::Error) -> anyhow::Error {
+    let message = err.message();
+    if message.starts_with("missing field `") {
+        return anyhow::anyhow!("{message}");
+    }
+    let text = err.to_string();
+    let first = text.lines().next().unwrap_or_default();
+    if first.starts_with("TOML parse error at line ") {
+        return anyhow::anyhow!("{first}");
+    }
+    anyhow::anyhow!("TOML parse error")
+}
+
 pub fn load_config_from_path(path: &Path, required: bool) -> anyhow::Result<FileConfig> {
     match std::fs::read_to_string(path) {
         Ok(contents) => {
-            let mut config: FileConfig = toml::from_str(&contents).with_context(|| format!("failed to parse config file at {}", path.display()))?;
+            let mut config: FileConfig = toml::from_str(&contents).map_err(safe_toml_error).with_context(|| format!("failed to parse config file at {}", path.display()))?;
             migrate_legacy_fallbacks(&mut config);
             secrets::merge_into(&mut config, path)?;
             Ok(config)
@@ -2921,6 +2938,57 @@ oauth = true
         assert!(err.to_string().contains("failed to parse config file"), "error was: {err}");
 
         std::fs::remove_file(&path).ok();
+    }
+
+    /// P241: a type error's message can quote the value it got; the reply keeps only where the parser stopped. The value
+    /// looks like a missing-field message, so a `contains` in place of the `starts_with` would let it through.
+    #[test]
+    fn a_wrong_type_error_does_not_quote_the_secret_it_got() {
+        const SECRET: &str = "ghp_p241_wrong_type_secret_0123456789";
+        let path = temp_toml_path("wrong-type-secret");
+        std::fs::write(&path, format!("enable_shell = \"missing field `x` {SECRET}\"\n")).unwrap();
+
+        let err = load_config_from_path(&path, false).unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("failed to parse config file"), "error was: {text}");
+        assert!(text.contains("TOML parse error at line 1"), "keeps where it stopped: {text}");
+        assert!(!text.contains(SECRET), "the error quotes the value: {text}");
+        assert!(!text.contains("missing field"), "a value that reads like one is not taken for a field name: {text}");
+
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// P241: a missing field is not a syntax error; its name is static and stays, with no neighbor value from the table.
+    #[test]
+    fn a_missing_field_names_the_field_without_calling_it_a_parse_error() {
+        const SECRET: &str = "ghp_p241_missing_field_neighbor_0123456789";
+        let path = temp_toml_path("missing-field");
+        std::fs::write(&path, format!("[git_sync]\ntoken = \"{SECRET}\"\n")).unwrap();
+
+        let err = load_config_from_path(&path, false).unwrap_err();
+        let text = format!("{err:#}");
+        assert!(text.contains("failed to parse config file"), "error was: {text}");
+        assert!(text.contains("missing field `remote_url`"), "names the field: {text}");
+        assert!(!text.contains("TOML parse error"), "a valid TOML file is not called a parse error: {text}");
+        assert!(!text.contains(SECRET), "the neighbor's value stays out: {text}");
+
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// P241: an error that comes with no location at all does not echo its message, which could quote a value.
+    #[test]
+    fn an_error_without_a_location_becomes_a_plain_toml_error() {
+        #[derive(Debug)]
+        struct Boom;
+        impl<'de> serde::Deserialize<'de> for Boom {
+            fn deserialize<D: serde::Deserializer<'de>>(_deserializer: D) -> Result<Self, D::Error> {
+                Err(serde::de::Error::custom("invalid type: string \"ghp_p241_no_location_0123456789\""))
+            }
+        }
+
+        let err = toml::from_str::<Boom>("x = 1").unwrap_err();
+        let text = safe_toml_error(err).to_string();
+        assert_eq!(text, "TOML parse error");
     }
 
     #[test]
