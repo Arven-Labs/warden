@@ -422,12 +422,11 @@ pub async fn handle_set_recovery_policy(
         tokio::time::sleep(WRONG_KEY_DELAY).await;
         return user_error(request_id, "wrong pairing key".to_string(), true);
     }
-    let policy = match RecoveryPolicy::parse(policy) {
-        Ok(policy) => policy,
-        Err(err) => return user_error(request_id, format!("{err:#}"), false),
-    };
     let config_path = settings.config_path();
-    let result = update_config(&config_path, |config| Ok((policy, set_recovery_policy(config, policy, new_key))));
+    let result = update_config(&config_path, |config| {
+        let policy = RecoveryPolicy::parse(policy)?;
+        Ok((policy, set_recovery_policy(config, policy, new_key)))
+    });
     match result {
         Ok((policy, secret)) => ServerMessage::RecoveryPolicy { request_id, policy: policy.as_str().to_string(), secret },
         Err(err) => user_error(request_id, format!("{err:#}"), false),
