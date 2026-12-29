@@ -773,7 +773,8 @@ pub fn save_config(path: &Path, config: &FileConfig) -> anyhow::Result<()> {
 
 /// Reads `config.toml`, hands it to `change`, and writes it back with the settings lock held the whole time (P236). `change`
 /// sees the file as it is once the lock is ours, so a change another writer made while this waited stays; an error from
-/// `change` writes nothing and leaves the file as it was.
+/// `change` writes nothing and leaves the file as it was. `change` runs with the lock already ours, so it must not call
+/// `save_config`, `update_config` or `ConfigLock::acquire` (that would wait on itself and fail).
 pub fn update_config<T>(path: &Path, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
     let lock = ConfigLock::acquire(path)?;
     let mut config = load_config_from_path(path, false)?;
@@ -3145,6 +3146,36 @@ oauth = true
         assert!(load_config_from_path(&path, true).is_ok());
 
         std::fs::remove_dir_all(&parent).ok();
+    }
+
+    #[test]
+    fn update_config_leaves_config_and_secrets_alone_when_the_change_fails() {
+        let path = temp_toml_path("update-config-fails");
+        let config = FileConfig {
+            providers: vec![ProviderConfig {
+                id: "main".into(),
+                kind: Provider::Openai,
+                api_key: Some("sk-secret".into()),
+                base_url: None,
+                model: None,
+                node: None,
+            }],
+            ..FileConfig::default()
+        };
+        save_config(&path, &config).unwrap();
+        let before_config = std::fs::read(&path).unwrap();
+        let secrets = crate::secrets::secrets_path(&path);
+        let before_secrets = std::fs::read(&secrets).unwrap();
+        let err = update_config(&path, |config| {
+            config.enable_shell = Some(true);
+            anyhow::bail!("refused")
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "refused");
+        assert_eq!(std::fs::read(&path).unwrap(), before_config);
+        assert_eq!(std::fs::read(&secrets).unwrap(), before_secrets);
+        std::fs::remove_file(&path).ok();
+        std::fs::remove_file(&secrets).ok();
     }
 
     fn temp_dir(name: &str) -> PathBuf {

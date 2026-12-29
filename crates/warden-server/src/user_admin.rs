@@ -229,12 +229,12 @@ pub async fn open_member_data_at_sign_in(
             // Something is to be saved: read it again and change it with the settings lock held, so another
             // writer's change isn't overwritten by the read from before the wait (P236).
             Some(_) => {
-                let lock = ConfigLock::acquire(&config_path)?;
+                let config_lock = ConfigLock::acquire(&config_path)?;
                 let mut config = load_config_from_path(&config_path, false)?;
                 match open_member_key(&mut config, id, password, can_show_code)? {
                     Some((key, code, changed)) => {
                         if changed {
-                            save_config_locked(&lock, &config)?;
+                            save_config_locked(&config_lock, &config)?;
                         }
                         (key, code)
                     }
@@ -422,12 +422,12 @@ pub async fn handle_set_recovery_policy(
         tokio::time::sleep(WRONG_KEY_DELAY).await;
         return user_error(request_id, "wrong pairing key".to_string(), true);
     }
+    let policy = match RecoveryPolicy::parse(policy) {
+        Ok(policy) => policy,
+        Err(err) => return user_error(request_id, format!("{err:#}"), false),
+    };
     let config_path = settings.config_path();
-    let result = update_config(&config_path, |config| {
-        let policy = RecoveryPolicy::parse(policy)?;
-        let secret = set_recovery_policy(config, policy, new_key);
-        Ok((policy, secret))
-    });
+    let result = update_config(&config_path, |config| Ok((policy, set_recovery_policy(config, policy, new_key))));
     match result {
         Ok((policy, secret)) => ServerMessage::RecoveryPolicy { request_id, policy: policy.as_str().to_string(), secret },
         Err(err) => user_error(request_id, format!("{err:#}"), false),
@@ -641,11 +641,14 @@ mod tests {
         let lock = tokio::sync::Mutex::new(());
         let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
         ready.recv().unwrap();
-        let reply = handle_set_recovery_policy(Some(&host), &lock, KEY, 1, KEY, "private", false).await;
-        assert!(matches!(reply, ServerMessage::RecoveryPolicy { .. }), "{reply:?}");
+        let reply = handle_set_recovery_policy(Some(&host), &lock, KEY, 1, KEY, "company", false).await;
+        let ServerMessage::RecoveryPolicy { policy, secret, .. } = reply else { panic!("{reply:?}") };
+        assert_eq!(policy, "company");
+        assert!(secret.is_some(), "the first company recovery key is shown once");
         let config = load_config_from_path(&path, true).unwrap();
         assert_eq!(config.enable_shell, Some(true));
-        assert_eq!(config.recovery_policy, RecoveryPolicy::Private);
+        assert_eq!(config.recovery_policy, RecoveryPolicy::Company);
+        assert!(config.recovery_public_key.is_some());
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -683,7 +686,11 @@ mod tests {
 
     #[tokio::test]
     async fn accepting_the_recovery_policy_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
-        let (dir, path) = setup("accept", &keyed_config("ana", "member-pass-123"));
+        let mut config = keyed_config("ana", "member-pass-123");
+        let owner = warden_bootstrap::recovery::generate_escrow_keypair();
+        config.recovery_policy = RecoveryPolicy::Company;
+        config.recovery_public_key = Some(owner.public_hex);
+        let (dir, path) = setup("accept", &config);
         let host = TestHost { path: path.clone() };
         let lock = tokio::sync::Mutex::new(());
         let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
@@ -692,6 +699,7 @@ mod tests {
         assert!(matches!(reply, ServerMessage::RecoveryPolicyAccepted { .. }), "{reply:?}");
         let config = load_config_from_path(&path, true).unwrap();
         assert_eq!(config.enable_shell, Some(true));
+        assert_eq!(config.users.iter().find(|u| u.id == "ana").unwrap().key.as_ref().unwrap().policy, RecoveryPolicy::Company);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -708,10 +716,36 @@ mod tests {
         let conversations_root = dir.join("conversations");
         let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
         let code = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", true).await.unwrap();
-        assert!(code.is_some(), "a new recovery code came with the new key");
+        let code = code.expect("a new recovery code came with the new key");
         let config = load_config_from_path(&path, true).unwrap();
         assert_eq!(config.enable_shell, Some(true));
-        assert!(config.users.iter().find(|u| u.id == "ana").unwrap().key.is_some());
+        let wraps = config.users.iter().find(|u| u.id == "ana").unwrap().key.clone().expect("the new key was saved");
+        let saved = warden_bootstrap::member_crypto::unwrap_with_code(&wraps.by_recovery, &code).unwrap();
+        let from_password = warden_bootstrap::member_crypto::unwrap_with_password(&wraps.by_password, "member-pass-123").unwrap();
+        assert_eq!(*saved, *from_password, "the code opens the key that was saved");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_that_changes_nothing_does_not_wait_for_the_settings_lock() {
+        let (dir, path) = setup("open-key-in-step", &keyed_config("ana", "member-pass-123"));
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let held = path.clone();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _lock = ConfigLock::acquire(&held).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(3000));
+        });
+        is_ready.recv().unwrap();
+        let users_dir = dir.join("users");
+        let conversations_root = dir.join("conversations");
+        let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
+        let started = std::time::Instant::now();
+        let code = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", false).await.unwrap();
+        assert!(code.is_none());
+        assert!(started.elapsed() < std::time::Duration::from_millis(1500), "the sign-in waited for the settings lock: {:?}", started.elapsed());
         std::fs::remove_dir_all(&dir).ok();
     }
 
