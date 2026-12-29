@@ -35,7 +35,7 @@ use warden_core::tool::delegate_to_agent::AgentsRevision;
 use warden_core::tool::{ApprovalRequest, Approver, Tool, ToolSpec};
 
 use crate::agent_changes::{self, AgentChange};
-use crate::{load_config_from_path, org, remove_agent_from, save_config, AgentConfig, FileConfig, SshHostConfig, SAFE_AGENT_TOOLS};
+use crate::{load_config_from_path, org, remove_agent_from, update_config, AgentConfig, FileConfig, SshHostConfig, SAFE_AGENT_TOOLS};
 
 const MAX_ID_CHARS: usize = 64;
 const MAX_ROLE_CHARS: usize = 80;
@@ -231,12 +231,13 @@ impl ManageAgentsTool {
         }
 
         // The prompt can sit open for a while and the user may have edited agents meanwhile, so
-        // re-check and apply against a fresh read rather than the one from before the wait.
-        let mut config = self.load()?;
-        let planned = plan(&config, &change, &self.rules)?;
-        config.agents = planned.agents;
-        config.ssh_hosts = planned.ssh_hosts;
-        save_config(&self.config_path, &config)?;
+        // re-check and apply against a fresh read, with the settings lock held (P236).
+        update_config(&self.config_path, |config| {
+            let planned = plan(config, &change, &self.rules)?;
+            config.agents = planned.agents;
+            config.ssh_hosts = planned.ssh_hosts;
+            Ok(())
+        })?;
         if let Some(revision) = &self.revision {
             revision.bump();
         }
@@ -793,7 +794,22 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::{Provider, ProviderConfig};
+    use crate::{save_config, save_config_locked, ConfigLock, Provider, ProviderConfig};
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
 
     fn temp_config_path() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -1679,5 +1695,18 @@ mod tests {
         let changes = crate::agent_changes::read_agent_changes(&log);
         let seen: Vec<(&str, &str, &str, &str)> = changes.iter().map(|c| (c.kind.as_str(), c.actor.as_str(), c.agent.as_str(), c.detail.as_str())).collect();
         assert_eq!(seen, vec![("created", "a", "a1x", "p"), ("removed", "a", "a1", "")], "the one that came in and the one that left");
+    }
+
+    #[tokio::test]
+    async fn a_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let path = write_config(vec![agent("chief", true, true)]);
+        let (tool, _) = tool_with(&path, true);
+        let ready = another_writer_changes(&path, |config| config.agents.push(agent("other", false, false)));
+        ready.recv().unwrap();
+        tool.call(json!({ "action": "create", "id": "critic", "persona": "You critique." })).await.unwrap();
+        let ids: Vec<String> = agents_on_disk(&path).into_iter().map(|a| a.id).collect();
+        assert!(ids.iter().any(|id| id == "other"), "the other writer's agent stays: {ids:?}");
+        assert!(ids.iter().any(|id| id == "critic"), "{ids:?}");
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 }

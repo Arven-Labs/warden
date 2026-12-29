@@ -11,9 +11,9 @@ use warden_bootstrap::member_crypto::{self, MemberKey};
 use warden_bootstrap::recovery::RecoveryPolicy;
 use warden_bootstrap::users::{
     ack_recovery_notices, add_user, create_invite, redeem_invite, unlink_truthid, TruthIdLink, change_password_with, enable_encryption, generate_temp_password, open_key, recover_member, regenerate_recovery_code, remove_space, remove_user, rename_user,
-    reset_password, restore_user, save_space, set_learning_opt_out, set_recovery_policy, set_user_learning_provider, set_user_models, set_user_org_access, set_user_tools, set_user_workdirs, spaces_for, sync_recovery_policy, user_conversations_dir, workspace_policy, NodeFolder, PasswordChange, SpaceConfig,
+    reset_password, restore_user, save_space, set_learning_opt_out, set_recovery_policy, set_user_learning_provider, set_user_models, set_user_org_access, set_user_tools, set_user_workdirs, spaces_for, sync_recovery_policy, user_conversations_dir, workspace_policy, NodeFolder, SpaceConfig,
 };
-use warden_bootstrap::{load_config_from_path, save_config};
+use warden_bootstrap::{load_config_from_path, save_config_locked, update_config, ConfigLock, FileConfig};
 use warden_server_protocol::protocol::{RemovedUserDto, SpaceDto};
 use warden_server_protocol::ServerMessage;
 
@@ -98,41 +98,42 @@ pub async fn handle_user_change(
     }
     let config_path = settings.config_path();
     let result = (|| -> anyhow::Result<(Option<String>, Option<String>)> {
-        let mut config = load_config_from_path(&config_path, false)?;
-        let mut temp = None;
-        let mut invite = None;
-        let mut removed = None;
-        match change {
-            UserChange::Create { id, name } => {
-                let password = generate_temp_password();
-                add_user(&mut config, &id, &name, &password)?;
-                temp = Some(password);
+        let (temp, invite, removed) = update_config(&config_path, |config| {
+            let mut temp = None;
+            let mut invite = None;
+            let mut removed = None;
+            match change {
+                UserChange::Create { id, name } => {
+                    let password = generate_temp_password();
+                    add_user(config, &id, &name, &password)?;
+                    temp = Some(password);
+                }
+                UserChange::Rename { id, name } => rename_user(config, &id, &name)?,
+                UserChange::ResetPassword { id } => {
+                    let password = generate_temp_password();
+                    reset_password(config, &id, &password)?;
+                    temp = Some(password);
+                }
+                UserChange::Remove { id } => {
+                    remove_user(config, &id)?;
+                    removed = Some(id);
+                }
+                UserChange::SetTools { id, tools } => set_user_tools(config, &id, tools)?,
+                UserChange::SetLearningProvider { id, provider } => set_user_learning_provider(config, &id, provider)?,
+                UserChange::SetWorkdirs { id, workdirs, node_workdirs } => set_user_workdirs(config, &id, workdirs, node_workdirs)?,
+                UserChange::SetOrgAccess { id, access } => set_user_org_access(config, &id, &access)?,
+                UserChange::SetModels { id, models } => set_user_models(config, &id, models)?,
+                UserChange::Restore { id } => restore_user(config, &id)?,
+                UserChange::Invite { id } => invite = Some(create_invite(config, &id, unix_now())?),
+                UserChange::UnlinkTruthId { id } => unlink_truthid(config, &id)?,
+                UserChange::Recover { id, recovery_key, code } => {
+                    let recovered = recover_member(config, &id, &recovery_key, code.as_deref())?;
+                    tracing::warn!(member = %id, policy = recovered.kind.as_str(), "the owner recovered a member");
+                    temp = Some(recovered.temp_password);
+                }
             }
-            UserChange::Rename { id, name } => rename_user(&mut config, &id, &name)?,
-            UserChange::ResetPassword { id } => {
-                let password = generate_temp_password();
-                reset_password(&mut config, &id, &password)?;
-                temp = Some(password);
-            }
-            UserChange::Remove { id } => {
-                remove_user(&mut config, &id)?;
-                removed = Some(id);
-            }
-            UserChange::SetTools { id, tools } => set_user_tools(&mut config, &id, tools)?,
-            UserChange::SetLearningProvider { id, provider } => set_user_learning_provider(&mut config, &id, provider)?,
-            UserChange::SetWorkdirs { id, workdirs, node_workdirs } => set_user_workdirs(&mut config, &id, workdirs, node_workdirs)?,
-            UserChange::SetOrgAccess { id, access } => set_user_org_access(&mut config, &id, &access)?,
-            UserChange::SetModels { id, models } => set_user_models(&mut config, &id, models)?,
-            UserChange::Restore { id } => restore_user(&mut config, &id)?,
-            UserChange::Invite { id } => invite = Some(create_invite(&mut config, &id, unix_now())?),
-            UserChange::UnlinkTruthId { id } => unlink_truthid(&mut config, &id)?,
-            UserChange::Recover { id, recovery_key, code } => {
-                let recovered = recover_member(&mut config, &id, &recovery_key, code.as_deref())?;
-                tracing::warn!(member = %id, policy = recovered.kind.as_str(), "the owner recovered a member");
-                temp = Some(recovered.temp_password);
-            }
-        }
-        save_config(&config_path, &config)?;
+            Ok((temp, invite, removed))
+        })?;
         if let Some(id) = removed {
             if let Some(dirs) = dirs {
                 dirs.lock(&id);
@@ -180,6 +181,28 @@ impl DataDirs<'_> {
     }
 }
 
+/// Opens (or turns on) the member's key on `config`, saying whether the config changed and has to be saved. A
+/// client that can't show the recovery code leaves a member without a key as they are.
+fn open_member_key(config: &mut FileConfig, id: &str, password: &str, can_show_code: bool) -> anyhow::Result<Option<(MemberKey, Option<String>, bool)>> {
+    let user = config.users.iter().find(|u| u.id == id).ok_or_else(|| anyhow::anyhow!("no user named '{id}'"))?;
+    match open_key(user, password)? {
+        Some(key) => {
+            // The workspace's recovery policy may have changed since their data last followed it: with
+            // the key open, bring it in step (a weaker policy waits for their yes, `AcceptRecoveryPolicy`).
+            let before = user.key.clone();
+            let outcome = sync_recovery_policy(config, id, &key, false, can_show_code)?;
+            let changed = config.users.iter().find(|u| u.id == id).map(|u| &u.key) != Some(&before);
+            Ok(Some((key, outcome.new_code, changed)))
+        }
+        // A client that can't show the code they'd have to keep leaves the data as it is.
+        None if !can_show_code => Ok(None),
+        None => match enable_encryption(config, id, password)? {
+            Some((key, code)) => Ok(Some((key, Some(code), true))),
+            None => Ok(None),
+        },
+    }
+}
+
 /// Signing in with the password is the one moment the hub can open a member's key, so it does it
 /// here, before the connection gets a vault: it opens the key (and holds it), or — for a member
 /// from before slice 4 who's on their own password — creates one and encrypts what they have.
@@ -195,31 +218,29 @@ pub async fn open_member_data_at_sign_in(
     can_show_code: bool,
 ) -> anyhow::Result<Option<String>> {
     let Some(settings) = settings else { return Ok(None) };
+    let config_path = settings.config_path();
     let (key, new_code) = {
         let _serialized = lock.lock().await;
-        let config_path = settings.config_path();
+        // A sign-in that changes nothing (the common case) doesn't need the settings lock (P236).
         let mut config = load_config_from_path(&config_path, false)?;
-        let user = config.users.iter().find(|u| u.id == id).ok_or_else(|| anyhow::anyhow!("no user named '{id}'"))?;
-        match open_key(user, password)? {
-            Some(key) => {
-                // The workspace's recovery policy may have changed since their data last followed it: with
-                // the key open, bring it in step (a weaker policy waits for their yes, `AcceptRecoveryPolicy`).
-                let before = user.key.clone();
-                let outcome = sync_recovery_policy(&mut config, id, &key, false, can_show_code)?;
-                if config.users.iter().find(|u| u.id == id).map(|u| &u.key) != Some(&before) {
-                    save_config(&config_path, &config)?;
+        match open_member_key(&mut config, id, password, can_show_code)? {
+            None => return Ok(None),
+            Some((key, code, false)) => (key, code),
+            // Something is to be saved: read it again and change it with the settings lock held, so another
+            // writer's change isn't overwritten by the read from before the wait (P236).
+            Some(_) => {
+                let config_lock = ConfigLock::acquire(&config_path)?;
+                let mut config = load_config_from_path(&config_path, false)?;
+                match open_member_key(&mut config, id, password, can_show_code)? {
+                    Some((key, code, changed)) => {
+                        if changed {
+                            save_config_locked(&config_lock, &config)?;
+                        }
+                        (key, code)
+                    }
+                    None => return Ok(None),
                 }
-                (key, outcome.new_code)
             }
-            // A client that can't show the code they'd have to keep leaves the data as it is.
-            None if !can_show_code => return Ok(None),
-            None => match enable_encryption(&mut config, id, password)? {
-                Some((key, code)) => {
-                    save_config(&config_path, &config)?;
-                    (key, Some(code))
-                }
-                None => return Ok(None),
-            },
         }
     };
     dirs.use_key(id, key).await?;
@@ -245,12 +266,7 @@ pub async fn handle_change_password(
     let Some(settings) = settings else { return user_error(request_id, NO_SETTINGS.to_string(), false) };
     let _serialized = lock.lock().await;
     let config_path = settings.config_path();
-    let result = (|| -> anyhow::Result<PasswordChange> {
-        let mut config = load_config_from_path(&config_path, false)?;
-        let change = change_password_with(&mut config, user, old, new, recovery_code, can_show_code)?;
-        save_config(&config_path, &config)?;
-        Ok(change)
-    })();
+    let result = update_config(&config_path, |config| change_password_with(config, user, old, new, recovery_code, can_show_code));
     match result {
         Ok(change) => {
             if let (Some(key), Some(dirs)) = (change.key, dirs) {
@@ -278,12 +294,7 @@ pub async fn handle_regenerate_recovery_code(settings: Option<&dyn SettingsHost>
     let Some(settings) = settings else { return user_error(request_id, NO_SETTINGS.to_string(), false) };
     let _serialized = lock.lock().await;
     let config_path = settings.config_path();
-    let result = (|| -> anyhow::Result<String> {
-        let mut config = load_config_from_path(&config_path, false)?;
-        let code = regenerate_recovery_code(&mut config, user, password)?;
-        save_config(&config_path, &config)?;
-        Ok(code)
-    })();
+    let result = update_config(&config_path, |config| regenerate_recovery_code(config, user, password));
     match result {
         Ok(code) => ServerMessage::RecoveryCode { request_id, code },
         Err(err) => {
@@ -295,6 +306,14 @@ pub async fn handle_regenerate_recovery_code(settings: Option<&dyn SettingsHost>
             user_error(request_id, message, wrong)
         }
     }
+}
+
+/// Writes the TruthID link into the config file (P84 slice 5).
+fn redeem_invite_into(config_path: &Path, code: &str, link: TruthIdLink) -> anyhow::Result<()> {
+    update_config(config_path, |config| {
+        redeem_invite(config, code, link, unix_now())?;
+        Ok(())
+    })
 }
 
 /// Answers `RedeemInvite` (P84 slice 5): the member, already signed in, links the TruthID `username`
@@ -316,10 +335,8 @@ pub async fn handle_redeem_invite(settings: Option<&dyn SettingsHost>, lock: &to
             .await?
             .ok_or_else(|| anyhow::anyhow!("there's no TruthID named '{username}'"))?;
         let _serialized = lock.lock().await;
-        let mut config = load_config_from_path(&config_path, false)?;
         let link = TruthIdLink { username: identity.username.clone(), identity_id: identity.id, linked_at: unix_now() };
-        redeem_invite(&mut config, code, link, unix_now())?;
-        save_config(&config_path, &config)?;
+        redeem_invite_into(&config_path, code, link)?;
         Ok(identity.username)
     }
     .await;
@@ -337,15 +354,13 @@ pub async fn handle_accept_recovery_policy(settings: Option<&dyn SettingsHost>, 
     let Some(settings) = settings else { return user_error(request_id, NO_SETTINGS.to_string(), false) };
     let _serialized = lock.lock().await;
     let config_path = settings.config_path();
-    let result = (|| -> anyhow::Result<Option<String>> {
-        let mut config = load_config_from_path(&config_path, false)?;
+    let result = update_config(&config_path, |config| {
         let found = config.users.iter().find(|u| u.id == user).ok_or_else(|| anyhow::anyhow!("no user named '{user}'"))?;
         let key = open_key(found, password)?.ok_or_else(|| anyhow::anyhow!("your data isn't encrypted with a key of yours that opens with your password right now"))?;
-        let outcome = sync_recovery_policy(&mut config, user, &key, true, can_show_code)?;
+        let outcome = sync_recovery_policy(config, user, &key, true, can_show_code)?;
         anyhow::ensure!(!outcome.pending, "this change makes a new recovery code, which this app can't show — sign in on the web to accept it");
-        save_config(&config_path, &config)?;
         Ok(outcome.new_code)
-    })();
+    });
     match result {
         Ok(recovery_code) => ServerMessage::RecoveryPolicyAccepted { request_id, recovery_code },
         Err(err) => {
@@ -364,11 +379,10 @@ pub async fn handle_ack_recovery_notices(settings: Option<&dyn SettingsHost>, lo
     let Some(settings) = settings else { return user_error(request_id, NO_SETTINGS.to_string(), false) };
     let _serialized = lock.lock().await;
     let config_path = settings.config_path();
-    let result = (|| -> anyhow::Result<()> {
-        let mut config = load_config_from_path(&config_path, false)?;
-        ack_recovery_notices(&mut config, user)?;
-        save_config(&config_path, &config)
-    })();
+    let result = update_config(&config_path, |config| {
+        ack_recovery_notices(config, user)?;
+        Ok(())
+    });
     match result {
         Ok(()) => ServerMessage::RecoveryNoticesAcked { request_id },
         Err(err) => user_error(request_id, format!("{err:#}"), false),
@@ -380,11 +394,10 @@ pub async fn handle_set_learning(settings: Option<&dyn SettingsHost>, lock: &tok
     let Some(settings) = settings else { return user_error(request_id, NO_SETTINGS.to_string(), false) };
     let _serialized = lock.lock().await;
     let config_path = settings.config_path();
-    let result = (|| -> anyhow::Result<()> {
-        let mut config = load_config_from_path(&config_path, false)?;
-        set_learning_opt_out(&mut config, user, !enabled)?;
-        save_config(&config_path, &config)
-    })();
+    let result = update_config(&config_path, |config| {
+        set_learning_opt_out(config, user, !enabled)?;
+        Ok(())
+    });
     match result {
         Ok(()) => ServerMessage::LearningSet { request_id },
         Err(err) => user_error(request_id, format!("{err:#}"), false),
@@ -409,14 +422,12 @@ pub async fn handle_set_recovery_policy(
         tokio::time::sleep(WRONG_KEY_DELAY).await;
         return user_error(request_id, "wrong pairing key".to_string(), true);
     }
+    let policy = match RecoveryPolicy::parse(policy) {
+        Ok(policy) => policy,
+        Err(err) => return user_error(request_id, format!("{err:#}"), false),
+    };
     let config_path = settings.config_path();
-    let result = (|| -> anyhow::Result<(RecoveryPolicy, Option<String>)> {
-        let policy = RecoveryPolicy::parse(policy)?;
-        let mut config = load_config_from_path(&config_path, false)?;
-        let secret = set_recovery_policy(&mut config, policy, new_key);
-        save_config(&config_path, &config)?;
-        Ok((policy, secret))
-    })();
+    let result = update_config(&config_path, |config| Ok((policy, set_recovery_policy(config, policy, new_key))));
     match result {
         Ok((policy, secret)) => ServerMessage::RecoveryPolicy { request_id, policy: policy.as_str().to_string(), secret },
         Err(err) => user_error(request_id, format!("{err:#}"), false),
@@ -476,19 +487,305 @@ pub async fn handle_space_change(
         return user_error(request_id, "wrong pairing key".to_string(), true);
     }
     let config_path = settings.config_path();
-    let result = (|| -> anyhow::Result<()> {
-        let mut config = load_config_from_path(&config_path, false)?;
+    let result = update_config(&config_path, |config| {
         match change {
             SpaceChange::Save { original_id, space } => {
                 let space = SpaceConfig { id: space.id, folder: space.folder, readers: space.readers, writers: space.writers };
-                save_space(&mut config, original_id.as_deref(), space)?;
+                save_space(config, original_id.as_deref(), space)?;
             }
-            SpaceChange::Delete { id } => remove_space(&mut config, &id)?,
+            SpaceChange::Delete { id } => remove_space(config, &id)?,
         }
-        save_config(&config_path, &config)
-    })();
+        Ok(())
+    });
     match result.and_then(|()| space_list(settings, None, request_id)) {
         Ok(reply) => reply,
         Err(err) => user_error(request_id, format!("{err:#}"), false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use async_trait::async_trait;
+    use warden_bootstrap::users::{add_user, change_password, create_invite, verify_password};
+    use warden_bootstrap::{save_config, save_config_locked, ConfigLock, FileConfig};
+    use warden_core::orchestrator::Orchestrator;
+
+    use super::*;
+
+    const KEY: &str = "pairing-key-0123456789";
+
+    struct TestHost {
+        path: PathBuf,
+    }
+
+    #[async_trait]
+    impl SettingsHost for TestHost {
+        fn config_path(&self) -> PathBuf {
+            self.path.clone()
+        }
+
+        async fn build(&self) -> anyhow::Result<Orchestrator> {
+            anyhow::bail!("not used")
+        }
+    }
+
+    fn setup(name: &str, config: &FileConfig) -> (PathBuf, PathBuf) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "warden-user-admin-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        save_config(&path, config).unwrap();
+        (dir, path)
+    }
+
+    fn member_config(id: &str, password: &str) -> FileConfig {
+        let mut config = FileConfig::default();
+        add_user(&mut config, id, "A Member", password).unwrap();
+        config
+    }
+
+    fn keyed_config(id: &str, password: &str) -> FileConfig {
+        let mut config = member_config(id, "provisional-1");
+        change_password(&mut config, id, "provisional-1", password, None).unwrap();
+        config
+    }
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
+
+    #[tokio::test]
+    async fn a_member_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("user-change", &FileConfig::default());
+        let host = TestHost { path: path.clone() };
+        let pairing = PairingStore::new(dir.join("devices.json"));
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_user_change(Some(&host), &pairing, None, &lock, KEY, 1, KEY, None, UserChange::Create { id: "ana".into(), name: "Ana".into() }).await;
+        assert!(matches!(reply, ServerMessage::UserList { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
+        assert!(config.users.iter().any(|u| u.id == "ana"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_space_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("space-change", &FileConfig::default());
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let space = SpaceDto { id: "casa".into(), folder: "casa".into(), readers: Vec::new(), writers: Vec::new() };
+        let reply = handle_space_change(Some(&host), &lock, KEY, 1, KEY, SpaceChange::Save { original_id: None, space }).await;
+        assert!(matches!(reply, ServerMessage::SpaceList { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        assert!(config.spaces.iter().any(|s| s.id == "casa"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_learning_choice_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("learning", &member_config("ana", "member-pass-123"));
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_set_learning(Some(&host), &lock, "ana", 1, false).await;
+        assert!(matches!(reply, ServerMessage::LearningSet { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        assert!(config.users.iter().find(|u| u.id == "ana").unwrap().learning_opt_out);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn acking_recovery_notices_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("ack", &member_config("ana", "member-pass-123"));
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_ack_recovery_notices(Some(&host), &lock, "ana", 1).await;
+        assert!(matches!(reply, ServerMessage::RecoveryNoticesAcked { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        assert!(config.users.iter().any(|u| u.id == "ana"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_recovery_policy_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("policy", &FileConfig::default());
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_set_recovery_policy(Some(&host), &lock, KEY, 1, KEY, "company", false).await;
+        let ServerMessage::RecoveryPolicy { policy, secret, .. } = reply else { panic!("{reply:?}") };
+        assert_eq!(policy, "company");
+        assert!(secret.is_some(), "the first company recovery key is shown once");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        assert_eq!(config.recovery_policy, RecoveryPolicy::Company);
+        assert!(config.recovery_public_key.is_some());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_password_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("password", &member_config("ana", "provisional-1"));
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_change_password(Some(&host), &lock, None, "ana", 1, "provisional-1", "member-pass-123", None, false).await;
+        assert!(matches!(reply, ServerMessage::PasswordChanged { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        let ana = config.users.iter().find(|u| u.id == "ana").unwrap();
+        assert!(verify_password(&ana.password_hash, "member-pass-123"));
+        assert!(!ana.must_change_password);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_new_recovery_code_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("regenerate", &keyed_config("ana", "member-pass-123"));
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_regenerate_recovery_code(Some(&host), &lock, "ana", 1, "member-pass-123").await;
+        assert!(matches!(reply, ServerMessage::RecoveryCode { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        assert!(config.users.iter().find(|u| u.id == "ana").unwrap().key.is_some());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn accepting_the_recovery_policy_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let mut config = keyed_config("ana", "member-pass-123");
+        let owner = warden_bootstrap::recovery::generate_escrow_keypair();
+        config.recovery_policy = RecoveryPolicy::Company;
+        config.recovery_public_key = Some(owner.public_hex);
+        let (dir, path) = setup("accept", &config);
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let reply = handle_accept_recovery_policy(Some(&host), &lock, "ana", 1, "member-pass-123", true).await;
+        assert!(matches!(reply, ServerMessage::RecoveryPolicyAccepted { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        assert_eq!(config.users.iter().find(|u| u.id == "ana").unwrap().key.as_ref().unwrap().policy, RecoveryPolicy::Company);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn opening_a_member_key_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let mut config = member_config("ana", "member-pass-123");
+        config.users[0].must_change_password = false;
+        let (dir, path) = setup("open-key", &config);
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let users_dir = dir.join("users");
+        let conversations_root = dir.join("conversations");
+        let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
+        let code = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", true).await.unwrap();
+        let code = code.expect("a new recovery code came with the new key");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        let wraps = config.users.iter().find(|u| u.id == "ana").unwrap().key.clone().expect("the new key was saved");
+        let saved = warden_bootstrap::member_crypto::unwrap_with_code(&wraps.by_recovery, &code).unwrap();
+        let from_password = warden_bootstrap::member_crypto::unwrap_with_password(&wraps.by_password, "member-pass-123").unwrap();
+        assert_eq!(*saved, *from_password, "the code opens the key that was saved");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_that_changes_nothing_does_not_wait_for_the_settings_lock() {
+        let (dir, path) = setup("open-key-in-step", &keyed_config("ana", "member-pass-123"));
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let held = path.clone();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _lock = ConfigLock::acquire(&held).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(5000));
+        });
+        is_ready.recv().unwrap();
+        let users_dir = dir.join("users");
+        let conversations_root = dir.join("conversations");
+        let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
+        let before = std::fs::read(&path).unwrap();
+        let started = std::time::Instant::now();
+        let code = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", false).await.unwrap();
+        assert!(code.is_none());
+        assert!(started.elapsed() < std::time::Duration::from_millis(3000), "the sign-in waited for the settings lock: {:?}", started.elapsed());
+        assert_eq!(std::fs::read(&path).unwrap(), before, "the sign-in with nothing to change wrote no config");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn an_invalid_recovery_policy_is_refused_without_waiting_for_the_settings_lock() {
+        let (dir, path) = setup("bad-policy", &FileConfig::default());
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let held = path.clone();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _lock = ConfigLock::acquire(&held).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(5000));
+        });
+        is_ready.recv().unwrap();
+        let started = std::time::Instant::now();
+        let reply = handle_set_recovery_policy(Some(&host), &lock, KEY, 1, KEY, "bogus", false).await;
+        let ServerMessage::UserError { message, .. } = reply else { panic!("{reply:?}") };
+        assert!(message.contains("is not a recovery policy"), "{message}");
+        assert!(started.elapsed() < std::time::Duration::from_millis(3000), "the refused policy waited for the settings lock: {:?}", started.elapsed());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn redeeming_an_invite_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let mut config = member_config("ana", "member-pass-123");
+        let code = create_invite(&mut config, "ana", unix_now()).unwrap();
+        let (dir, path) = setup("redeem", &config);
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let link = TruthIdLink { username: "ana".into(), identity_id: 7, linked_at: unix_now() };
+        redeem_invite_into(&path, &code, link).unwrap();
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true));
+        let ana = config.users.iter().find(|u| u.id == "ana").unwrap();
+        assert!(ana.truthid.is_some());
+        assert!(ana.invite.is_none());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

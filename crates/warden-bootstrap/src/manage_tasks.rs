@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use warden_core::tool::{ApprovalRequest, Approver, Tool, ToolSpec};
 
 use crate::tasks::{next_run, remove_task, task_status, upsert_task, TaskConfig, TaskStore, Zone};
-use crate::{default_server_tasks_dir, load_config_from_path, save_config, FileConfig};
+use crate::{default_server_tasks_dir, load_config_from_path, update_config, FileConfig};
 
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_PROMPT_CHARS: usize = 4000;
@@ -228,16 +228,18 @@ impl ManageTasksTool {
             anyhow::bail!("the user did not approve this change to task '{}'", change.id());
         }
 
-        // The prompt can sit open a while, and the tasks may have changed meanwhile.
-        let mut config = self.load()?;
-        let (tasks, _) = self.plan(&config, &change)?;
-        config.tasks = tasks;
-        save_config(&self.config_path, &config)?;
+        // The prompt can sit open a while, and the tasks may have changed meanwhile: read and change them with the
+        // settings lock held (P236).
+        let tasks = update_config(&self.config_path, |config| {
+            let (tasks, _) = self.plan(config, &change)?;
+            config.tasks = tasks;
+            Ok(config.tasks.clone())
+        })?;
         let message = match &change {
             Change::Delete { id } => format!("Task '{id}' deleted. Its conversation stays."),
             Change::Create(_) | Change::Update { .. } => {
                 let id = change.id().trim();
-                let first = config.tasks.iter().find(|t| t.id == id).and_then(|t| {
+                let first = tasks.iter().find(|t| t.id == id).and_then(|t| {
                     let zone = Zone::parse(t.timezone.as_deref()).unwrap_or(Zone::Local);
                     next_run(t, None, now_millis()).map(|ms| zone.format(ms))
                 });
@@ -404,7 +406,22 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::AgentConfig;
+    use crate::{save_config, save_config_locked, AgentConfig, ConfigLock};
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
 
     fn temp_dir() -> PathBuf {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -608,6 +625,20 @@ mod tests {
         let tool = ManageTasksTool::new(&path).with_approval_timeout(Duration::from_millis(50)).with_approver(Arc::new(NeverAnswers)).unwrap();
         assert!(tool.call(create("news", "reader")).await.is_err());
         assert!(tasks_on_disk(&path).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_task_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let dir = temp_dir();
+        let path = write_config(&dir, vec![agent("reader", None)]);
+        let (tool, _) = tool_with(&dir, &path, true, None);
+        let ready = another_writer_changes(&path, |config| config.agents.push(agent("other", None)));
+        ready.recv().unwrap();
+        tool.call(create("news", "reader")).await.unwrap();
+        let config = load_config_from_path(&path, true).unwrap();
+        assert!(config.agents.iter().any(|a| a.id == "other"), "the other writer's agent stays");
+        assert!(config.tasks.iter().any(|t| t.id == "news"));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

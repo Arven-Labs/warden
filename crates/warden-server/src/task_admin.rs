@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use warden_bootstrap::tasks::{remove_task, set_task_enabled, task_infos, upsert_task};
-use warden_bootstrap::{load_config_from_path, save_config};
+use warden_bootstrap::{load_config_from_path, update_config};
 use warden_server_protocol::protocol::TaskDto;
 use warden_server_protocol::ServerMessage;
 
@@ -74,24 +74,123 @@ pub async fn handle_task_change(access: &TaskAccess<'_>, request_id: u64, pairin
         return task_error(request_id, "wrong pairing key".to_string(), true);
     }
     let config_path = settings.config_path();
-    let result = (|| -> anyhow::Result<()> {
-        let mut config = load_config_from_path(&config_path, false)?;
-        match change {
-            TaskChange::Save { original_id, task } => upsert_task(&mut config, original_id.as_deref(), task.into())?,
-            TaskChange::SetEnabled { id, enabled } => set_task_enabled(&mut config, &id, enabled)?,
-            TaskChange::Delete { id } => remove_task(&mut config, &id)?,
-            TaskChange::Run { id } => {
-                let task = config.tasks.iter().find(|t| t.id == id).cloned().ok_or_else(|| anyhow::anyhow!("no task named '{id}'"))?;
-                task.schedule()?;
-                let started = runner.start(access.shared.current(), Arc::new(config), config_path.clone(), task, true);
-                anyhow::ensure!(started, "task '{id}' is still running");
-                return Ok(());
-            }
-        }
-        save_config(&config_path, &config)
-    })();
+    let result = match change {
+        TaskChange::Run { id } => (|| -> anyhow::Result<()> {
+            let config = load_config_from_path(&config_path, false)?;
+            let task = config.tasks.iter().find(|t| t.id == id).cloned().ok_or_else(|| anyhow::anyhow!("no task named '{id}'"))?;
+            task.schedule()?;
+            let started = runner.start(access.shared.current(), Arc::new(config), config_path.clone(), task, true);
+            anyhow::ensure!(started, "task '{id}' is still running");
+            Ok(())
+        })(),
+        change => update_config(&config_path, |config| match change {
+            TaskChange::Save { original_id, task } => upsert_task(config, original_id.as_deref(), task.into()),
+            TaskChange::SetEnabled { id, enabled } => set_task_enabled(config, &id, enabled),
+            TaskChange::Delete { id } => remove_task(config, &id),
+            TaskChange::Run { .. } => unreachable!("a run is handled without writing the config"),
+        }),
+    };
     match result.and_then(|()| list(runner, settings, request_id)) {
         Ok(reply) => reply,
         Err(err) => task_error(request_id, format!("{err:#}"), false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use async_trait::async_trait;
+    use warden_bootstrap::tasks::TaskStore;
+    use warden_bootstrap::{save_config, save_config_locked, ConfigLock, FileConfig};
+    use warden_core::memory::Vault;
+    use warden_core::model::{ChatStream, Message, ModelProvider};
+    use warden_core::orchestrator::Orchestrator;
+    use warden_core::tool::ToolSpec;
+
+    use super::*;
+
+    const KEY: &str = "pairing-key-0123456789";
+
+    struct TestHost {
+        path: PathBuf,
+    }
+
+    #[async_trait]
+    impl SettingsHost for TestHost {
+        fn config_path(&self) -> PathBuf {
+            self.path.clone()
+        }
+
+        async fn build(&self) -> anyhow::Result<Orchestrator> {
+            anyhow::bail!("not used")
+        }
+    }
+
+    struct Silent;
+
+    #[async_trait]
+    impl ModelProvider for Silent {
+        async fn chat_stream(&self, _messages: Vec<Message>, _tools: Vec<ToolSpec>) -> anyhow::Result<ChatStream> {
+            anyhow::bail!("not called")
+        }
+    }
+
+    fn setup(name: &str) -> (PathBuf, PathBuf) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "warden-task-admin-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        (dir, path)
+    }
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> std::sync::mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
+
+    #[tokio::test]
+    async fn a_task_save_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("save");
+        let host = TestHost { path: path.clone() };
+        let (changes, _rx) = tokio::sync::broadcast::channel(4);
+        let runner = TaskRunner::new(TaskStore::new(dir.join("tasks")), changes, false);
+        let shared = SharedOrchestrator::new(Orchestrator::new(Arc::new(Silent), Arc::new(Vault::new(dir.join("vault")))));
+        let lock = tokio::sync::Mutex::new(());
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let task = TaskDto {
+            id: "digest".into(),
+            agent_id: None,
+            prompt: "write a digest".into(),
+            every: None,
+            cron: Some("0 8 * * *".into()),
+            once: None,
+            timezone: Some("UTC".into()),
+            enabled: true,
+        };
+        let access = TaskAccess { runner: Some(&runner), settings: Some(&host), shared: &shared, lock: &lock, auth_key: KEY };
+        let reply = handle_task_change(&access, 1, KEY, TaskChange::Save { original_id: None, task }).await;
+        assert!(matches!(reply, ServerMessage::TaskList { .. }), "{reply:?}");
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
+        assert!(config.tasks.iter().any(|t| t.id == "digest"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
