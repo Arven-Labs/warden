@@ -35,7 +35,7 @@ use warden_core::tool::delegate_to_agent::AgentsRevision;
 use warden_core::tool::{ApprovalRequest, Approver, Tool, ToolSpec};
 
 use crate::agent_changes::{self, AgentChange};
-use crate::{load_config_from_path, org, remove_agent_from, save_config, AgentConfig, FileConfig, SshHostConfig, SAFE_AGENT_TOOLS};
+use crate::{load_config_from_path, org, remove_agent_from, update_config, AgentConfig, FileConfig, SshHostConfig, SAFE_AGENT_TOOLS};
 
 const MAX_ID_CHARS: usize = 64;
 const MAX_ROLE_CHARS: usize = 80;
@@ -231,12 +231,13 @@ impl ManageAgentsTool {
         }
 
         // The prompt can sit open for a while and the user may have edited agents meanwhile, so
-        // re-check and apply against a fresh read rather than the one from before the wait.
-        let mut config = self.load()?;
-        let planned = plan(&config, &change, &self.rules)?;
-        config.agents = planned.agents;
-        config.ssh_hosts = planned.ssh_hosts;
-        save_config(&self.config_path, &config)?;
+        // re-check and apply against a fresh read, with the settings lock held (P236).
+        update_config(&self.config_path, |config| {
+            let planned = plan(config, &change, &self.rules)?;
+            config.agents = planned.agents;
+            config.ssh_hosts = planned.ssh_hosts;
+            Ok(())
+        })?;
         if let Some(revision) = &self.revision {
             revision.bump();
         }

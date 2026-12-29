@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use warden_core::tool::{ApprovalRequest, Approver, Tool, ToolSpec};
 
 use crate::tasks::{next_run, remove_task, task_status, upsert_task, TaskConfig, TaskStore, Zone};
-use crate::{default_server_tasks_dir, load_config_from_path, save_config, FileConfig};
+use crate::{default_server_tasks_dir, load_config_from_path, update_config, FileConfig};
 
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_PROMPT_CHARS: usize = 4000;
@@ -228,16 +228,18 @@ impl ManageTasksTool {
             anyhow::bail!("the user did not approve this change to task '{}'", change.id());
         }
 
-        // The prompt can sit open a while, and the tasks may have changed meanwhile.
-        let mut config = self.load()?;
-        let (tasks, _) = self.plan(&config, &change)?;
-        config.tasks = tasks;
-        save_config(&self.config_path, &config)?;
+        // The prompt can sit open a while, and the tasks may have changed meanwhile: read and change them with the
+        // settings lock held (P236).
+        let tasks = update_config(&self.config_path, |config| {
+            let (tasks, _) = self.plan(config, &change)?;
+            config.tasks = tasks;
+            Ok(config.tasks.clone())
+        })?;
         let message = match &change {
             Change::Delete { id } => format!("Task '{id}' deleted. Its conversation stays."),
             Change::Create(_) | Change::Update { .. } => {
                 let id = change.id().trim();
-                let first = config.tasks.iter().find(|t| t.id == id).and_then(|t| {
+                let first = tasks.iter().find(|t| t.id == id).and_then(|t| {
                     let zone = Zone::parse(t.timezone.as_deref()).unwrap_or(Zone::Local);
                     next_run(t, None, now_millis()).map(|ms| zone.format(ms))
                 });

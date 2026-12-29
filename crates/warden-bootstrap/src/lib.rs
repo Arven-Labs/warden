@@ -771,6 +771,17 @@ pub fn save_config(path: &Path, config: &FileConfig) -> anyhow::Result<()> {
     save_config_locked(&ConfigLock::acquire(path)?, config)
 }
 
+/// Reads `config.toml`, hands it to `change`, and writes it back with the settings lock held the whole time (P236). `change`
+/// sees the file as it is once the lock is ours, so a change another writer made while this waited stays; an error from
+/// `change` writes nothing and leaves the file as it was.
+pub fn update_config<T>(path: &Path, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    let lock = ConfigLock::acquire(path)?;
+    let mut config = load_config_from_path(path, false)?;
+    let result = change(&mut config)?;
+    save_config_locked(&lock, &config)?;
+    Ok(result)
+}
+
 /// `save_config` for who already holds the settings lock.
 pub fn save_config_locked(lock: &ConfigLock, config: &FileConfig) -> anyhow::Result<()> {
     let path = lock.config_path();

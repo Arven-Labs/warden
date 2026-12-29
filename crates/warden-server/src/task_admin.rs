@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use warden_bootstrap::tasks::{remove_task, set_task_enabled, task_infos, upsert_task};
-use warden_bootstrap::{load_config_from_path, save_config};
+use warden_bootstrap::{load_config_from_path, update_config};
 use warden_server_protocol::protocol::TaskDto;
 use warden_server_protocol::ServerMessage;
 
@@ -74,22 +74,22 @@ pub async fn handle_task_change(access: &TaskAccess<'_>, request_id: u64, pairin
         return task_error(request_id, "wrong pairing key".to_string(), true);
     }
     let config_path = settings.config_path();
-    let result = (|| -> anyhow::Result<()> {
-        let mut config = load_config_from_path(&config_path, false)?;
-        match change {
-            TaskChange::Save { original_id, task } => upsert_task(&mut config, original_id.as_deref(), task.into())?,
-            TaskChange::SetEnabled { id, enabled } => set_task_enabled(&mut config, &id, enabled)?,
-            TaskChange::Delete { id } => remove_task(&mut config, &id)?,
-            TaskChange::Run { id } => {
-                let task = config.tasks.iter().find(|t| t.id == id).cloned().ok_or_else(|| anyhow::anyhow!("no task named '{id}'"))?;
-                task.schedule()?;
-                let started = runner.start(access.shared.current(), Arc::new(config), config_path.clone(), task, true);
-                anyhow::ensure!(started, "task '{id}' is still running");
-                return Ok(());
-            }
-        }
-        save_config(&config_path, &config)
-    })();
+    let result = match change {
+        TaskChange::Run { id } => (|| -> anyhow::Result<()> {
+            let config = load_config_from_path(&config_path, false)?;
+            let task = config.tasks.iter().find(|t| t.id == id).cloned().ok_or_else(|| anyhow::anyhow!("no task named '{id}'"))?;
+            task.schedule()?;
+            let started = runner.start(access.shared.current(), Arc::new(config), config_path.clone(), task, true);
+            anyhow::ensure!(started, "task '{id}' is still running");
+            Ok(())
+        })(),
+        change => update_config(&config_path, |config| match change {
+            TaskChange::Save { original_id, task } => upsert_task(config, original_id.as_deref(), task.into()),
+            TaskChange::SetEnabled { id, enabled } => set_task_enabled(config, &id, enabled),
+            TaskChange::Delete { id } => remove_task(config, &id),
+            TaskChange::Run { .. } => unreachable!("a run is handled without writing the config"),
+        }),
+    };
     match result.and_then(|()| list(runner, settings, request_id)) {
         Ok(reply) => reply,
         Err(err) => task_error(request_id, format!("{err:#}"), false),
