@@ -2999,7 +2999,7 @@ fn delegation_model_ids(config: &FileConfig) -> Vec<String> {
 /// prompts checked the list they read before, so the change is checked again against the file the lock gives us.
 fn ensure_agent_references(config: &FileConfig, agent: &AgentConfig) -> anyhow::Result<()> {
     if let Some(provider_id) = agent.provider_id.as_deref() {
-        if !config.providers.iter().any(|p| p.id == provider_id) {
+        if config.providers.iter().any(|p| p.id == provider_id) {
             anyhow::bail!(tr!("agents.provider_missing", id = provider_id));
         }
     }
