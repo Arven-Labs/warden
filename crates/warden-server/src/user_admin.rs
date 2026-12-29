@@ -240,14 +240,6 @@ fn open_key_at_sign_in(config_path: &Path, id: &str, password: &str, can_show_co
     // writer's change isn't overwritten by the read from before the wait (P236).
     let config_lock = match ConfigLock::acquire(config_path) {
         Ok(config_lock) => config_lock,
-        Err(err) if opened.existed => {
-            // The lock wasn't taken: re-read the file so a change another writer made while this waited (a password
-            // reset, the key removed, a recovery code now required) is respected. The saved key only opens the vault
-            // if `still_opened_key` finds it still opens the file as it is when read (P236).
-            let Some(key) = still_opened_key(config_path, id, password)? else { return Ok(None) };
-            tracing::warn!(member = %id, "couldn't take the settings lock at sign-in; opening the vault with the saved key and applying the recovery policy next time: {err:#}");
-            return Ok(Some((key, None)));
-        }
         Err(err) => return Err(err),
     };
     let mut config = load_config_from_path(config_path, false)?;
