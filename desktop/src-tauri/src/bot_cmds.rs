@@ -9,7 +9,7 @@ use warden_bootstrap::bot_access::unix_now;
 use warden_bootstrap::bot_hub::bot_members;
 use warden_bootstrap::bot_pairing::BotPairing;
 use warden_bootstrap::settings::{apply_bots_settings, bots_settings, secret_status};
-use warden_bootstrap::{load_config_from_path, save_config};
+use warden_bootstrap::load_config_from_path;
 use warden_server_protocol::protocol::{BotMemberDto, BotPairingDto, BotsSettingsDto, SecretStatusDto};
 
 /// What the section shows: the shared block plus whether a Telegram token is saved (never the token).
@@ -85,11 +85,11 @@ pub fn save_bots_settings(update: BotsUpdate) -> Result<BotsPayload, String> {
     save_bots_in(&path, update)
 }
 
-/// Saves the bots block and token at `path` (P236 skeleton: reads before the lock is taken).
+/// Saves the bots block and token at `path` (P236): applies `update` and saves under the settings lock, so a change another
+/// writer made while this waited stays.
 fn save_bots_in(path: &std::path::Path, update: BotsUpdate) -> Result<BotsPayload, String> {
-    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
-    apply(&mut config, update)?;
-    save_config(path, &config).map_err(|e| format!("{e:#}"))?;
+    warden_bootstrap::update_config(path, false, |config| apply(config, update).map_err(anyhow::Error::msg)).map_err(|e| format!("{e:#}"))?;
+    let config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
     Ok(payload(&config, path))
 }
 
@@ -120,7 +120,7 @@ pub fn deny_bot_pairing(code: String) -> Result<BotsPayload, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use warden_bootstrap::{ComboConfig, FileConfig};
+    use warden_bootstrap::{save_config, ComboConfig, FileConfig};
 
     // The frontend (`desktop/src/types.ts`) sends the update in exactly this shape.
     fn update(json: serde_json::Value) -> BotsUpdate {

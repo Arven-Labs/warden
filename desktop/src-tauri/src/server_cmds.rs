@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 use tokio::sync::oneshot;
 use warden_bootstrap::{
-    default_config_path, default_server_conversations_dir, default_server_devices_path, default_tls_dir, generate_auth_key, is_strong_auth_key, load_config_from_path, save_config,
+    default_config_path, default_server_conversations_dir, default_server_devices_path, default_tls_dir, generate_auth_key, is_strong_auth_key, load_config_from_path,
     EmbeddedServerConfig, MIN_AUTH_KEY_LEN,
 };
 use warden_core::orchestrator::Orchestrator;
@@ -261,12 +261,15 @@ pub fn save_embedded_server_config(config: EmbeddedServerConfigPayload) -> Resul
     save_embedded_server_in(&path, config)
 }
 
-/// Saves the embedded hub's form at `path` (P236 skeleton: reads before the lock is taken).
+/// Saves the embedded hub's form at `path` (P236): reads, applies and writes under the settings lock, so a change another writer
+/// made while this waited stays.
 fn save_embedded_server_in(path: &std::path::Path, config: EmbeddedServerConfigPayload) -> Result<(), String> {
-    let mut file = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
-    let enabled = file.embedded_server.as_ref().is_some_and(|c| c.enabled);
-    file.embedded_server = Some(config.into_config(enabled)?);
-    save_config(path, &file).map_err(|e| format!("{e:#}"))
+    warden_bootstrap::update_config(path, false, |file| {
+        let enabled = file.embedded_server.as_ref().is_some_and(|c| c.enabled);
+        file.embedded_server = Some(config.into_config(enabled).map_err(anyhow::Error::msg)?);
+        Ok(())
+    })
+    .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -284,11 +287,17 @@ pub async fn start_embedded_server(state: State<'_, AppState>) -> Result<Embedde
     Ok(status)
 }
 
-/// Marks the embedded hub as on at `path` (P236 skeleton: reads before the lock is taken).
+/// Marks the embedded hub as on at `path` (P236): sets `enabled` on the file as it is when the lock is ours, so a change another
+/// writer made to the hub's fields while this started stays.
 fn mark_embedded_server_running(path: &std::path::Path, server_config: &EmbeddedServerConfig) -> Result<(), String> {
-    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
-    config.embedded_server = Some(EmbeddedServerConfig { enabled: true, ..server_config.clone() });
-    save_config(path, &config).map_err(|e| format!("{e:#}"))
+    warden_bootstrap::update_config(path, false, |config| {
+        match config.embedded_server.as_mut() {
+            Some(current) => current.enabled = true,
+            None => config.embedded_server = Some(EmbeddedServerConfig { enabled: true, ..server_config.clone() }),
+        }
+        Ok(())
+    })
+    .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -301,14 +310,20 @@ pub fn stop_embedded_server(state: State<'_, AppState>) -> Result<(), String> {
     mark_embedded_server_stopped(&path)
 }
 
-/// Marks the embedded hub as off at `path` (P236 skeleton: reads before the lock is taken).
+/// Marks the embedded hub as off at `path` (P236): sets `enabled` on the file as it is when the lock is ours, so a change another
+/// writer made while this stopped stays.
 fn mark_embedded_server_stopped(path: &std::path::Path) -> Result<(), String> {
-    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
-    if let Some(server_config) = config.embedded_server.clone() {
-        config.embedded_server = Some(EmbeddedServerConfig { enabled: false, ..server_config });
-        save_config(path, &config).map_err(|e| format!("{e:#}"))?;
+    let config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
+    if config.embedded_server.is_none() {
+        return Ok(());
     }
-    Ok(())
+    warden_bootstrap::update_config(path, false, |config| {
+        if let Some(current) = config.embedded_server.as_mut() {
+            current.enabled = false;
+        }
+        Ok(())
+    })
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Stops the embedded hub, if it's running, and starts it again from the saved config — after a

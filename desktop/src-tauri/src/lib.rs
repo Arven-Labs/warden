@@ -44,7 +44,7 @@ use warden_bootstrap::settings::{
 use warden_bootstrap::{
     aggregate_usage, build_model_for, default_config_path, scope_to_agent, AgentExtras,
     default_conversations_dir, default_limit_configs, env_switches_limits_off, load_config, load_config_from_path,
-    oauth_credential_store_path, resolve_generated_path, resolve_vault_path, save_config,
+    oauth_credential_store_path, resolve_generated_path, resolve_vault_path,
     append_messages, AgentConfig, AppendOptions, ChatRole as SavedRole, ConversationMessage, ApiKeys, ComboConfig, Conversation, FileConfig, GitSyncConfig, McpServerConfig, ModelPolicyConfig, OutreachConfig,
     Overrides,
     Provider, ProviderConfig, ThreadParent, UsageSummary,
@@ -750,17 +750,20 @@ async fn save_settings(state: State<'_, AppState>, payload: SettingsFormPayload)
     Ok(())
 }
 
-/// Builds and saves the Settings form's config at `path` (P236 skeleton: checks and reads before the lock is taken).
+/// Checks the version the screen loaded, builds and saves the Settings form's config at `path` (P236): all of it under the settings
+/// lock, so a change another writer made while this waited is refused as a version conflict and stays.
 fn save_settings_config(path: &std::path::Path, payload: SettingsFormPayload) -> Result<FileConfig, String> {
-    // P78: the hub's web settings write this same file. A form loaded before such a save would
-    // otherwise put the old values (keys included) straight back.
-    if config_version(path).map_err(|e| format!("{e:#}"))? != payload.version {
-        return Err("the settings changed since this screen loaded them (from the web settings or by hand) — reopen Settings to see them".to_string());
-    }
-    let existing = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
-    let config = build_settings_config(payload, existing.clone())?;
-    save_config(path, &config).map_err(|e| format!("{e:#}"))?;
-    Ok(config)
+    warden_bootstrap::update_config(path, false, |existing| {
+        // P78: the hub's web settings write this same file. A form loaded before such a save would
+        // otherwise put the old values (keys included) straight back.
+        if config_version(path)? != payload.version {
+            anyhow::bail!("the settings changed since this screen loaded them (from the web settings or by hand) — reopen Settings to see them");
+        }
+        let config = build_settings_config(payload, existing.clone()).map_err(anyhow::Error::msg)?;
+        *existing = config.clone();
+        Ok(config)
+    })
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Builds the config a Settings form save writes, carrying forward what the form does not own (P236).
@@ -991,11 +994,11 @@ async fn edit_agent_org(state: State<'_, AppState>, edit: warden_server_protocol
     Ok(())
 }
 
-/// Applies one organization edit to the config at `path` and saves it (P236 skeleton: reads before the lock is taken).
+/// Applies one organization edit to the config at `path` and saves it under the settings lock (P236), so a change another writer
+/// made while this waited stays.
 fn edit_agent_org_at(path: &std::path::Path, edit: &warden_server_protocol::protocol::AgentOrgEdit) -> Result<(), String> {
-    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
-    warden_bootstrap::org_edit::apply_org_edit(&mut config, edit)?;
-    save_config(path, &config).map_err(|e| format!("{e:#}"))
+    warden_bootstrap::update_config(path, false, |config| warden_bootstrap::org_edit::apply_org_edit(config, edit).map_err(anyhow::Error::msg))
+        .map_err(|e| format!("{e:#}"))
 }
 
 /// Rebuilds the orchestrator from the config file for the desktop's chat and, when the embedded
@@ -1556,6 +1559,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use warden_bootstrap::save_config;
 
     fn said(role: SavedRole) -> ConversationMessage {
         ConversationMessage { id: "m".into(), role, content: "hi".into(), created_at: 1, usage: None, answered_by: None, attachments: Vec::new(), generated_files: Vec::new(), tools_used: Vec::new() }

@@ -14,7 +14,7 @@ use clap::Subcommand;
 use warden_bootstrap::bot_access::{unix_now, BotHubSettings};
 use warden_bootstrap::bot_hub::{self, HubTokens};
 use warden_bootstrap::bot_pairing::{display_code, BotPairing, PairingRequest};
-use warden_bootstrap::{load_config_from_path, save_config};
+use warden_bootstrap::{load_config_from_path, update_config};
 
 use crate::tr;
 
@@ -179,21 +179,22 @@ async fn link(config_path: &Path, member: &str, hub: Option<&str>, out: &mut imp
     Ok(())
 }
 
-/// Remembers the bots' hub address in `[bot_hub]` (P236 skeleton: reads before the lock is taken).
+/// Remembers the bots' hub address in `[bot_hub]` (P236): the file is read and written under the settings lock, so a change
+/// another writer made while this waited stays.
 fn remember_hub_url(config_path: &Path, url: &str) -> anyhow::Result<()> {
-    let mut config = load_config_from_path(config_path, false)?;
-    if config.bot_hub.as_ref().map(|h| h.url.as_str()) != Some(url) {
-        config.bot_hub = Some(BotHubSettings { url: url.to_string() });
-        save_config(config_path, &config)?;
-    }
-    Ok(())
+    update_config(config_path, false, |config| {
+        if config.bot_hub.as_ref().map(|h| h.url.as_str()) != Some(url) {
+            config.bot_hub = Some(BotHubSettings { url: url.to_string() });
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use warden_bootstrap::bot_pairing::{Issued, TELEGRAM};
-    use warden_bootstrap::{save_config_locked, ConfigLock};
+    use warden_bootstrap::{save_config, save_config_locked, ConfigLock};
 
     /// A password prompt that was never meant to be asked.
     fn no_password(_: &str) -> anyhow::Result<String> {

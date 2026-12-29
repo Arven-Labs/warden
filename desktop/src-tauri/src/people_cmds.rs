@@ -7,7 +7,7 @@
 
 use serde::Serialize;
 use warden_bootstrap::users::{add_user, create_invite, unlink_truthid, generate_temp_password, remove_space, remove_user, rename_user, reset_password, save_space, set_user_models, set_user_tools, set_user_workdirs, NodeFolder, SpaceConfig};
-use warden_bootstrap::{load_config_from_path, save_config};
+use warden_bootstrap::load_config_from_path;
 use warden_server::people::user_info;
 use warden_server::PairingStore;
 use warden_server_protocol::protocol::{NodeFolderDto, SpaceDto, UserInfoDto};
@@ -32,13 +32,17 @@ fn change(apply: impl FnOnce(&mut warden_bootstrap::FileConfig) -> anyhow::Resul
     change_at(&path, apply)
 }
 
-/// `change` on the config at `path` (P236 skeleton: reads before the lock is taken).
+/// `change` on the config at `path` (P236): applies `apply` and saves under the settings lock, so a change another writer made
+/// while this waited stays.
 fn change_at(path: &std::path::Path, apply: impl FnOnce(&mut warden_bootstrap::FileConfig) -> anyhow::Result<Option<String>>) -> Result<PeoplePayload, String> {
-    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
-    let temp_password = apply(&mut config).map_err(|e| format!("{e:#}"))?;
-    save_config(path, &config).map_err(|e| format!("{e:#}"))?;
-    let policy = warden_bootstrap::users::workspace_policy(&config);
-    Ok(PeoplePayload { users: config.users.iter().map(|u| user_info(u, &config.agents, policy)).collect(), temp_password, invite_code: None })
+    let (users, temp_password) = warden_bootstrap::update_config(path, false, |config| {
+        let temp_password = apply(config)?;
+        let policy = warden_bootstrap::users::workspace_policy(config);
+        let users: Vec<UserInfoDto> = config.users.iter().map(|u| user_info(u, &config.agents, policy)).collect();
+        Ok((users, temp_password))
+    })
+    .map_err(|e| format!("{e:#}"))?;
+    Ok(PeoplePayload { users, temp_password, invite_code: None })
 }
 
 #[tauri::command]
@@ -151,18 +155,22 @@ fn change_spaces(apply: impl FnOnce(&mut warden_bootstrap::FileConfig) -> anyhow
     change_spaces_at(&path, apply)
 }
 
-/// `change_spaces` on the config at `path` (P236 skeleton: reads before the lock is taken).
+/// `change_spaces` on the config at `path` (P236): applies `apply` and saves under the settings lock, so a change another writer
+/// made while this waited stays.
 fn change_spaces_at(path: &std::path::Path, apply: impl FnOnce(&mut warden_bootstrap::FileConfig) -> anyhow::Result<()>) -> Result<Vec<SpaceDto>, String> {
-    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
-    apply(&mut config).map_err(|e| format!("{e:#}"))?;
-    save_config(path, &config).map_err(|e| format!("{e:#}"))?;
-    Ok(config.spaces.iter().map(space_dto).collect())
+    warden_bootstrap::update_config(path, false, |config| {
+        apply(config)?;
+        let spaces: Vec<SpaceDto> = config.spaces.iter().map(space_dto).collect();
+        Ok(spaces)
+    })
+    .map_err(|e| format!("{e:#}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use warden_bootstrap::{save_config, save_config_locked, ConfigLock, FileConfig};
+
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

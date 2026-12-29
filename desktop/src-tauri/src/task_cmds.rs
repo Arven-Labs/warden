@@ -13,7 +13,7 @@ use tauri::State;
 use warden_bootstrap::tasks::{
     conversation_id, default_hub_local_path, load_hub_local, remove_task, save_hub_local, set_task_enabled, task_infos, upsert_task, HubLocalConfig, TaskStore,
 };
-use warden_bootstrap::{load_config_from_path, load_conversation, save_config, ChatRole, FileConfig};
+use warden_bootstrap::{load_config_from_path, load_conversation, ChatRole, FileConfig};
 use warden_server::scheduler::TaskRunner;
 use warden_server_protocol::protocol::{TaskDto, TaskInfoDto};
 
@@ -69,12 +69,10 @@ fn change(state: &AppState, change: impl FnOnce(&mut FileConfig) -> anyhow::Resu
     list(state)
 }
 
-/// `change` on the config at `path` (P236 skeleton: reads before the lock is taken).
+/// `change` on the config at `path` (P236): applies `change` and saves under the settings lock, so a change another writer made
+/// while this waited stays.
 fn change_at(path: &std::path::Path, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<()>) -> Result<(), String> {
-    let mut config = load_config_from_path(path, false).map_err(|e| format!("{e:#}"))?;
-    change(&mut config).map_err(|e| format!("{e:#}"))?;
-    save_config(path, &config).map_err(|e| format!("{e:#}"))?;
-    Ok(())
+    warden_bootstrap::update_config(path, false, change).map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
@@ -153,6 +151,7 @@ pub async fn set_run_tasks_here(state: State<'_, AppState>, enabled: bool) -> Re
 mod tests {
     use super::*;
     use warden_bootstrap::{save_config, save_config_locked, ConfigLock};
+
 
     fn temp_dir(name: &str) -> std::path::PathBuf {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
