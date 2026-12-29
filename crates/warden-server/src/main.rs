@@ -1112,7 +1112,7 @@ fn run_spaces_command(action: SpacesAction, config: Option<String>) -> anyhow::R
                 let existing = file.spaces.iter().any(|s| s.id == wanted).then_some(wanted.as_str());
                 save_space(file, existing, SpaceConfig { id: id.clone(), folder, readers, writers })?;
                 let space = file.spaces.iter().find(|s| s.id == wanted).expect("just saved").clone();
-                Ok((space, existing.is_some()))
+                Ok((space, false))
             })?;
             let verb = if existing { "updated" } else { "shared" };
             println!("'{}' {verb}: {} — readers: {}; writers: {}", space.id, space.folder, people(&space.readers), people(&space.writers));
