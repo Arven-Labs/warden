@@ -45,7 +45,7 @@ fn merge_table(old: &mut Table, new: &Table, next_position: &mut isize) {
             // file that didn't have them reads back the same. `limits` is the exception: absent
             // means the built-in safety net and `limits = []` means every limit off, so its empty
             // list must be written (P236).
-            None if is_empty(new_item) && key != "limits" => {}
+            None if is_empty(new_item) => {}
             None => {
                 let mut item = new_item.clone();
                 // A table added under one that's already in the file (a member's `[users.key]`)
