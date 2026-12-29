@@ -280,14 +280,15 @@ async fn a_member_without_access_is_not_told_the_line_of_a_broken_config() {
 async fn a_member_without_access_is_not_told_the_line_of_a_broken_config_on_an_edit() {
     let hub = spin_up().await;
     let mut ana = ana(&hub).await;
-    std::fs::write(&hub.path, format!("[git_sync]\nremote_url = \"https://gitea.example.com/ana/vault.git\"\ntoken = \"{CONFIG_SECRET}\" oops\n")).unwrap();
+    let broken = format!("[git_sync]\nremote_url = \"https://gitea.example.com/ana/vault.git\"\ntoken = \"{CONFIG_SECRET}\" oops\n");
+    std::fs::write(&hub.path, &broken).unwrap();
 
     let reply = edit(&mut ana, "", position("dev", "chief")).await;
     let message = settings_message(&reply);
     assert!(message.contains("failed to parse config file"), "she still hears the file can't be parsed: {message}");
     assert!(message.contains("TOML parse error at line 3"), "she still learns where the parser stopped: {message}");
     assert!(!message.contains(CONFIG_SECRET), "the reply carries the secret line of config.toml: {message}");
-    assert_eq!(boss_of(&hub, "dev").as_deref(), Some("lead"), "the refused edit changed nothing");
+    assert_eq!(std::fs::read_to_string(&hub.path).unwrap(), broken, "the refused edit changed nothing");
 }
 
 /// And the secrets file next to it, whose line holds a provider's key.
