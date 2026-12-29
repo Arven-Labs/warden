@@ -776,8 +776,8 @@ pub fn save_config(path: &Path, config: &FileConfig) -> anyhow::Result<()> {
 /// `change` writes nothing and leaves the file as it was. `change` runs with the lock already ours, so it must not call
 /// `save_config`, `update_config` or `ConfigLock::acquire` (that would wait on itself and fail).
 pub fn update_config<T>(path: &Path, change: impl FnOnce(&mut FileConfig) -> anyhow::Result<T>) -> anyhow::Result<T> {
-    let lock = ConfigLock::acquire(path)?;
     let mut config = load_config_from_path(path, false)?;
+    let lock = ConfigLock::acquire(path)?;
     let result = change(&mut config)?;
     save_config_locked(&lock, &config)?;
     Ok(result)
