@@ -736,16 +736,39 @@ mod tests {
         std::thread::spawn(move || {
             let _lock = ConfigLock::acquire(&held).unwrap();
             ready.send(()).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(3000));
+            std::thread::sleep(std::time::Duration::from_millis(5000));
         });
         is_ready.recv().unwrap();
         let users_dir = dir.join("users");
         let conversations_root = dir.join("conversations");
         let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
+        let before = std::fs::read(&path).unwrap();
         let started = std::time::Instant::now();
         let code = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", false).await.unwrap();
         assert!(code.is_none());
-        assert!(started.elapsed() < std::time::Duration::from_millis(1500), "the sign-in waited for the settings lock: {:?}", started.elapsed());
+        assert!(started.elapsed() < std::time::Duration::from_millis(3000), "the sign-in waited for the settings lock: {:?}", started.elapsed());
+        assert_eq!(std::fs::read(&path).unwrap(), before, "the sign-in with nothing to change wrote no config");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn an_invalid_recovery_policy_is_refused_without_waiting_for_the_settings_lock() {
+        let (dir, path) = setup("bad-policy", &FileConfig::default());
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let held = path.clone();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _lock = ConfigLock::acquire(&held).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(5000));
+        });
+        is_ready.recv().unwrap();
+        let started = std::time::Instant::now();
+        let reply = handle_set_recovery_policy(Some(&host), &lock, KEY, 1, KEY, "bogus", false).await;
+        let ServerMessage::UserError { message, .. } = reply else { panic!("{reply:?}") };
+        assert!(message.contains("is not a recovery policy"), "{message}");
+        assert!(started.elapsed() < std::time::Duration::from_millis(3000), "the refused policy waited for the settings lock: {:?}", started.elapsed());
         std::fs::remove_dir_all(&dir).ok();
     }
 
