@@ -248,7 +248,7 @@ pub async fn handle_save_settings(
         };
     }
     // Read before the config is loaded, so a key changed from here on is noticed at the write (P236).
-    let previous_secrets = match read_optional(&secrets_path(&path)) {
+    let previous_secrets = match read_secrets(&path) {
         Ok(bytes) => bytes,
         Err(err) => return settings_error(request_id, format!("{err:#}")),
     };
@@ -263,6 +263,8 @@ pub async fn handle_save_settings(
         Err(message) => return settings_error(request_id, message),
     };
 
+    // The version of what this save wrote, not of what the file holds after the restart: a change made meanwhile then makes the
+    // screen's next save a conflict instead of being replaced by it (P236).
     let written = match write_config(&path, previous.as_deref(), previous_secrets.as_deref(), &config) {
         Ok(Some(written)) => written,
         Ok(None) => return changed_meanwhile(request_id),
@@ -291,10 +293,7 @@ pub async fn handle_save_settings(
     if let Some(grants) = grants {
         grants.set_policy(warden_bootstrap::grant_policy(&path, &config));
     }
-    match config_version(&path) {
-        Ok(version) => ServerMessage::SettingsSaved { request_id, settings, version },
-        Err(err) => settings_error(request_id, format!("saved, but reading it back failed: {err:#}")),
-    }
+    ServerMessage::SettingsSaved { request_id, settings, version: warden_core::memory::content_version(&written.config) }
 }
 
 /// Answers `EditAgentOrg` (P120): one change to the organization of the agents from the tree, with the pairing key. It writes only the
@@ -309,7 +308,7 @@ pub async fn handle_edit_agent_org(access: &SettingsAccess<'_>, request_id: u64,
         tokio::time::sleep(WRONG_KEY_DELAY).await;
         return ServerMessage::SettingsError { request_id, message: "wrong pairing key".to_string(), conflict: false, auth_rejected: true };
     }
-    let (config, orchestrator) = match save_org_edit(host, request_id, edit, |_| Ok(())).await {
+    let (config, orchestrator, version) = match save_org_edit(host, request_id, edit, |_| Ok(())).await {
         Ok(done) => done,
         Err(reply) => return *reply,
     };
@@ -321,29 +320,26 @@ pub async fn handle_edit_agent_org(access: &SettingsAccess<'_>, request_id: u64,
             tracing::info!(agent = %id, installed = ?done.installed, kept = ?done.kept, "installed a gallery agent");
         }
     }
-    let path = host.config_path();
     let settings = view(host, &config, &orchestrator, access);
     host.installed(&orchestrator);
     access.shared.replace(orchestrator);
-    match config_version(&path) {
-        Ok(version) => ServerMessage::SettingsSaved { request_id, settings, version },
-        Err(err) => settings_error(request_id, format!("saved, but reading it back failed: {err:#}")),
-    }
+    ServerMessage::SettingsSaved { request_id, settings, version }
 }
 
 /// Writes one organization edit and starts the orchestrator on it, putting the previous file back when the hub can't start with the
 /// new one. `allow` looks at the config as it is on disk before anything changes (a member's access is read there, not trusted from
-/// the connection). The caller holds the settings lock, and installs the orchestrator this hands back.
+/// the connection). The caller holds the settings lock, and installs the orchestrator this hands back. With it comes the version of
+/// the config file as this edit wrote it.
 async fn save_org_edit(
     host: &dyn SettingsHost,
     request_id: u64,
     edit: &AgentOrgEdit,
     allow: impl FnOnce(&FileConfig) -> Result<(), Box<ServerMessage>>,
-) -> Result<(FileConfig, Orchestrator), Box<ServerMessage>> {
+) -> Result<(FileConfig, Orchestrator, String), Box<ServerMessage>> {
     let fail = |message: String| Box::new(settings_error(request_id, message));
     let path = host.config_path();
     let previous = read_optional(&path).map_err(|err| fail(format!("{err:#}")))?;
-    let previous_secrets = read_optional(&secrets_path(&path)).map_err(|err| fail(format!("{err:#}")))?;
+    let previous_secrets = read_secrets(&path).map_err(|err| fail(format!("{err:#}")))?;
     let mut config = load_config_from_path(&path, false).map_err(|err| fail(format!("{err:#}")))?;
     allow(&config)?;
     warden_bootstrap::org_edit::apply_org_edit(&mut config, edit).map_err(fail)?;
@@ -351,7 +347,7 @@ async fn save_org_edit(
         .map_err(|err| fail(format!("{err:#}")))?
         .ok_or_else(|| Box::new(changed_meanwhile(request_id)))?;
     match host.build().await {
-        Ok(orchestrator) => Ok((config, orchestrator)),
+        Ok(orchestrator) => Ok((config, orchestrator, warden_core::memory::content_version(&written.config))),
         Err(err) => {
             let restored = put_back(&path, &previous, &previous_secrets, &written);
             let mut message = format!("not changed — the hub couldn't start with it: {err:#}");
@@ -443,7 +439,7 @@ pub async fn handle_save_trusted_publishers(access: &SettingsAccess<'_>, request
         Ok(previous) => previous,
         Err(err) => return settings_error(request_id, format!("{err:#}")),
     };
-    let previous_secrets = match read_optional(&secrets_path(&path)) {
+    let previous_secrets = match read_secrets(&path) {
         Ok(bytes) => bytes,
         Err(err) => return settings_error(request_id, format!("{err:#}")),
     };
@@ -484,7 +480,7 @@ pub async fn handle_save_curators(access: &SettingsAccess<'_>, request_id: u64, 
         Ok(previous) => previous,
         Err(err) => return settings_error(request_id, format!("{err:#}")),
     };
-    let previous_secrets = match read_optional(&secrets_path(&path)) {
+    let previous_secrets = match read_secrets(&path) {
         Ok(bytes) => bytes,
         Err(err) => return settings_error(request_id, format!("{err:#}")),
     };
@@ -544,7 +540,7 @@ pub async fn handle_member_edit_agent_org(access: &SettingsAccess<'_>, request_i
         true => Ok(()),
         false => Err(org_refusal(request_id, "the workspace's owner hasn't let you change the organization of the agents")),
     };
-    let (config, orchestrator) = match save_org_edit(host, request_id, edit, allow).await {
+    let (config, orchestrator, _) = match save_org_edit(host, request_id, edit, allow).await {
         Ok(done) => done,
         Err(reply) => return *reply,
     };
@@ -558,6 +554,16 @@ fn read_optional(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
         Ok(bytes) => Ok(Some(bytes)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err).with_context(|| format!("failed to read config file at {}", path.display())),
+    }
+}
+
+/// `read_optional` for the secrets file next to `config_path`, naming it for what it is.
+fn read_secrets(config_path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+    let path = secrets_path(config_path);
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err).with_context(|| format!("failed to read secrets file at {}", path.display())),
     }
 }
 
@@ -577,10 +583,11 @@ fn changed_meanwhile(request_id: u64) -> ServerMessage {
     }
 }
 
-/// Whether the config file and the secrets file next to it hold exactly these bytes (`None`: the file is not there). Only the answer
-/// taken under the `ConfigLock` holds until the write that follows it.
+/// Whether the config file and the secrets file next to it hold exactly these bytes (`None`: the file is not there). Taken under the
+/// `ConfigLock`, the answer holds until the write that follows against every writer that takes the lock too; an editor or a system
+/// with no file locks can still come in between.
 fn on_disk(path: &Path, config: Option<&[u8]>, secrets: Option<&[u8]>) -> anyhow::Result<bool> {
-    Ok(read_optional(path)?.as_deref() == config && read_optional(&secrets_path(path))?.as_deref() == secrets)
+    Ok(read_optional(path)?.as_deref() == config && read_secrets(path)?.as_deref() == secrets)
 }
 
 /// `save_config`, but through a temporary file and a rename, so a reader never sees half a file.
@@ -602,7 +609,7 @@ fn write_config(path: &Path, previous: Option<&[u8]>, previous_secrets: Option<&
     let stripped = warden_bootstrap::secrets::store_and_strip(config, &lock, previous)?;
     let contents = render_config(previous, &stripped)?;
     // Read before the config goes in: failing afterwards would leave a change nobody knows how to undo.
-    let secrets = read_optional(&secrets_path(path))?;
+    let secrets = read_secrets(path)?;
     write_atomic(path, contents.as_bytes())?;
     Ok(Some(Written { config: contents.into_bytes(), secrets }))
 }
@@ -612,13 +619,15 @@ fn write_config(path: &Path, previous: Option<&[u8]>, previous_secrets: Option<&
 /// Only what the save left (`written`) is undone: if either file changed since, both stay as they are (P236).
 fn put_back(path: &Path, previous: &Option<Vec<u8>>, previous_secrets: &Option<Vec<u8>>, written: &Written) -> anyhow::Result<()> {
     // P236: with no lock the files stay as the refused save left them, and that is what the person has to hear.
-    let _lock = ConfigLock::acquire(path).map_err(|err| {
+    let still_refused = |err: anyhow::Error| {
         // The lock's own "busy" text speaks of a save that did not happen, which is not what failed here.
-        let cause = err.root_cause().downcast_ref::<std::io::Error>().map_or_else(|| "it is taken or its file is not usable".to_string(), ToString::to_string);
-        tracing::warn!("could not put the previous settings back, the settings lock was not taken: {cause}");
+        let cause = format!("{err:#}").replace("; the settings were not saved, try again", "");
+        tracing::warn!("could not put the previous settings back: {cause}");
         anyhow::anyhow!("the refused settings are still in config.toml and its secrets file: check them before restarting the hub")
-    })?;
-    if !on_disk(path, Some(&written.config), written.secrets.as_deref())? {
+    };
+    let _lock = ConfigLock::acquire(path).map_err(still_refused)?;
+    if !on_disk(path, Some(&written.config), written.secrets.as_deref()).map_err(still_refused)? {
+        tracing::warn!("the refused settings were not undone: config.toml or its secrets file changed since they were written");
         anyhow::bail!("the settings were changed again before the refused ones could be undone: check config.toml and its secrets file before restarting the hub");
     }
     match previous {
@@ -1190,6 +1199,10 @@ api_key = "sk-ant-original-secret-9999"
 
         let read = std::fs::read(&path).unwrap();
         let secrets = std::fs::read(secrets_path(&path)).unwrap();
+        // A config with another key, so a refused write that had already reached the secrets file would show.
+        let other_path = host.dir.join("other.toml");
+        std::fs::write(&other_path, START.replace("sk-whisper-kept-secret-abcdef", "sk-whisper-another-secret-uvwxyz")).unwrap();
+        let config = load_config_from_path(&other_path, false).unwrap();
         std::fs::write(&path, "# another writer\n").unwrap();
         assert!(write_config(&path, Some(&read), Some(&secrets), &config).unwrap().is_none(), "refused");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "# another writer\n");
@@ -1231,6 +1244,163 @@ api_key = "sk-ant-original-secret-9999"
         assert_eq!(message, "the settings changed while this was being saved — nothing was saved, reload and try again");
         assert!(conflict && !auth_rejected, "conflict={conflict} auth_rejected={auth_rejected}");
         assert_eq!(std::fs::read_to_string(host.config_path()).unwrap(), format!("{START}# another writer\n"), "the other change stays");
+        assert!(!secrets_path(&host.config_path()).exists(), "the refused save wrote no keys");
+    }
+
+    /// A hub whose restart is when another writer comes in, and that may then fail to start. It keeps the config as the save wrote it.
+    struct Meddling<'a> {
+        host: &'a TestHost,
+        fails: bool,
+        written: Mutex<Vec<u8>>,
+    }
+
+    impl<'a> Meddling<'a> {
+        fn new(host: &'a TestHost, fails: bool) -> Self {
+            Self { host, fails, written: Mutex::new(Vec::new()) }
+        }
+    }
+
+    #[async_trait]
+    impl SettingsHost for Meddling<'_> {
+        fn config_path(&self) -> PathBuf {
+            self.host.config_path()
+        }
+
+        async fn build(&self) -> anyhow::Result<Orchestrator> {
+            let written = std::fs::read(self.config_path())?;
+            std::fs::write(self.config_path(), [written.as_slice(), b"# another writer\n"].concat())?;
+            *self.written.lock().unwrap() = written;
+            anyhow::ensure!(!self.fails, "boom");
+            self.host.build().await
+        }
+
+        fn notes(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn installed(&self, _orchestrator: &Orchestrator) {}
+    }
+
+    fn a_report() -> AgentOrgEdit {
+        AgentOrgEdit::AddReport { id: "reviewer".into(), persona: "Reviews code.".into(), role: None, reports_to: None }
+    }
+
+    #[tokio::test]
+    async fn a_change_made_during_the_restart_makes_the_next_save_of_the_screen_a_conflict() {
+        let (host, shared) = setup("changed-restart").await;
+        let (settings, version, _) = load(&host, &shared, true);
+        let meddling = Meddling::new(&host, false);
+        let lock = tokio::sync::Mutex::new(());
+        let reply = handle_save_settings(&access(Some(&meddling), &shared, &lock, true), None, 2, KEY, &version, untouched(&settings)).await;
+        let ServerMessage::SettingsSaved { settings, version, .. } = reply else { panic!("{reply:?}") };
+        assert_eq!(version, warden_core::memory::content_version(&meddling.written.lock().unwrap()), "the version of what was saved");
+
+        let reply = save(&host, &shared, true, KEY, &version, untouched(&settings)).await;
+        assert!(matches!(reply, ServerMessage::SettingsError { conflict: true, .. }), "{reply:?}");
+        assert!(std::fs::read_to_string(host.config_path()).unwrap().contains("# another writer\n"));
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_edit_of_the_organization_answers_the_version_it_wrote() {
+        let (host, shared) = setup("changed-restart-org").await;
+        let meddling = Meddling::new(&host, false);
+        let lock = tokio::sync::Mutex::new(());
+        let reply = handle_edit_agent_org(&access(Some(&meddling), &shared, &lock, true), 5, KEY, &a_report()).await;
+        let ServerMessage::SettingsSaved { version, .. } = reply else { panic!("{reply:?}") };
+        assert_eq!(version, warden_core::memory::content_version(&meddling.written.lock().unwrap()));
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_refused_save_of_the_screen_is_not_undone_over_a_change_made_during_the_restart() {
+        let (host, shared) = setup("meddled-rollback").await;
+        let (settings, version, _) = load(&host, &shared, true);
+        let meddling = Meddling::new(&host, true);
+        let lock = tokio::sync::Mutex::new(());
+        let reply = handle_save_settings(&access(Some(&meddling), &shared, &lock, true), None, 2, KEY, &version, untouched(&settings)).await;
+        let ServerMessage::SettingsError { message, .. } = reply else { panic!("{reply:?}") };
+        assert_eq!(message, format!("settings not saved — the hub couldn't start with them: boom (and putting the previous file back failed: {CHANGED_AGAIN_TEXT})"));
+        assert!(std::fs::read_to_string(host.config_path()).unwrap().ends_with("# another writer\n"));
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_refused_edit_of_the_organization_is_not_undone_over_a_change_made_during_the_restart() {
+        let (host, shared) = setup("meddled-rollback-org").await;
+        let meddling = Meddling::new(&host, true);
+        let lock = tokio::sync::Mutex::new(());
+        let reply = handle_edit_agent_org(&access(Some(&meddling), &shared, &lock, true), 5, KEY, &a_report()).await;
+        let ServerMessage::SettingsError { message, .. } = reply else { panic!("{reply:?}") };
+        assert_eq!(message, format!("not changed — the hub couldn't start with it: boom (and putting the previous file back failed: {CHANGED_AGAIN_TEXT})"));
+        assert!(std::fs::read_to_string(host.config_path()).unwrap().ends_with("# another writer\n"));
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_rollback_that_cannot_read_the_files_says_the_refused_settings_are_still_there() {
+        let (host, _shared) = setup("unreadable-rollback").await;
+        std::fs::remove_file(host.config_path()).unwrap();
+        std::fs::create_dir(host.config_path()).unwrap();
+        let err = put_back(&host.config_path(), &Some(START.as_bytes().to_vec()), &None, &wrote_refused()).unwrap_err();
+        assert_eq!(format!("{err:#}"), "the refused settings are still in config.toml and its secrets file: check them before restarting the hub");
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    /// The same as `change_while_holding`, for the secrets file alone.
+    fn change_secrets_while_holding(host: &TestHost) -> std::thread::JoinHandle<()> {
+        let secrets = secrets_path(&host.config_path());
+        let lock = host.config_path().with_extension("lock");
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock).unwrap();
+            file.lock().unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            std::fs::write(secrets, "# another writer's keys\n").unwrap();
+        });
+        is_ready.recv().unwrap();
+        holder
+    }
+
+    #[tokio::test]
+    async fn the_trusted_publishers_are_saved_over_existing_keys_and_not_over_changed_ones() {
+        let (host, shared) = setup("publishers-keys").await;
+        let lock = tokio::sync::Mutex::new(());
+        let publishers = [TrustedPublisherDto { key: "ab".repeat(32), name: "Ana".into() }];
+        let access = access(Some(&host), &shared, &lock, true);
+        let reply = handle_save_trusted_publishers(&access, 6, None, KEY, &publishers).await;
+        assert!(matches!(reply, ServerMessage::TrustedPublishers { .. }), "{reply:?}");
+        assert!(!secrets_text(&host).is_empty(), "the first save moved the keys to the secrets file");
+        let reply = handle_save_trusted_publishers(&access, 7, None, KEY, &publishers).await;
+        assert!(matches!(reply, ServerMessage::TrustedPublishers { .. }), "{reply:?}");
+
+        let holder = change_secrets_while_holding(&host);
+        let reply = handle_save_trusted_publishers(&access, 8, None, KEY, &publishers).await;
+        holder.join().unwrap();
+        assert!(matches!(reply, ServerMessage::SettingsError { conflict: true, .. }), "{reply:?}");
+        assert_eq!(secrets_text(&host), "# another writer's keys\n");
+        std::fs::remove_dir_all(&host.dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_curators_are_saved_over_existing_keys_and_not_over_changed_ones() {
+        let (host, shared) = setup("curators-keys").await;
+        let lock = tokio::sync::Mutex::new(());
+        let curators = [CuratorDto { name: "Ana".into(), key: "cd".repeat(32), url: "https://example.com/index.json".into() }];
+        let access = access(Some(&host), &shared, &lock, true);
+        let reply = handle_save_curators(&access, 6, None, KEY, &curators).await;
+        assert!(matches!(reply, ServerMessage::Curators { .. }), "{reply:?}");
+        assert!(!secrets_text(&host).is_empty(), "the first save moved the keys to the secrets file");
+        let reply = handle_save_curators(&access, 7, None, KEY, &curators).await;
+        assert!(matches!(reply, ServerMessage::Curators { .. }), "{reply:?}");
+
+        let holder = change_secrets_while_holding(&host);
+        let reply = handle_save_curators(&access, 8, None, KEY, &curators).await;
+        holder.join().unwrap();
+        assert!(matches!(reply, ServerMessage::SettingsError { conflict: true, .. }), "{reply:?}");
+        assert_eq!(secrets_text(&host), "# another writer's keys\n");
+        std::fs::remove_dir_all(&host.dir).unwrap();
     }
 
     #[tokio::test]

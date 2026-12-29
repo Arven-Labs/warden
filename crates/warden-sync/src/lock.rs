@@ -66,8 +66,8 @@ const CONFIG_RETRY_EVERY: Duration = Duration::from_millis(50);
 const CONFIG_BUSY: &str = "another Warden process is changing the settings; the settings were not saved, try again";
 
 /// The right to write `config.toml` and the secrets file next to it, held while it lives (P236): an OS lock on `config.lock` beside
-/// the config. It covers writing only, so a change made from an older read still replaces a newer one. It is taken by waiting on this
-/// thread, and like `SyncLock` it must never be taken twice in one process. It is the last lock to be taken, and is never held
+/// the config. It covers writing only, so a change made from an older read still replaces a newer one, unless the writer compares
+/// what is on disk once it holds the lock (the hub's settings screen does). It is taken by waiting on this thread, and like `SyncLock` it must never be taken twice in one process. It is the last lock to be taken, and is never held
 /// across an `.await`.
 #[derive(Debug)]
 pub struct ConfigLock {
