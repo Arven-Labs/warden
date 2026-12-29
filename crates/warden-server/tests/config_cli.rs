@@ -56,18 +56,32 @@ fn run_while_another_writer_changes(home: &Path, args: &[&str], change: impl FnO
 }
 
 fn wait_until_waiting_on_the_lock(child: &mut std::process::Child, home: &Path) {
+    use std::os::unix::fs::MetadataExt;
     let lock = home.join("warden").join("config.lock");
+    let meta = std::fs::metadata(&lock).expect("the lock file exists while its holder is alive");
+    let lock_id = (meta.dev(), meta.ino());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
         if let Some(status) = child.try_wait().unwrap() {
             panic!("the command ended ({status}) before reaching the settings lock");
         }
-        let fds = std::fs::read_dir(format!("/proc/{}/fd", child.id())).expect("read /proc/<pid>/fd");
-        let holds_lock_file = fds.filter_map(|entry| entry.ok()).any(|entry| std::fs::read_link(entry.path()).is_ok_and(|target| target == lock));
+        let fds = match std::fs::read_dir(format!("/proc/{}/fd", child.id())) {
+            Ok(fds) => fds,
+            // The child exited between the two calls: the next turn reports its status.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => panic!("read /proc/<pid>/fd: {err}"),
+        };
+        let holds_lock_file = fds.filter_map(|entry| entry.ok()).any(|entry| {
+            std::fs::metadata(entry.path()).is_ok_and(|m| (m.dev(), m.ino()) == lock_id)
+        });
         if holds_lock_file {
             return;
         }
-        assert!(std::time::Instant::now() < deadline, "the command did not reach the settings lock within 20 s");
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the command did not reach the settings lock within 20 s");
+        }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
@@ -166,9 +180,11 @@ fn users_remove_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
     let (ok, stdout, stderr) = run_while_another_writer_changes(&home, &["users", "remove", "ana"], other_writer_sets_enable_shell);
     assert!(ok, "{stderr}");
     assert!(stdout.contains("'ana' removed"), "{stdout}");
+    assert!(!stdout.contains("users restore"), "nothing encrypted was kept: no restore invitation: {stdout}");
     let config = read(&home);
     assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
     assert!(config.users.is_empty());
+    assert!(config.removed_users.is_empty());
 }
 
 #[test]
@@ -417,13 +433,27 @@ fn an_explicit_config_that_does_not_exist_is_refused_by_every_writing_command() 
     let path = missing.to_str().unwrap();
     let commands: &[&[&str]] = &[
         &["users", "--config", path, "add", "ana", "--name", "Ana"],
+        &["users", "--config", path, "invite", "ana"],
+        &["users", "--config", path, "unlink-truthid", "ana"],
+        &["users", "--config", path, "reset-password", "ana"],
+        &["users", "--config", path, "remove", "ana"],
         &["users", "--config", path, "restore", "ana"],
+        &["users", "--config", path, "purge", "ana", "--yes"],
         &["spaces", "--config", path, "add", "casa", "--folder", "notes"],
+        &["spaces", "--config", path, "remove", "casa"],
         &["recovery", "--config", path, "policy", "company"],
+        &["recovery", "--config", path, "policy", "--new-key"],
+        &["recovery", "--config", path, "recover", "ana", "--key", "x"],
         &["nodes", "--config", path, "deny", "n1"],
         &["nodes", "--config", path, "allow", "n1"],
         &["tasks", "--config", path, "add", "daily", "--prompt", "write", "--every", "1d"],
+        &["tasks", "--config", path, "pause", "daily"],
+        &["tasks", "--config", path, "resume", "daily"],
+        &["tasks", "--config", path, "remove", "daily"],
         &["webhooks", "--config", path, "add", "hook", "--prompt", "write"],
+        &["webhooks", "--config", path, "pause", "hook"],
+        &["webhooks", "--config", path, "resume", "hook"],
+        &["webhooks", "--config", path, "remove", "hook"],
     ];
     for args in commands {
         let out = Command::new(env!("CARGO_BIN_EXE_warden-server"))
