@@ -1035,7 +1035,7 @@ fn run_users_command(action: UsersAction, config: Option<String>) -> anyhow::Res
             println!("They sign in on the web or the phone with the username '{added}' and this password, then pick their own.");
         }
         UsersAction::Invite { id } => {
-            let code = update_config(&config_path, required, |file| warden_bootstrap::users::create_invite(file, &id, warden_server::people::unix_now()))?;
+            let code = update_config(&config_path, false, |file| warden_bootstrap::users::create_invite(file, &id, warden_server::people::unix_now()))?;
             println!("Invite for '{id}' (shown only now, good for 7 days, single use): {code}");
             println!("They sign in, open \"Link TruthID\" and give this code and their TruthID username.");
         }
