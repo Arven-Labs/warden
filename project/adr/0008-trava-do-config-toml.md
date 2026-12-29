@@ -1,6 +1,6 @@
 # 0008: Trava do `config.toml` e conferência antes de gravar (P236)
 
-**Data:** 2026-12-28. **Estado:** a trava vale para toda gravação (warden#1088); a conferência antes de gravar vale para a tela do hub (warden#1101); `update_config` (ler e gravar juntos sob a trava) vale para o hub, ferramentas de agente, comandos de escrita do `warden-server` e assistentes interativos da CLI (warden#1113, #1130, #1137, #1150). Os outros gravadores estão no P236.
+**Data:** 2026-12-28. **Estado:** a trava vale para toda gravação (warden#1088); a conferência antes de gravar vale para a tela do hub (warden#1101); `update_config` (ler e gravar juntos sob a trava) vale para o hub, ferramentas de agente, comandos de escrita do `warden-server`, assistentes interativos da CLI, `warden bots link`, curadores/publicadores e comandos do desktop (warden#1113, #1130, #1137, #1150, #1159). Restam como exceções os gravadores citados nas Consequências (`apply_bundle`, `import_instance`, `restore_members`, `users purge` e a exportação de instância).
 
 ## Contexto
 
