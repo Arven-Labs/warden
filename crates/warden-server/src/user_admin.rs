@@ -788,4 +788,77 @@ mod tests {
         assert!(ana.invite.is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    #[tokio::test]
+    async fn a_sign_in_with_a_saved_key_opens_the_vault_when_the_settings_lock_is_unavailable() {
+        let mut config = keyed_config("ana", "member-pass-123");
+        // Leaving consent would make a new recovery code; with the lock unavailable it can't be saved, so none is shown.
+        config.users[0].key.as_mut().unwrap().policy = RecoveryPolicy::Consent;
+        let (dir, path) = setup("open-key-no-lock", &config);
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        std::fs::create_dir_all(path.with_extension("lock")).unwrap();
+        let users_dir = dir.join("users");
+        let conversations_root = dir.join("conversations");
+        let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
+        let before = std::fs::read(&path).unwrap();
+        let code = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", true).await.unwrap();
+        assert!(code.is_none(), "a recovery code that wasn't saved is not shown");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "the config wasn't rewritten");
+        assert!(
+            matches!(warden_bootstrap::member_crypto::dir_state(&users_dir.join("ana")), warden_bootstrap::member_crypto::DirState::Unlocked(_)),
+            "the saved key opened the vault"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_sign_in_with_a_saved_key_opens_the_vault_when_the_recovery_policy_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut config = keyed_config("ana", "member-pass-123");
+        config.users[0].key.as_mut().unwrap().policy = RecoveryPolicy::Consent;
+        let (dir, path) = setup("open-key-readonly", &config);
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        let before = std::fs::read(&path).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // As root the folder stays writable and there is no write failure to observe.
+        if std::fs::write(dir.join(".probe"), b"x").is_err() {
+            let users_dir = dir.join("users");
+            let conversations_root = dir.join("conversations");
+            let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
+            let code = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", true).await.unwrap();
+            assert!(code.is_none(), "a recovery code that wasn't saved is not shown");
+            assert_eq!(std::fs::read(&path).unwrap(), before, "the config wasn't rewritten");
+            assert!(
+                matches!(warden_bootstrap::member_crypto::dir_state(&users_dir.join("ana")), warden_bootstrap::member_crypto::DirState::Unlocked(_)),
+                "the saved key opened the vault"
+            );
+        }
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_that_creates_a_key_does_not_use_it_when_the_settings_lock_is_unavailable() {
+        let mut config = member_config("ana", "member-pass-123");
+        config.users[0].must_change_password = false;
+        let (dir, path) = setup("new-key-no-lock", &config);
+        let host = TestHost { path: path.clone() };
+        let lock = tokio::sync::Mutex::new(());
+        std::fs::create_dir_all(path.with_extension("lock")).unwrap();
+        let users_dir = dir.join("users");
+        let conversations_root = dir.join("conversations");
+        let dirs = DataDirs { users_dir: &users_dir, conversations_root: &conversations_root };
+        let before = std::fs::read(&path).unwrap();
+        let result = open_member_data_at_sign_in(Some(&host), &lock, dirs, "ana", "member-pass-123", true).await;
+        assert!(result.is_err(), "a key that couldn't be saved is not used");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "no key was written");
+        assert!(
+            matches!(warden_bootstrap::member_crypto::dir_state(&users_dir.join("ana")), warden_bootstrap::member_crypto::DirState::Plain),
+            "the data was not opened"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
