@@ -1878,7 +1878,7 @@ pub(crate) fn safe_toml_error(err: toml::de::Error) -> anyhow::Error {
     let text = err.to_string();
     let first = text.lines().next().unwrap_or_default();
     if first.starts_with("TOML parse error at line ") {
-        return anyhow::anyhow!("{first}");
+        return anyhow::anyhow!("{text}");
     }
     anyhow::anyhow!("TOML parse error")
 }
