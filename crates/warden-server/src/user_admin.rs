@@ -258,7 +258,7 @@ fn open_key_at_sign_in(config_path: &Path, id: &str, password: &str, can_show_co
                 if let Err(err) = save_config_locked(&config_lock, &config) {
                     if second.existed {
                         tracing::warn!(member = %id, "couldn't save the recovery policy at sign-in; opening the vault with the saved key and applying it next time: {err:#}");
-                        return Ok(Some((second.key, None)));
+                        return Ok(Some((second.key, second.new_code)));
                     }
                     return Err(err);
                 }
