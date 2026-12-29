@@ -674,14 +674,7 @@ struct SettingsFormPayload {
 /// The version of the settings files at `path`: `config.toml` and its secrets file (P236), so a change made to a provider key
 /// alone also looks like a conflict to a screen that loaded before it. Missing files have the version of an empty one.
 fn settings_version(path: &std::path::Path) -> anyhow::Result<String> {
-    use anyhow::Context as _;
-    let secrets_path = warden_bootstrap::secrets::secrets_path(path);
-    let secrets = match std::fs::read(&secrets_path) {
-        Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(err) => return Err(err).with_context(|| format!("failed to read secrets file at {}", secrets_path.display())),
-    };
-    Ok(format!("{}:{}", config_version(path)?, warden_core::memory::content_version(&secrets)))
+    config_version(path)
 }
 
 #[tauri::command]
