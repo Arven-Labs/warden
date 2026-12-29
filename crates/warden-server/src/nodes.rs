@@ -288,3 +288,50 @@ pub async fn handle_set_node_access(
         Err(err) => node_error(request_id, format!("{err:#}"), false),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use warden_bootstrap::{load_config_from_path, save_config, save_config_locked, ConfigLock, FileConfig};
+
+    use super::*;
+
+    fn setup(name: &str) -> (PathBuf, PathBuf) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!("warden-nodes-{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        (dir, path)
+    }
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
+
+    #[test]
+    fn a_node_access_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("access");
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let access = NodeAccessConfig { id: "node-1".into(), enabled: true, agents: Vec::new(), require_approval: false };
+        set_node_access(&path, access).unwrap();
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
+        assert!(config.nodes.iter().any(|n| n.id == "node-1" && n.enabled));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

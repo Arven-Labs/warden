@@ -221,6 +221,27 @@ mod tests {
     }
 
     #[test]
+    fn a_webhook_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (config, tokens) = setup("keeps-other-writer");
+        apply_webhook_change(&config, &tokens, WebhookChange::Save { original_id: None, webhook: dto("build", "token") }).unwrap();
+        let path = config.clone();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = warden_bootstrap::ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut loaded = load_config_from_path(&path, false).unwrap();
+            loaded.enable_shell = Some(true);
+            warden_bootstrap::save_config_locked(&lock, &loaded).unwrap();
+        });
+        is_ready.recv().unwrap();
+        apply_webhook_change(&config, &tokens, WebhookChange::SetEnabled { id: "build".into(), enabled: false }).unwrap();
+        let loaded = load_config_from_path(&config, true).unwrap();
+        assert_eq!(loaded.enable_shell, Some(true), "the other writer's change stays");
+        assert!(!loaded.webhooks.iter().find(|h| h.id == "build").unwrap().enabled);
+    }
+
+    #[test]
     fn the_list_says_what_each_webhook_wants_and_what_it_has() {
         let (config_path, tokens) = setup("infos");
         apply_webhook_change(&config_path, &tokens, WebhookChange::Save { original_id: None, webhook: dto("a", "hmac") }).unwrap();

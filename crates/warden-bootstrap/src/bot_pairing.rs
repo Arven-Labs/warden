@@ -533,6 +533,27 @@ mod tests {
     }
 
     #[test]
+    fn approving_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (path, store) = setup("");
+        let code = fresh(store.request(TELEGRAM, "42", "Ana", 100).unwrap());
+        let other = path.clone();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = crate::ConfigLock::acquire(&other).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&other, false).unwrap();
+            config.enable_shell = Some(true);
+            crate::save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready.recv().unwrap();
+        store.approve(&code, 200, &path).unwrap();
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
+        assert_eq!(config.telegram.allowed_users, [42]);
+    }
+
+    #[test]
     fn the_code_reads_in_two_halves() {
         assert_eq!(display_code("ABCD2345"), "ABCD-2345");
         assert_eq!(normalize(" abcd-2345 "), "ABCD2345");
