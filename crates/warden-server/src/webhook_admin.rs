@@ -9,7 +9,7 @@
 //! carries it, and nothing the hub sends later does.
 
 use warden_bootstrap::webhooks::{conversation_id, remove_webhook, save_webhook, set_webhook_enabled, WebhookAuth, WebhookConfig};
-use warden_bootstrap::{load_config_from_path, save_config, FileConfig};
+use warden_bootstrap::{load_config_from_path, update_config, FileConfig};
 use warden_server_protocol::protocol::{WebhookDto, WebhookInfoDto};
 use warden_server_protocol::ServerMessage;
 
@@ -103,42 +103,46 @@ pub struct Created {
 /// The credential follows the name when a webhook is renamed, a webhook that now wants the other kind of credential loses
 /// the one it had (it would prove nothing), and a removed webhook leaves none behind.
 pub fn apply_webhook_change(config_path: &std::path::Path, tokens: &WebhookTokenStore, change: WebhookChange) -> anyhow::Result<Option<Created>> {
-    let mut config = load_config_from_path(config_path, false)?;
     match change {
         WebhookChange::Save { original_id, webhook } => {
             let hook = config_of(webhook)?;
             let new_id = hook.id.trim().to_string();
-            let before = original_id.as_deref().and_then(|original| config.webhooks.iter().find(|h| h.id == original)).cloned();
             let new_auth = hook.auth;
-            save_webhook(&mut config, original_id.as_deref(), hook)?;
-            save_config(config_path, &config)?;
+            let before = update_config(config_path, |config| {
+                let before = original_id.as_deref().and_then(|original| config.webhooks.iter().find(|h| h.id == original)).cloned();
+                save_webhook(config, original_id.as_deref(), hook)?;
+                Ok(before)
+            })?;
             if let Some(original) = original_id.as_deref().filter(|original| *original != new_id) {
                 tokens.rename(original, &new_id)?;
             }
             if before.is_some_and(|before| before.auth != new_auth) {
                 tokens.revoke(&new_id)?;
             }
+            Ok(None)
         }
         WebhookChange::SetEnabled { id, enabled } => {
-            set_webhook_enabled(&mut config, &id, enabled)?;
-            save_config(config_path, &config)?;
+            update_config(config_path, |config| set_webhook_enabled(config, &id, enabled))?;
+            Ok(None)
         }
         WebhookChange::Delete { id } => {
-            remove_webhook(&mut config, &id)?;
-            save_config(config_path, &config)?;
+            update_config(config_path, |config| remove_webhook(config, &id))?;
             tokens.revoke(&id)?;
+            Ok(None)
         }
         WebhookChange::CreateCredential { id } => {
+            let config = load_config_from_path(config_path, false)?;
             let auth = config.webhooks.iter().find(|h| h.id == id).map(|h| h.auth).ok_or_else(|| anyhow::anyhow!("no webhook named '{id}'"))?;
             let created = tokens.create_credential(&id, auth)?;
-            return Ok(Some(Created { id, credential: created.token, kind: auth }));
+            Ok(Some(Created { id, credential: created.token, kind: auth }))
         }
         WebhookChange::RevokeCredential { id } => {
+            let config = load_config_from_path(config_path, false)?;
             anyhow::ensure!(config.webhooks.iter().any(|h| h.id == id), "no webhook named '{id}'");
             anyhow::ensure!(tokens.revoke(&id)?, "webhook '{id}' has no credential");
+            Ok(None)
         }
     }
-    Ok(None)
 }
 
 /// Answers a webhook change with the updated `WebhookList`, or `WebhookCreated` for a new credential.

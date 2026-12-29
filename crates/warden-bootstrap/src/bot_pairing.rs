@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
-use crate::{load_config_from_path, save_config};
+use crate::update_config;
 
 pub const TELEGRAM: &str = "telegram";
 pub const WHATSAPP: &str = "whatsapp";
@@ -203,39 +203,40 @@ impl BotPairing {
         let wanted = normalize(code);
         let Some(request) = requests.iter().find(|r| r.code == wanted).cloned() else { bail!("no pending pairing with code {}: it may have expired", display_code(&wanted)) };
 
-        let mut config = load_config_from_path(config_path, false)?;
-        if let Some(member) = member {
-            if !config.users.iter().any(|u| u.id == member) {
-                bail!("there is no member '{member}' in this workspace");
-            }
-            if config.bot_hub.as_ref().is_none_or(|hub| hub.url.trim().is_empty()) {
-                bail!("a chat can speak as a member only through a hub: set `url` under [bot_hub] in config.toml (or run `warden bots link {member} --hub <url>`)");
-            }
-            if crate::bot_hub::HubTokens::beside(config_path).get(member)?.is_none() {
-                bail!("'{member}' isn't linked to the bots yet: run `warden bots link {member}` first, and have them type their password");
-            }
-        }
-        match request.channel.as_str() {
-            TELEGRAM => {
-                let id: i64 = request.sender.parse().ok().filter(|id| *id > 0).with_context(|| format!("'{}' is not a Telegram user id", request.sender))?;
-                if !config.telegram.allowed_users.contains(&id) {
-                    config.telegram.allowed_users.push(id);
+        update_config(config_path, |config| {
+            if let Some(member) = member {
+                if !config.users.iter().any(|u| u.id == member) {
+                    bail!("there is no member '{member}' in this workspace");
                 }
-                if let Some(member) = member {
-                    config.telegram.members.insert(id.to_string(), member.to_string());
+                if config.bot_hub.as_ref().is_none_or(|hub| hub.url.trim().is_empty()) {
+                    bail!("a chat can speak as a member only through a hub: set `url` under [bot_hub] in config.toml (or run `warden bots link {member} --hub <url>`)");
+                }
+                if crate::bot_hub::HubTokens::beside(config_path).get(member)?.is_none() {
+                    bail!("'{member}' isn't linked to the bots yet: run `warden bots link {member}` first, and have them type their password");
                 }
             }
-            WHATSAPP => {
-                if !config.whatsapp.allowed_chats.contains(&request.sender) {
-                    config.whatsapp.allowed_chats.push(request.sender.clone());
+            match request.channel.as_str() {
+                TELEGRAM => {
+                    let id: i64 = request.sender.parse().ok().filter(|id| *id > 0).with_context(|| format!("'{}' is not a Telegram user id", request.sender))?;
+                    if !config.telegram.allowed_users.contains(&id) {
+                        config.telegram.allowed_users.push(id);
+                    }
+                    if let Some(member) = member {
+                        config.telegram.members.insert(id.to_string(), member.to_string());
+                    }
                 }
-                if let Some(member) = member {
-                    config.whatsapp.members.insert(request.sender.clone(), member.to_string());
+                WHATSAPP => {
+                    if !config.whatsapp.allowed_chats.contains(&request.sender) {
+                        config.whatsapp.allowed_chats.push(request.sender.clone());
+                    }
+                    if let Some(member) = member {
+                        config.whatsapp.members.insert(request.sender.clone(), member.to_string());
+                    }
                 }
+                other => bail!("unknown channel '{other}'"),
             }
-            other => bail!("unknown channel '{other}'"),
-        }
-        save_config(config_path, &config)?;
+            Ok(())
+        })?;
         self.drop_request(&wanted, now)?;
         self.mark_approved(&request, now)?;
         Ok(request)
@@ -289,6 +290,7 @@ impl BotPairing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::load_config_from_path;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static NEXT: AtomicU32 = AtomicU32::new(0);

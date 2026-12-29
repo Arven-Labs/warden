@@ -19,7 +19,7 @@ use warden_bootstrap::node_model::NodeModelRouter;
 use warden_core::model::{ChatStream, Message, ProviderUnavailable, StreamEvent};
 use warden_core::tool::ToolSpec;
 
-use warden_bootstrap::{load_config_from_path, save_config, NodeAccessConfig};
+use warden_bootstrap::{load_config_from_path, update_config, NodeAccessConfig};
 use warden_server_protocol::protocol::{NodeInfoDto, NodeOfferDto};
 use warden_server_protocol::ServerMessage;
 
@@ -235,15 +235,16 @@ pub fn node_infos(registry: &NodeRegistry, pairing: &PairingStore, nodes: &[Node
 /// Writes `id`'s `[[nodes]]` entry, creating it the first time.
 pub fn set_node_access(config_path: &Path, access: NodeAccessConfig) -> anyhow::Result<()> {
     anyhow::ensure!(!access.id.trim().is_empty(), "a node needs its device id");
-    let mut config = load_config_from_path(config_path, false)?;
-    for agent in &access.agents {
-        anyhow::ensure!(config.agents.iter().any(|a| &a.id == agent), "there is no agent '{agent}'");
-    }
-    match config.nodes.iter_mut().find(|n| n.id == access.id) {
-        Some(existing) => *existing = access,
-        None => config.nodes.push(access),
-    }
-    save_config(config_path, &config)
+    update_config(config_path, |config| {
+        for agent in &access.agents {
+            anyhow::ensure!(config.agents.iter().any(|a| &a.id == agent), "there is no agent '{agent}'");
+        }
+        match config.nodes.iter_mut().find(|n| n.id == access.id) {
+            Some(existing) => *existing = access,
+            None => config.nodes.push(access),
+        }
+        Ok(())
+    })
 }
 
 fn node_error(request_id: u64, message: String, auth_rejected: bool) -> ServerMessage {
