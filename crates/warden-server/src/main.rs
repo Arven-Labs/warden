@@ -1142,7 +1142,7 @@ fn run_recovery_command(action: RecoveryAction, config: Option<String>) -> anyho
             let (chosen, secret) = update_config(&config_path, required, |file| {
                 let chosen = match policy.as_deref() {
                     Some(text) => RecoveryPolicy::parse(text)?,
-                    None => file.recovery_policy,
+                    None => RecoveryPolicy::Private,
                 };
                 let secret = set_recovery_policy(file, chosen, new_key);
                 Ok((chosen, secret))
