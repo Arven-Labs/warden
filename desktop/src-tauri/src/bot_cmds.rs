@@ -249,7 +249,7 @@ mod tests {
         });
         is_ready.recv().unwrap();
         let saved = save_bots_in(&path, update(serde_json::json!({ "bots": block(), "telegramToken": "new" }))).unwrap();
-        assert_eq!(saved.telegram_token.set, true);
+        assert!(saved.telegram_token.set);
         let loaded = load_config_from_path(&path, true).unwrap();
         assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
         assert_eq!(loaded.api_keys.telegram_bot_token.as_deref(), Some("new"));

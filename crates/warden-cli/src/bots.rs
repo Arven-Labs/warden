@@ -149,7 +149,7 @@ pub async fn run(command: BotsCommand, config_path: Option<&Path>, out: &mut imp
 
 /// Signs `member` in at the hub with the password they type and keeps the token the hub issues.
 async fn link(config_path: &Path, member: &str, hub: Option<&str>, out: &mut impl std::io::Write, ask_password: AskPassword<'_>) -> anyhow::Result<()> {
-    let mut config = load_config_from_path(config_path, false)?;
+    let config = load_config_from_path(config_path, false)?;
     let member = member.trim().to_ascii_lowercase();
     if !config.users.iter().any(|u| u.id == member) {
         bail!(tr!("bots.no_member", member = member));

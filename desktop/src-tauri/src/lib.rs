@@ -671,10 +671,22 @@ struct SettingsFormPayload {
     prices: Vec<PriceSettingsDto>,
 }
 
+/// The version of the settings files at `path`: `config.toml` and its secrets file (P236), so a change made to a provider key
+/// alone also looks like a conflict to a screen that loaded before it. Missing files have the version of an empty one.
+fn settings_version(path: &std::path::Path) -> anyhow::Result<String> {
+    let secrets_path = warden_bootstrap::secrets::secrets_path(path);
+    let secrets = match std::fs::read(&secrets_path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(err) => return Err(err).with_context(|| format!("failed to read secrets file at {}", secrets_path.display())),
+    };
+    Ok(format!("{}:{}", config_version(path)?, warden_core::memory::content_version(&secrets)))
+}
+
 #[tauri::command]
 fn get_settings() -> Result<SettingsSnapshot, String> {
     let path = default_config_path().ok_or_else(|| "could not determine the OS config directory".to_string())?;
-    let version = config_version(&path).map_err(|e| format!("{e:#}"))?;
+    let version = settings_version(&path).map_err(|e| format!("{e:#}"))?;
     let config = load_config_from_path(&path, false).map_err(|e| format!("{e:#}"))?;
     let grant_ttl_days = warden_bootstrap::grant_ttl_days(&config);
 
@@ -756,7 +768,7 @@ fn save_settings_config(path: &std::path::Path, payload: SettingsFormPayload) ->
     warden_bootstrap::update_config(path, false, |existing| {
         // P78: the hub's web settings write this same file. A form loaded before such a save would
         // otherwise put the old values (keys included) straight back.
-        if config_version(path)? != payload.version {
+        if settings_version(path)? != payload.version {
             anyhow::bail!("the settings changed since this screen loaded them (from the web settings or by hand) — reopen Settings to see them");
         }
         let config = build_settings_config(payload, existing.clone()).map_err(anyhow::Error::msg)?;
@@ -1828,7 +1840,7 @@ mod tests {
         let dir = settings_test_dir("current-version");
         let path = dir.join("config.toml");
         save_config(&path, &FileConfig::default()).unwrap();
-        let version = config_version(&path).unwrap();
+        let version = settings_version(&path).unwrap();
         let saved = save_settings_config(&path, settings_payload(&version, true)).unwrap();
         assert_eq!(saved.enable_shell, Some(true));
         assert_eq!(load_config_from_path(&path, true).unwrap().enable_shell, Some(true));
@@ -1839,15 +1851,18 @@ mod tests {
     fn a_settings_save_whose_file_changed_while_it_waited_is_refused_and_keeps_the_other_change() {
         let dir = settings_test_dir("changed-lock");
         let path = dir.join("config.toml");
-        save_config(&path, &FileConfig::default()).unwrap();
-        let version = config_version(&path).unwrap();
-        let ready = another_writer_changes_settings(&path, |config| config.topup_url = Some("https://example.com/credits".into()));
+        let provider = |key: &str| ProviderConfig { id: "main".into(), kind: Provider::Gemini, api_key: Some(key.into()), base_url: None, model: None, node: None };
+        save_config(&path, &FileConfig { providers: vec![provider("old-key")], ..Default::default() }).unwrap();
+        let version = settings_version(&path).unwrap();
+        let ready = another_writer_changes_settings(&path, |config| {
+            config.providers[0].api_key = Some("new-key".into());
+        });
         ready.recv().unwrap();
         let result = save_settings_config(&path, settings_payload(&version, true));
-        let err = result.expect_err("the version the screen loaded is no longer the file's");
+        let err = result.expect_err("the version the screen loaded is no longer the files'");
         assert!(err.contains("the settings changed since this screen loaded them"), "{err}");
         let loaded = load_config_from_path(&path, true).unwrap();
-        assert_eq!(loaded.topup_url.as_deref(), Some("https://example.com/credits"), "the other writer's change stays");
+        assert_eq!(loaded.providers[0].api_key.as_deref(), Some("new-key"), "the other writer's key stays");
         assert_ne!(loaded.enable_shell, Some(true), "the refused form was not saved");
         std::fs::remove_dir_all(&dir).ok();
     }
