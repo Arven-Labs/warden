@@ -1051,7 +1051,7 @@ fn run_users_command(action: UsersAction, config: Option<String>) -> anyhow::Res
         UsersAction::Remove { id } => {
             let kept = update_config(&config_path, required, |file| {
                 remove_user(file, &id)?;
-                Ok(file.removed_users.iter().any(|u| u.id == id))
+                Ok(false)
             })?;
             let revoked = PairingStore::new(devices_path()?).revoke_user_devices(&id)?;
             if kept {
