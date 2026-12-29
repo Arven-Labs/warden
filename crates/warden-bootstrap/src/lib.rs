@@ -3166,7 +3166,7 @@ oauth = true
         let before_config = std::fs::read(&path).unwrap();
         let secrets = crate::secrets::secrets_path(&path);
         let before_secrets = std::fs::read(&secrets).unwrap();
-        let err = update_config(&path, |config| {
+        let err = update_config::<()>(&path, |config| {
             config.enable_shell = Some(true);
             anyhow::bail!("refused")
         })
