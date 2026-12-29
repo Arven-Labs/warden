@@ -229,8 +229,8 @@ pub async fn open_member_data_at_sign_in(
             // Something is to be saved: read it again and change it with the settings lock held, so another
             // writer's change isn't overwritten by the read from before the wait (P236).
             Some(_) => {
-                let config_lock = ConfigLock::acquire(&config_path)?;
                 let mut config = load_config_from_path(&config_path, false)?;
+                let config_lock = ConfigLock::acquire(&config_path)?;
                 match open_member_key(&mut config, id, password, can_show_code)? {
                     Some((key, code, changed)) => {
                         if changed {
