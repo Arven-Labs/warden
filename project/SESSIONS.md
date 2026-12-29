@@ -6,6 +6,19 @@
 
 ---
 
+### 2026-12-29 (2) — P236, 2ª parte, fatia b, resto: ler e gravar o `config.toml` juntos sob a trava em nodes, webhooks, agente do membro e pareamento de bots (warden#1130)
+
+- **Decisões do dono**: seguida a recomendação de terminar a fatia b restante em sessão individual; sem texto visível novo; o item (5) do P236 continua em aberto.
+- **O que mudou**: `crates/warden-server/src/nodes.rs` (`set_node_access`), `crates/warden-server/src/webhook_admin.rs` (`apply_webhook_change`: Save/SetEnabled/Delete), `crates/warden-server/src/server.rs` (`handle_own_agent`: SaveOwnAgent/DeleteOwnAgent) e `crates/warden-bootstrap/src/bot_pairing.rs` (`approve_as`) passam por `update_config`, que toma a `ConfigLock` antes de ler e grava com a mesma trava. `CreateCredential`/`RevokeCredential` de webhook não gravam config e continuam só lendo.
+- **Rodada vermelha** (`fde7a595`): caíram os 4 testes novos (`nodes::tests::a_node_access_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock`, `webhook_admin::tests::a_webhook_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock` — depois renomeado para `a_webhook_set_enabled_...`, `bot_pairing::tests::approving_keeps_what_another_writer_wrote_while_it_waited_for_the_lock` e `a_member_saving_her_own_agent_keeps_what_another_writer_wrote_while_it_waited_for_the_lock`). `b4ae7834` parou no Clippy por um import de teste (`save_config`), corrigido em `94b5e48c` (**verde**).
+- **Revisões** (`security-auditor` e `adversarial-reviewer`, no diff `94b5e48c`): nada crítico, alto ou médio. Aplicados: docstring de `apply_webhook_change` dizendo que a `ConfigLock` é tomada dentro; testes de webhook para `Save` (rename + troca de auth + token) e `Delete`, além de `SetEnabled`; `DeleteOwnAgent` em teste próprio (`eeca089b`); folga do holder em `people.rs` de 700 ms para 1500 ms. Sugestão 3.3 (mover parse de canal/sender de `approve_as` para antes da trava) não aplicada: mudaria a ordem dos erros ante a validação de membro; ficou como limite. Delta pós-revisão só de teste e docstring (sem releitura exigida).
+- **Mutações** (#1131 a #1136, base `eeca089b`, fechadas): 6 de 6 derrubaram exatamente os testes previstos, pelos nomes: m1 nodes (`a_node_access_change_...`); m2 webhook `SetEnabled`; m3 webhook `Save`; m4 webhook `Delete`; m5 agente do membro (os 2 testes, `a_member_saving_...` e `a_member_deleting_...`); m6 bot pairing (`approving_...`). Os testes de webhook `Save`/`Delete` e de `DeleteOwnAgent`, acrescentados depois da rodada vermelha, não têm rodada vermelha própria: a prova são as mutações m3, m4 e m5.
+- **Ficou**: fatia c do P236 (comandos `warden-server` — inclui `NodesAction::Deny` e `run_webhooks_command` —, assistentes da CLI, desktop) e o item (5); limites novos na linha do P236 (ordem config→tokens/pareamento; `bot_pairing.lock` segurado na espera; validações de canal/sender dentro da trava; escritores de fatia c).
+- **Não verificado**: Windows, macOS, NFS, sistema sem trava; hub real com dois processos; tempo de espera da `ConfigLock` sob carga.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-29 — P236, 2ª parte, fatia b, parte 1: ler e gravar o `config.toml` juntos sob a trava nas ferramentas de agente e em `user_admin`/`task_admin` (warden#1113)
 
 - **Decisões do dono**: seguida a recomendação de fazer a fatia b começando pelas ferramentas de agente, `user_admin` e `task_admin` em sessão individual; o item (5) do P236 (chave já existente entra com o cofre fechado se a gravação da política falhar) ficou em aberto; nenhum texto visível novo (a recusa de trava ocupada é a de `ConfigLock`, do warden#1088).

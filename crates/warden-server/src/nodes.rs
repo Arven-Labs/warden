@@ -19,7 +19,7 @@ use warden_bootstrap::node_model::NodeModelRouter;
 use warden_core::model::{ChatStream, Message, ProviderUnavailable, StreamEvent};
 use warden_core::tool::ToolSpec;
 
-use warden_bootstrap::{load_config_from_path, save_config, NodeAccessConfig};
+use warden_bootstrap::{load_config_from_path, update_config, NodeAccessConfig};
 use warden_server_protocol::protocol::{NodeInfoDto, NodeOfferDto};
 use warden_server_protocol::ServerMessage;
 
@@ -235,15 +235,16 @@ pub fn node_infos(registry: &NodeRegistry, pairing: &PairingStore, nodes: &[Node
 /// Writes `id`'s `[[nodes]]` entry, creating it the first time.
 pub fn set_node_access(config_path: &Path, access: NodeAccessConfig) -> anyhow::Result<()> {
     anyhow::ensure!(!access.id.trim().is_empty(), "a node needs its device id");
-    let mut config = load_config_from_path(config_path, false)?;
-    for agent in &access.agents {
-        anyhow::ensure!(config.agents.iter().any(|a| &a.id == agent), "there is no agent '{agent}'");
-    }
-    match config.nodes.iter_mut().find(|n| n.id == access.id) {
-        Some(existing) => *existing = access,
-        None => config.nodes.push(access),
-    }
-    save_config(config_path, &config)
+    update_config(config_path, |config| {
+        for agent in &access.agents {
+            anyhow::ensure!(config.agents.iter().any(|a| &a.id == agent), "there is no agent '{agent}'");
+        }
+        match config.nodes.iter_mut().find(|n| n.id == access.id) {
+            Some(existing) => *existing = access,
+            None => config.nodes.push(access),
+        }
+        Ok(())
+    })
 }
 
 fn node_error(request_id: u64, message: String, auth_rejected: bool) -> ServerMessage {
@@ -286,5 +287,52 @@ pub async fn handle_set_node_access(
     match set_node_access(&host.config_path(), access).and_then(|()| list(registry, pairing, settings, request_id)) {
         Ok(reply) => reply,
         Err(err) => node_error(request_id, format!("{err:#}"), false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use warden_bootstrap::{load_config_from_path, save_config, save_config_locked, ConfigLock, FileConfig};
+
+    use super::*;
+
+    fn setup(name: &str) -> (PathBuf, PathBuf) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!("warden-nodes-{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        save_config(&path, &FileConfig::default()).unwrap();
+        (dir, path)
+    }
+
+    /// Another writer holds the settings lock for a moment and changes the file before letting go (P236).
+    fn another_writer_changes(path: &Path, change: impl FnOnce(&mut FileConfig) + Send + 'static) -> mpsc::Receiver<()> {
+        let path = path.to_path_buf();
+        let (ready, is_ready) = mpsc::channel();
+        std::thread::spawn(move || {
+            let lock = ConfigLock::acquire(&path).unwrap();
+            ready.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let mut config = load_config_from_path(&path, false).unwrap();
+            change(&mut config);
+            save_config_locked(&lock, &config).unwrap();
+        });
+        is_ready
+    }
+
+    #[test]
+    fn a_node_access_change_keeps_what_another_writer_wrote_while_it_waited_for_the_lock() {
+        let (dir, path) = setup("access");
+        let ready = another_writer_changes(&path, |config| config.enable_shell = Some(true));
+        ready.recv().unwrap();
+        let access = NodeAccessConfig { id: "node-1".into(), enabled: true, agents: Vec::new(), require_approval: false };
+        set_node_access(&path, access).unwrap();
+        let config = load_config_from_path(&path, true).unwrap();
+        assert_eq!(config.enable_shell, Some(true), "the other writer's change stays");
+        assert!(config.nodes.iter().any(|n| n.id == "node-1" && n.enabled));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

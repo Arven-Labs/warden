@@ -727,8 +727,7 @@ async fn handle_own_agent(
     let _serialized = lock.lock().await;
     let path = host.config_path();
     let available: Vec<String> = shared.current().tools().iter().map(|t| t.spec().name).collect();
-    let result = (|| -> anyhow::Result<()> {
-        let mut config = load_config_from_path(&path, false)?;
+    let result = warden_bootstrap::update_config(&path, |config| {
         match message {
             ClientMessage::SaveOwnAgent { original_id, agent, .. } => {
                 let agent = warden_bootstrap::AgentConfig {
@@ -754,13 +753,13 @@ async fn handle_own_agent(
                     can_message_user: true,
                     can_choose_models: true,
                 };
-                warden_bootstrap::users::save_member_agent(&mut config, &member.id, original_id.as_deref(), agent, &available)?;
+                warden_bootstrap::users::save_member_agent(config, &member.id, original_id.as_deref(), agent, &available)?;
             }
-            ClientMessage::DeleteOwnAgent { id, .. } => warden_bootstrap::users::delete_member_agent(&mut config, &member.id, &id)?,
+            ClientMessage::DeleteOwnAgent { id, .. } => warden_bootstrap::users::delete_member_agent(config, &member.id, &id)?,
             _ => {}
         }
-        warden_bootstrap::save_config(&path, &config)
-    })();
+        Ok(())
+    });
     if let Err(err) = result {
         return error(format!("{err:#}"));
     }
