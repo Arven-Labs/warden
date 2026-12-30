@@ -91,7 +91,7 @@ describe("pairing a device with arca on the desktop", () => {
       assert.equal(await page.locator("#arca-pair-typed").count(), 0, "a computed value is never in a field");
 
       run.resolve("done");
-      await page.getByText("Key handed over. The new device still has to check the fingerprint.").waitFor();
+      await page.getByText("Key handed over. The new device still has to check the fingerprint and the head code.").waitFor();
       assert.deepEqual(errors, [], "the page raised no error");
     } finally {
       await context.close();
@@ -112,10 +112,10 @@ describe("pairing a device with arca on the desktop", () => {
           run.resolve("done");
         } else {
           run.resolve("done");
-          await page.getByText("Key handed over. The new device still has to check the fingerprint.").waitFor();
+          await page.getByText("Key handed over. The new device still has to check the fingerprint and the head code.").waitFor();
           await send(opened, fingerprint);
         }
-        await page.getByText("Key handed over. The new device still has to check the fingerprint.").waitFor();
+        await page.getByText("Key handed over. The new device still has to check the fingerprint and the head code.").waitFor();
         await page.getByText("aaaa-bbbb-cccc-dddd").waitFor({ timeout: 3000 });
         assert.deepEqual(errors, [], `the page raised no error (${order})`);
       } finally {
@@ -159,7 +159,7 @@ describe("pairing a device with arca on the desktop", () => {
       assert.equal(await page.locator("#arca-pair-typed").count(), 0, "its own code is not in a field");
 
       await send(opened, { kind: "ask", ask: "fingerprintShownByTheOldDevice" });
-      const field = page.getByLabel("Fingerprint the old device shows");
+      const field = page.getByLabel("Fingerprint and head code the old device shows (or none)");
       await field.waitFor();
       assert.equal(await field.inputValue(), "");
       assert.equal(await page.getByText("7f3a-91c2-0b4d-e8a5").count(), 0, "the question replaces what was shown");

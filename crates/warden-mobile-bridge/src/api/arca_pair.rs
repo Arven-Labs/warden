@@ -389,9 +389,10 @@ pub(crate) fn failure_of(error: FlowError) -> ArcaPairFailure {
         FlowError::NoOffers => K::NoOffers,
         // P215: its own kind comes with the screens that can create an anchor (PR 2).
         FlowError::NoKey(_) => K::NoKey,
-        // P215: its own kind comes with the screens that can create an anchor (PR 2).
-        FlowError::Anchor(_) | FlowError::HistoryIncomplete(_) => K::NoKey,
-        FlowError::Pairing(PairingError::HeadMismatch | PairingError::NoneWithHistory) => K::Hub,
+        FlowError::Anchor(_) => K::AnchorPending,
+        FlowError::HistoryIncomplete(_) => K::HistoryIncomplete,
+        FlowError::Pairing(PairingError::HeadMismatch) => K::HeadMismatch,
+        FlowError::Pairing(PairingError::NoneWithHistory) => K::NoneWithHistory,
         // `Cancelled` is told apart before this is called; a network or hub answer that is not documented is `Hub`.
         FlowError::Pairing(PairingError::Hub(_)) | FlowError::Cancelled => K::Hub,
     };
@@ -660,7 +661,7 @@ mod tests {
         hub.grant(key);
         assert_eq!(arca_pair_next_event().unwrap(), ArcaPairEvent::AskFingerprint);
         assert!(!engine.is_initialized(), "nothing is stored before the person types");
-        arca_pair_answer(key_fingerprint(&key).to_uppercase().replace('-', " ")).unwrap();
+        arca_pair_answer(format!("{} none", key_fingerprint(&key)).to_uppercase().replace('-', " ")).unwrap();
 
         assert_eq!(arca_pair_next_event().unwrap(), ArcaPairEvent::Done);
         assert!(engine.is_initialized());
@@ -869,7 +870,7 @@ mod tests {
         assert_eq!(arca_pair_next_event().unwrap(), ArcaPairEvent::AskOfferCode);
         arca_pair_answer(chosen.offer.code().to_uppercase().replace('-', " ")).unwrap();
 
-        assert_eq!(arca_pair_next_event().unwrap(), ArcaPairEvent::ShowFingerprint(key_fingerprint(&key)));
+        assert_eq!(arca_pair_next_event().unwrap(), ArcaPairEvent::ShowFingerprint(format!("{} none", key_fingerprint(&key))));
         assert_eq!(arca_pair_next_event().unwrap(), ArcaPairEvent::Done);
         let grants = hub.grants();
         assert_eq!(grants.len(), 1);

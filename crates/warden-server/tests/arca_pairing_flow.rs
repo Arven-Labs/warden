@@ -149,7 +149,7 @@ async fn the_key_moves_when_the_person_types_both_codes_right() {
     let b_task = tokio::spawn({
         let b_engine = b_engine.clone();
         async move {
-            let mut script = Script { typed: Some(key_fingerprint(&key).to_uppercase().replace('-', " ")), ..Script::default() };
+            let mut script = Script { typed: Some(format!("{} none", key_fingerprint(&key)).to_uppercase().replace('-', " ")), ..Script::default() };
             let result = run_offer(&b, "dev-b", &b_engine, &mut script, POLL, WAIT).await;
             (result, script)
         }
@@ -161,7 +161,7 @@ async fn the_key_moves_when_the_person_types_both_codes_right() {
     run_grant(&a, &a_engine, &mut a_script).await.unwrap();
 
     assert_eq!(a_script.asked, vec![Ask::CodeShownByTheNewDevice]);
-    assert_eq!(a_script.shown, vec![Shown::KeyFingerprint(key_fingerprint(&key))], "A shows the key's fingerprint and nothing else");
+    assert_eq!(a_script.shown, vec![Shown::KeyFingerprint(format!("{} none", key_fingerprint(&key)))], "A shows the fingerprint and none when it has no accepted version");
 
     let (b_result, b_script) = b_task.await.unwrap();
     b_result.unwrap();
@@ -416,11 +416,11 @@ async fn a_window_moves_the_key_when_the_person_types_both_codes_right() {
     reply(&a_side, PairReply::Picked(0));
     assert_eq!(next_event(&mut a_side).await, PairEvent::Ask(Ask::CodeShownByTheNewDevice));
     reply(&a_side, PairReply::Typed(code));
-    assert_eq!(next_event(&mut a_side).await, PairEvent::Show(Shown::KeyFingerprint(key_fingerprint(&key))));
+    assert_eq!(next_event(&mut a_side).await, PairEvent::Show(Shown::KeyFingerprint(format!("{} none", key_fingerprint(&key)))));
     a_task.await.unwrap().unwrap();
 
     assert_eq!(next_event(&mut b_side).await, PairEvent::Ask(Ask::FingerprintShownByTheOldDevice));
-    reply(&b_side, PairReply::Typed(key_fingerprint(&key)));
+    reply(&b_side, PairReply::Typed(format!("{} none", key_fingerprint(&key))));
     b_task.await.unwrap().unwrap();
     assert_eq!(b_engine.export_vault_key().unwrap(), key);
 }
@@ -536,7 +536,7 @@ async fn text_sent_while_b_waits_never_answers_the_fingerprint_question() {
     let code = b_shows_its_code(&mut b_side).await;
 
     // The person types on B before any question was asked; with the right fingerprint, even: it must still not count.
-    reply(&b_side, PairReply::Typed(key_fingerprint(&key)));
+    reply(&b_side, PairReply::Typed(format!("{} none", key_fingerprint(&key))));
     tokio::time::sleep(POLL * 3).await;
     let a_task = tokio::spawn(async move { run_grant(&a, &a_engine, &mut a_prompts).await });
     next_event(&mut a_side).await;

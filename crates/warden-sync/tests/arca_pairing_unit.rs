@@ -127,6 +127,22 @@ fn adopting_a_key_on_a_device_that_has_one_fails_and_leaves_it() {
 }
 
 #[test]
+fn adopting_a_key_clears_a_leftover_anchor_and_a_refused_adoption_keeps_it() {
+    use warden_sync::arca_mode::anchor_path_for;
+    let base = unique_dir("adopt-anchor");
+    let device = engine(&base);
+    let anchor = anchor_path_for(&base.join("sync_manifest.json"));
+    std::fs::write(&anchor, b"left over").unwrap();
+
+    device.adopt_vault_key([7u8; 32], 0).unwrap();
+    assert!(!anchor.exists(), "no anchor of an earlier pairing survives a new key without one");
+
+    std::fs::write(&anchor, b"left over").unwrap();
+    assert!(device.adopt_vault_key([9u8; 32], 0).is_err());
+    assert!(anchor.exists(), "a refused adoption does not touch the anchor");
+}
+
+#[test]
 fn exporting_gives_the_key_of_init_fresh_and_fails_when_there_is_none() {
     let base = unique_dir("export");
     let device = engine(&base);

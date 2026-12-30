@@ -532,6 +532,7 @@ fn set_slot(runner: &SyncRunner, slot: &RotationSlot, key: Option<PendingRotatio
 /// show once. Writes nothing to the vault.
 pub fn rotation_begin(engine: &SyncEngine, runner: &SyncRunner, slot: &RotationSlot) -> Result<RotationStart, String> {
     require_arca_mode(engine)?;
+    engine.arca_rotation_pairing_check().map_err(|failure| failure.error.to_string())?;
     let pending = PendingRotation::generate().map_err(|e| format!("{e:#}"))?;
     let phrase = pending.phrase().map_err(|e| e.to_string())?;
     let start = RotationStart { phrase: phrase.words().map(str::to_string).collect(), positions: pending.positions() };
@@ -544,6 +545,7 @@ pub fn rotation_begin(engine: &SyncEngine, runner: &SyncRunner, slot: &RotationS
 /// was waiting keeps waiting; an empty slot stays empty).
 pub fn rotation_resume(engine: &SyncEngine, runner: &SyncRunner, slot: &RotationSlot, phrase: &str) -> Result<(), String> {
     require_arca_mode(engine)?;
+    engine.arca_rotation_pairing_check().map_err(|failure| failure.error.to_string())?;
     let pending = PendingRotation::from_phrase(phrase).map_err(|e| e.to_string())?;
     set_slot(runner, slot, Some(pending));
     Ok(())

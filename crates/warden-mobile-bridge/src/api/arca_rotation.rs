@@ -134,6 +134,7 @@ fn require_arca_mode(engine: &SyncEngine) -> Result<(), ArcaRotationFailure> {
 #[flutter_rust_bridge::frb(ignore)]
 pub(crate) fn begin_with(engine: &SyncEngine, slot: &RotationSlot) -> Result<RotationStartDto, ArcaRotationFailure> {
     require_arca_mode(engine)?;
+    engine.arca_rotation_pairing_check().map_err(from_failure)?;
     let pending = PendingRotation::generate().map_err(|e| failure(ArcaRotationErrorKind::Other, format!("{e:#}")))?;
     let phrase = pending.phrase().map_err(from_error)?;
     let start = RotationStartDto {
@@ -149,6 +150,7 @@ pub(crate) fn begin_with(engine: &SyncEngine, slot: &RotationSlot) -> Result<Rot
 #[flutter_rust_bridge::frb(ignore)]
 pub(crate) fn resume_with(engine: &SyncEngine, slot: &RotationSlot, phrase: &str) -> Result<(), ArcaRotationFailure> {
     require_arca_mode(engine)?;
+    engine.arca_rotation_pairing_check().map_err(from_failure)?;
     let pending = PendingRotation::from_phrase(phrase).map_err(from_error)?;
     *slot.lock().unwrap() = Some(pending);
     Ok(())

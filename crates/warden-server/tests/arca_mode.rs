@@ -5224,7 +5224,7 @@ async fn a_device_whose_own_history_is_not_whole_does_not_grant() {
 
     assert!(matches!(result, Err(FlowError::HistoryIncomplete(_))), "{result:?}");
     assert!(script.shown.is_empty(), "no fingerprint or head code is shown when it cannot give the version");
-    assert!(list_offers(&g.a_access).await.unwrap().iter().any(|o| o.device_id == "new-device"), "no grant was sent: the offer is still waiting");
+    assert!(list_offers(&g.a_access).await.unwrap().iter().any(|o| o.device_id == offer.device_id), "no grant was sent: the offer is still waiting");
 }
 
 #[tokio::test]
@@ -5238,6 +5238,7 @@ async fn a_pairing_from_an_anchored_device_writes_the_head_code_as_the_new_devic
     };
     let key = g.a.engine.export_vault_key().unwrap();
     let typed = format!("{} {}", key_fingerprint(&key), head_code(&g.anchor));
+    std::fs::write(anchor_path_for(&c.manifest), b"left over").unwrap();
     let mut b_script = Script { typed: Some(typed.clone()), ..Script::default() };
     let b_future = run_offer(&c_access, "dev-c", &c.engine, &mut b_script, POLL, WAIT);
     let a_future = async {

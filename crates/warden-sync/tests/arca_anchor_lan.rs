@@ -6,7 +6,7 @@
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
-use warden_sync::arca_mode::{anchor_path_for, AnchorError};
+use warden_sync::arca_mode::{anchor_path_for, mode_path_for, save_mode, AnchorError, ArcaMode};
 use warden_sync::SyncEngine;
 
 fn device(name: &str) -> (SyncEngine, PathBuf) {
@@ -41,7 +41,7 @@ async fn a_leftover_anchor_is_dropped_with_a_new_key_and_a_pending_one_stops_the
         _ => wrong.push("a device with a pending anchor hosted a LAN pairing"),
     }
 
-    let (host_device, _) = device("host");
+    let (host_device, host_anchor) = device("host");
     host_device.init_fresh().unwrap();
     let (joiner, joiner_anchor) = device("joiner");
     std::fs::write(&joiner_anchor, b"left over").unwrap();
@@ -52,6 +52,20 @@ async fn a_leftover_anchor_is_dropped_with_a_new_key_and_a_pending_one_stops_the
     host_task.await.unwrap().unwrap();
     if joiner_anchor.exists() {
         wrong.push("the LAN pairing kept a leftover anchor");
+    }
+
+    let mode = ArcaMode { version: 1, enabled_at_ms: 1, hub_id: None, secret_accepted: false };
+    save_mode(&mode_path_for(&host_anchor.with_file_name("sync_manifest.json")), &mode).unwrap();
+    match host_device.pairing_host().await {
+        Err(error) if format!("{error:#}").contains("arca mode") => {}
+        _ => wrong.push("a host in arca mode started a LAN pairing"),
+    }
+    let (mode_joiner, mode_joiner_anchor) = device("mode-joiner");
+    let manifest = mode_joiner_anchor.with_file_name("sync_manifest.json");
+    save_mode(&mode_path_for(&manifest), &mode).unwrap();
+    match mode_joiner.pairing_join_with_hosts("ANY-CODE", vec![Ipv4Addr::LOCALHOST]).await {
+        Err(error) if format!("{error:#}").contains("arca mode") => {}
+        _ => wrong.push("a device in arca mode joined over the LAN"),
     }
 
     assert!(wrong.is_empty(), "{wrong:#?}");

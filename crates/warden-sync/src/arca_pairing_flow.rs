@@ -8,7 +8,8 @@
 
 use std::time::Duration;
 
-use crate::arca_pairing::{grant, key_fingerprint, list_offers, HubAccess, Offer, PairingError, PendingOffer};use crate::SyncEngine;
+use crate::arca_pairing::{grant, head_code, key_fingerprint, list_offers, HubAccess, Offer, PairingError, PendingOffer};
+use crate::SyncEngine;
 
 /// How many looks at the hub may fail one after the other before B gives up (the third ends the wait).
 const MAX_FAILURES_IN_A_ROW: u32 = 3;
@@ -98,6 +99,9 @@ impl From<PairingError> for FlowError {
 pub async fn run_grant<P: PairingPrompts>(access: &HubAccess, engine: &SyncEngine, prompts: &mut P) -> Result<(), FlowError> {
     let vault_key = engine.export_vault_key().map_err(|e| FlowError::NoKey(e.to_string()))?;
     engine.ensure_no_pending_anchor().map_err(FlowError::Anchor)?;
+    // P215: the version this device accepted, for the new device to anchor on. Refused before asking anything when this device's
+    // own history is not whole: the new device's first cycle would fail asking the person to sync this device, which would not help.
+    let head = engine.arca_pairing_head().await.map_err(|e| FlowError::HistoryIncomplete(format!("{e:#}")))?;
     let offers = list_offers(access).await?;
     if offers.is_empty() {
         return Err(FlowError::NoOffers);
@@ -105,7 +109,12 @@ pub async fn run_grant<P: PairingPrompts>(access: &HubAccess, engine: &SyncEngin
     let chosen = prompts.choose_offer(&offers).await.and_then(|index| offers.get(index)).ok_or(FlowError::Cancelled)?;
     let typed = prompts.ask(Ask::CodeShownByTheNewDevice).await.ok_or(FlowError::Cancelled)?;
     grant(access, chosen, &typed, &vault_key).await?;
-    prompts.show(Shown::KeyFingerprint(key_fingerprint(&vault_key)));
+    let fingerprint = key_fingerprint(&vault_key);
+    let shown = match head {
+        Some(id) => format!("{fingerprint} {}", head_code(&id)),
+        None => format!("{fingerprint} none"),
+    };
+    prompts.show(Shown::KeyFingerprint(shown));
     Ok(())
 }
 

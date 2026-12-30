@@ -14,20 +14,114 @@
 //! environment: the device token would go with them. What comes back is read up to a cap, so a hub cannot make a device hold
 //! more than it documents.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use arca_core::crypto::VaultKey;
+use arca_core::crypto::{EpochKeys, VaultKey};
 use arca_core::discover::{discover_epoch, DiscoverError};
-use arca_core::manifest::Class;
+use arca_core::disk::DiskStore;
+use arca_core::manifest::{Class, Manifest};
+use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::recovery::PhraseError;
-use arca_core::store::BlobStore;
+use arca_core::state::DeviceState;
+use arca_core::store::{verified_get, BlobStore, StoreError};
 use reqwest::{Client, Method, StatusCode, Url};
 use warden_truthid::crypto::{canonical_public_key, ecies_decrypt, ecies_encrypt, generate_ecies_keypair, EciesKeyPair};
 
+use crate::arca_mode::{load_mode, mode_path_for, state_path_for, store_path_for};
+use crate::lock::SyncLock;
 use crate::SyncEngine;
 
 pub use warden_truthid::crypto::{key_fingerprint, verification_code};
+
+/// Hex digits of the manifest hash the head code carries (128 bits), and of the fingerprint (`key_fingerprint`, 64 bits).
+pub(crate) const HEAD_CODE_HEX: usize = 32;
+pub(crate) const FINGERPRINT_HEX: usize = 16;
+
+/// The head code of a manifest: the first 32 hex digits of its hash, in groups of four (`0123-4567-...`).
+pub fn head_code(id: &ObjectId) -> String {
+    let hex: String = id.hash.iter().take(HEAD_CODE_HEX / 2).map(|byte| format!("{byte:02x}")).collect();
+    hex.as_bytes().chunks(4).map(|group| std::str::from_utf8(group).unwrap_or_default()).collect::<Vec<_>>().join("-")
+}
+
+/// What can be reached from one manifest in the store (P215).
+pub(crate) struct History {
+    pub(crate) reached: HashSet<[u8; 32]>,
+    /// Named, and not in the store.
+    pub(crate) absent: Vec<[u8; 32]>,
+    /// Some manifest is in the store and does not open: what is under it cannot be told.
+    pub(crate) unopened: bool,
+}
+
+/// Walks every parent from `from`. Unlike `missing_parents`, a manifest that is there and does not open is not skipped: it counts
+/// against the history, or a damaged one would pass for a whole one.
+pub(crate) async fn history_of(store: &DiskStore, keys: &EpochKeys, from: [u8; 32]) -> Result<History, StoreError> {
+    let mut history = History { reached: HashSet::new(), absent: Vec::new(), unopened: false };
+    let mut next = vec![from];
+    while let Some(hash) = next.pop() {
+        if !history.reached.insert(hash) {
+            continue;
+        }
+        let bytes = match verified_get(store, &ObjectId { kind: ObjectKind::Manifest, hash }).await {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => {
+                history.absent.push(hash);
+                continue;
+            }
+            Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => {
+                history.unopened = true;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        match Manifest::open(keys, &bytes) {
+            Ok(manifest) => next.extend(manifest.base_version.iter().chain(&manifest.merged_from).map(|parent| parent.0)),
+            Err(_) => history.unopened = true,
+        }
+    }
+    Ok(history)
+}
+
+impl SyncEngine {
+    /// P215: the version this device accepted under its current key, for the new device to check at the pairing. `None` when there
+    /// is no accepted version of this key to show (the mode is off, no cycle accepted one yet, or the record is of an earlier key).
+    /// Refuses when the record or the local history cannot be read as a whole: showing no head then would silently drop the check,
+    /// and showing a head whose parents are missing sends the new device to a cycle it can only fail.
+    pub async fn arca_pairing_head(&self) -> anyhow::Result<Option<ObjectId>> {
+        let _one_sync_at_a_time = SyncLock::acquire(&crate::lock::lock_path_for(&self.manifest_path)).await?;
+        let Some(_mode) = load_mode(&mode_path_for(&self.manifest_path))? else { return Ok(None) };
+        let secrets = self.load_secrets()?;
+        let state = match DeviceState::load(&state_path_for(&self.manifest_path)) {
+            Ok(Some(state)) => state,
+            Ok(None) => return Ok(None),
+            Err(arca_core::engine::EngineError::CorruptState) => anyhow::bail!("the accepted version record is damaged"),
+            Err(error) => return Err(anyhow::Error::from(error).context("reading the accepted version record")),
+        };
+        if state.key_epoch < secrets.key_epoch {
+            return Ok(None);
+        }
+        if state.key_epoch > secrets.key_epoch {
+            anyhow::bail!("the accepted version record is of a later key epoch than this device's key");
+        }
+        let store_path = store_path_for(&self.manifest_path);
+        if !store_path.exists() {
+            anyhow::bail!("the local vault history is missing (there is no local store)");
+        }
+        let store = DiskStore::open(store_path)?;
+        let keys = EpochKeys::derive(&VaultKey::from_bytes(secrets.vault_key), secrets.key_epoch);
+        let history = history_of(&store, &keys, state.last_accepted.0).await.map_err(|error| anyhow::anyhow!("reading the local vault history: {error}"))?;
+        if !history.absent.is_empty() || history.unopened {
+            let missing = history.absent.len();
+            anyhow::bail!(
+                "the local vault history is not whole ({} version(s) missing{})",
+                missing,
+                if history.unopened { ", and at least one cannot be opened" } else { "" }
+            );
+        }
+        Ok(Some(ObjectId { kind: ObjectKind::Manifest, hash: state.last_accepted.0 }))
+    }
+}
 
 /// The most a grant can be (ECIES of 32 bytes is 93) and a little more; anything bigger is not what the hub documents.
 const MAX_GRANT_BYTES: usize = 8 * 1024;
@@ -78,7 +172,7 @@ impl std::fmt::Display for PairingError {
             PairingError::NoOffer => write!(f, "that device has no offer waiting (it expired, or was used)"),
             PairingError::CodeMismatch => write!(f, "that is not the code of this offer"),
             PairingError::FingerprintMismatch => write!(f, "that is not the fingerprint of the key that arrived; nothing was stored"),
-            PairingError::HeadMismatch => write!(f, "that is not the head code of a version of this vault on the hub; nothing was stored"),
+            PairingError::HeadMismatch => write!(f, "that is not the head code of a version of this vault on the hub; nothing was stored. Check the text on the old device, and whether it has synced; if both are right, do not trust this hub"),
             PairingError::NoneWithHistory => write!(f, "the old device showed none, but the hub already holds versions of this vault: sync the old device first, then pair again"),
             PairingError::Adopt(why) => write!(f, "could not store the key on this device: {why}"),
             PairingError::Hub(why) => write!(f, "the hub call failed: {why}"),
@@ -423,23 +517,37 @@ pub struct Received {
 }
 
 impl Received {
-    /// Adopts the key on `engine` if `typed_fingerprint` (what the person typed after reading it on A) is this key's
-    /// `key_fingerprint`; otherwise `FingerprintMismatch` and nothing is written.
+    /// Adopts the key on `engine` if the person typed what A showed: this key's `key_fingerprint` followed by the head code of the
+    /// version A accepted, or `none`. A wrong fingerprint is `FingerprintMismatch`; a missing or wrong head code is `HeadMismatch`;
+    /// `none` while the hub already holds versions of this vault is `NoneWithHistory`. In all of them nothing is written.
     ///
     /// The key epoch is found, not assumed (warden ADR 0002): the highest epoch in which a manifest of `store` opens with
     /// the key. A store with no manifest is a vault that never wrote one, so epoch 0. A key that opens none of the manifests
     /// is refused (`Adopt`), and a store that cannot be read is `Hub`; in both cases nothing is written.
-    pub async fn confirm<S: arca_core::store::BlobStore>(self, typed_fingerprint: &str, store: &S, engine: &SyncEngine) -> Result<(), PairingError> {
-        if normalized(typed_fingerprint) != normalized(&key_fingerprint(&self.key)) {
+    ///
+    /// With a head code, the named manifest has to be the only one the hub holds with that hash prefix and has to open with the
+    /// key at that epoch; it becomes `arca_anchor.json` (P215) before the key is saved. `none` removes any leftover anchor.
+    pub async fn confirm<S: arca_core::store::BlobStore>(self, typed: &str, store: &S, engine: &SyncEngine) -> Result<(), PairingError> {
+        let all = normalized(typed);
+        // Counted in characters, not bytes: the person may have typed anything, and a byte index could fall inside a character.
+        let split = all.char_indices().nth(FINGERPRINT_HEX).map_or(all.len(), |(at, _)| at);
+        let (typed_fingerprint, typed_head) = all.split_at(split);
+        if typed_fingerprint != normalized(&key_fingerprint(&self.key)) {
             return Err(PairingError::FingerprintMismatch);
         }
-        let epoch = match discover_epoch(store, &VaultKey::from_bytes(self.key)).await {
-            Ok(found) => found.epoch,
-            Err(DiscoverError::Empty) => 0,
+        let key = VaultKey::from_bytes(self.key);
+        let (epoch, empty) = match discover_epoch(store, &key).await {
+            Ok(found) => (found.epoch, false),
+            Err(DiscoverError::Empty) => (0, true),
             Err(DiscoverError::NoneOpens) => return Err(PairingError::Adopt("this key opens none of the vault's manifests".into())),
             Err(DiscoverError::Store(e)) => return Err(PairingError::Hub(e.to_string())),
         };
-        engine.adopt_vault_key(self.key, epoch).map_err(|e| PairingError::Adopt(e.to_string()))
+        let anchor = match typed_head {
+            "none" if empty => None,
+            "none" => return Err(PairingError::NoneWithHistory),
+            head => Some(find_head(store, &key, epoch, head).await?),
+        };
+        engine.adopt_vault_key_anchored(self.key, epoch, anchor).map_err(|e| PairingError::Adopt(e.to_string()))
     }
 
     /// The key, if `typed_fingerprint` is its `key_fingerprint` (same check as `confirm`, same normalization); otherwise
@@ -456,6 +564,29 @@ impl Received {
     pub(crate) fn from_key_for_test(key: [u8; 32]) -> Self {
         Self { key }
     }
+}
+
+/// The manifest of `store` whose head code the person typed (already normalized): exactly one, and it has to open with `key` at
+/// `epoch`. Anything else is `HeadMismatch`; a store failure is `Hub`.
+async fn find_head<S: BlobStore>(store: &S, key: &VaultKey, epoch: u32, typed_head: &str) -> Result<ObjectId, PairingError> {
+    if typed_head.chars().count() != HEAD_CODE_HEX {
+        return Err(PairingError::HeadMismatch);
+    }
+    let ids = store.list(ObjectKind::Manifest).await.map_err(|e| PairingError::Hub(e.to_string()))?;
+    let mut matching = ids.into_iter().filter(|id| normalized(&head_code(id)) == typed_head);
+    let id = match (matching.next(), matching.next()) {
+        (Some(id), None) => id,
+        _ => return Err(PairingError::HeadMismatch),
+    };
+    let bytes = match verified_get(store, &id).await {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) | Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => return Err(PairingError::HeadMismatch),
+        Err(error) => return Err(PairingError::Hub(error.to_string())),
+    };
+    if Manifest::open(&EpochKeys::derive(key, epoch), &bytes).is_err() {
+        return Err(PairingError::HeadMismatch);
+    }
+    Ok(id)
 }
 
 impl std::fmt::Debug for Received {

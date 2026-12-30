@@ -2021,7 +2021,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaPairGrantIntro =>
-      'Entrega a chave do cofre deste dispositivo a um dispositivo novo que a está esperando. Escolha o dispositivo novo, digite o código que ele mostra e depois digite no dispositivo novo a impressão digital mostrada aqui.';
+      'Entrega a chave do cofre deste dispositivo a um dispositivo novo que a está esperando. Escolha o dispositivo novo, digite o código que ele mostra e depois digite no dispositivo novo a impressão digital e o código do head mostrados aqui (ou \'none\' quando ele mostrar none).';
 
   @override
   String get arcaPairChooseOffer =>
@@ -2036,7 +2036,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaPairGranted =>
-      'Chave enviada. Agora digite esta impressão digital no dispositivo novo:';
+      'Chave enviada. Agora digite esta impressão digital e este código do head no dispositivo novo (ou \'none\' quando ele mostrar none):';
 
   @override
   String get arcaPairErrNoOffers =>
@@ -2056,7 +2056,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaPairIntro =>
-      'Dá a este dispositivo a chave do cofre de outro dispositivo que já a tem. Você lê um código aqui e o digita no outro dispositivo; depois digita aqui a impressão digital que ele mostrar.';
+      'Dá a este dispositivo a chave do cofre de outro dispositivo que já a tem. Você lê um código aqui e o digita no outro dispositivo; depois digita aqui a impressão digital e o código do head que ele mostrar (ou \'none\' quando ele mostrar none).';
 
   @override
   String get arcaPairStart => 'Iniciar pareamento';
@@ -2073,10 +2073,10 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaPairAskFingerprint =>
-      'Agora digite a impressão digital que o outro dispositivo mostra. Não copie e cole: digitar é o que protege você de um hub que troque a chave.';
+      'Agora digite a impressão digital e o código do head que o outro dispositivo mostra (ou \'none\' quando ele mostrar none). Não copie e cole: digitar os dois é o que protege você de um hub que troque a chave ou mostre um cofre antigo.';
 
   @override
-  String get arcaPairFingerprintLabel => 'Impressão digital';
+  String get arcaPairFingerprintLabel => 'Impressão digital e código do head';
 
   @override
   String get arcaPairConfirm => 'Confirmar';
@@ -2222,6 +2222,22 @@ class AppLocalizationsPt extends AppLocalizations {
   String get arcaPairErrKeyOpensNothing =>
       'Esta chave não abre o cofre que o hub mostra. Nada foi alterado neste dispositivo. Confira o outro dispositivo e não confie neste hub até conferir.';
 
+
+  @override
+  String get arcaPairErrAnchorPending =>
+      'Este dispositivo ainda não conferiu a versão do pareamento dele. Sincronize este dispositivo primeiro (Modo arca, Sincronizar agora) e depois entregue a chave.';
+
+  @override
+  String get arcaPairErrHistoryIncomplete =>
+      'O histórico do cofre deste dispositivo não está inteiro, então ele não pode mostrar a versão a conferir. Sincronize este dispositivo com o hub primeiro; se continuar acontecendo, não entregue a chave por este dispositivo.';
+
+  @override
+  String get arcaPairErrHeadMismatch =>
+      'O código do head não bate com nenhuma versão deste cofre que o hub guarda. Nada foi guardado. Confira o texto no outro dispositivo e se ele já sincronizou; se os dois estiverem certos, não confie neste hub.';
+
+  @override
+  String get arcaPairErrNoneWithHistory =>
+      'O outro dispositivo mostrou none, mas o hub já guarda versões deste cofre. Sincronize o outro dispositivo primeiro e pareie este de novo.';
   @override
   String get arcaSwapErrNoOffers =>
       'Nenhum dispositivo está esperando uma chave. Comece a troca primeiro no dispositivo que vai trocar a chave e tente de novo.';
@@ -2474,7 +2490,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaRotationCauseSyncFirst =>
-      'As cópias do cofre ainda não concordam, ou há uma atualização interrompida esperando. Sincronize primeiro e tente de novo.';
+      'As cópias do cofre ainda não concordam, há uma atualização interrompida esperando, ou este dispositivo ainda não conferiu a versão do pareamento. Sincronize primeiro e tente de novo.';
 
   @override
   String get arcaRotationCauseStorageChanged =>
