@@ -391,7 +391,7 @@ pub(crate) fn failure_of(error: FlowError) -> ArcaPairFailure {
         FlowError::NoOffers => K::NoOffers,
         // P215: its own kind comes with the screens that can create an anchor (PR 2).
         FlowError::NoKey(_) => K::NoKey,
-        FlowError::Anchor(_) => K::AnchorPending,
+        FlowError::Anchor(_) => K::NoKey,
         FlowError::HistoryIncomplete(_) => K::HistoryIncomplete,
         FlowError::Pairing(PairingError::HeadMismatch) => K::HeadMismatch,
         FlowError::Pairing(PairingError::NoneWithHistory) => K::NoneWithHistory,
