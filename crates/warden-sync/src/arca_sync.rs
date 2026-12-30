@@ -1326,9 +1326,6 @@ impl SyncEngine {
     /// permission is for this one cycle (nothing is saved).
     pub async fn arca_sync_allowing_empty(&self, hub: &HubStore, now_ms: u64, allow_empty: &[Class]) -> anyhow::Result<ArcaSyncReport> {
         let _one_sync_at_a_time = self.sync_lock().await?;
-        if crate::arca_mode::repair_mark_exists(&self.manifest_path) {
-            return Err(AnchorError::BrokenRecord.into());
-        }
         let Some(mode) = load_mode(&mode_path_for(&self.manifest_path))? else {
             anyhow::bail!("this vault is not in arca mode: turn it on first");
         };
