@@ -434,7 +434,6 @@ impl SyncEngine {
         }
         // Step 6: only now the mode switch and folder pointer leave (the owner turns the mode on again, getting a fresh snapshot).
         remove_derived_path(&arca_mode::folder_path_for(&self.manifest_path))?;
-        remove_derived_path(&arca_mode::mode_path_for(&self.manifest_path))?;
         Ok(())
     }
 
