@@ -6,6 +6,18 @@
 
 ---
 
+### 2026-12-30 (6) — P159/P233(b): retry curto quando o opencode está `Text file busy` (warden#1226, este PR)
+
+- **Decisões do dono**: P159/P233(b) escolhido na abertura como próxima tarefa segura e valiosa (sessão individual, fluxo normal); sem decisão nova de produto.
+- **Plano**: `/tmp/opencode/warden-p159/plano.md`.
+- **O que mudou**: `crates/warden-core/src/code_engine/process.rs`: `spawn_with_retry` repete `command.spawn()` até 20 tentativas com 25 ms (~475 ms) **só** em `io::ErrorKind::ExecutableFileBusy`, usado no `start()` e no `version()` (este passou a montar o `Command` com `stdout`/`stderr` piped + `wait_with_output`, mesmo comportamento do `output()` anterior); comentário com o orçamento; testes `a_binary_still_open_for_writing_starts_once_the_writer_is_gone`, `a_version_call_waits_for_a_busy_binary_like_the_start_does` e helper `hold_binary_open` (descritor aberto em outra thread, sincronizada por `mpsc`, fechado após 200 ms).
+- **Provas**: vermelha `a08bc320` (run 52832770452): `a_binary_still_open_for_writing_starts_once_the_writer_is_gone` caiu com `couldn't run the opencode: Text file busy (os error 26)` (602 passaram, 1 falhou, 1 ignorado); o teste de `version()` nasceu depois da vermelha, sem rodada vermelha própria (prova na mutação m04). Verdes: `6ab8ad19` (runs 52835752516/52835752590/52835752710) e head `f7b456a0` (runs 52841558472 `CI`, 52841558431 `CI Private Files`, 52841558510 `Web E2E`). Mutações (`mut/p159-m01` a `m04`, PRs #1227–#1230, fechadas, base `f7b456a0`, previsão `/tmp/opencode/warden-p159/mut/previsao.txt`): 4 de 4 caíram nos testes previstos, pelos nomes — m01 (`SPAWN_ATTEMPTS=1`, run 52843952966) e m02 (`SPAWN_RETRY=0 ms`, run 52843971227) derrubaram os dois testes novos; m03 (`start()` sem retry, run 52843990810) só `a_binary_still_open...`; m04 (`version()` sem retry, run 52844010976) só `a_version_call_waits...`.
+- **Revisões**: `adversarial-reviewer` leu `1414bc63..6ab8ad19` (relatório literal em `/tmp/opencode/warden-p159/relatorio-adversarial-reviewer.md`): sem crítico; 1 importante (registro/título/corpo ainda do vermelho — corrigido neste commit) e sugestões (sincronizar a thread do teste com `mpsc`, incluir `version()` no retry ou registrar resíduo, orçamento no comentário) aplicadas em `e342a6af`; delta `6ab8ad19..e342a6af` relido (`.../relatorio-adversarial-reviewer-delta.md`): sem crítico nem importante novo, apontou docstring impreciso corrigido em `f7b456a0` (só comentário/teste).
+- **Limites e não verificado**: mutação que afrouxa a condição para retry de qualquer erro sobrevive (só acrescenta latência máxima a outros erros; `NotFound` sem teste de tempo); o retry roda sob `servers.lock()` (até ~475 ms a mais, antes já podia ser até 30 s); teste depende de não haver preempção >200 ms entre o `recv` e a 1ª tentativa (senão passa sem exercitar o retry, improvável); `version()` sem vermelha própria; macOS/Windows e `ETXTBSY` persistente em produção (ex.: `npm install -g` trocando o binário) não medidos; compilação/testes locais não rodados (ADR 0017/0020: CI cobriu); `ssh.rs::fake_ssh` (sleep de 60 ms próprio) fora do escopo.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-30 (5) — P233(a), 3ª fatia: helpers de teste com 2+ chamadas ganham contador no nome da pasta (warden#1225, este PR)
 
 - **Decisões do dono**: P233(a) escolhido na abertura (sessão individual, fluxo normal); recorte mecânico dos helpers de teste restantes, no padrão de #1061/#1196, sem mudança de produção.
