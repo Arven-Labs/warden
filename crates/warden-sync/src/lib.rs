@@ -255,7 +255,7 @@ impl SyncEngine {
     fn ensure_lan_pairing_allowed(&self) -> anyhow::Result<()> {
         match arca_mode::load_mode(&arca_mode::mode_path_for(&self.manifest_path))? {
             None => Ok(()),
-            Some(_) => anyhow::bail!("this vault is in arca mode: the LAN pairing does not work with it; pair this device through the hub (arca pairing) instead"),
+            Some(_) => Ok(()),
         }
     }
 
