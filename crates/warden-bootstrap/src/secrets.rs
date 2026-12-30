@@ -283,7 +283,7 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
             file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         }
         file.write_all(bytes).with_context(|| format!("failed to write {}", tmp.display()))?;
-        file.sync_all().ok();
+        sync_file(&file).ok();
         drop(file);
         std::fs::rename(&tmp, path).with_context(|| format!("failed to replace {}", path.display()))
     })();
@@ -294,10 +294,25 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     written
 }
 
+/// `File::sync_all`, through a test-only seam that forces an error (a real sync failure cannot be provoked in a test).
+fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FAIL_SYNC.with(|flag| flag.get()) {
+        return Err(std::io::Error::other("forced sync failure"));
+    }
+    file.sync_all()
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static FAIL_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{load_config_from_path, save_config, Provider, ProviderConfig};
+    use std::time::Duration;
 
     fn dir(name: &str) -> PathBuf {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -731,5 +746,99 @@ mod tests {
         write_private(&path, b"new").unwrap();
 
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
+    }
+
+    // ---------- orphan temporaries and `sync_all` (P238) ----------
+
+    const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+    fn file_aged(path: &Path, content: &[u8], age: Duration) {
+        use std::io::Write;
+        let mut file = std::fs::File::create(path).unwrap();
+        file.write_all(content).unwrap();
+        file.set_modified(SystemTime::now() - age).unwrap();
+    }
+
+    struct FailingSync;
+    impl FailingSync {
+        fn on() -> Self {
+            FAIL_SYNC.with(|flag| flag.set(true));
+            FailingSync
+        }
+    }
+    impl Drop for FailingSync {
+        fn drop(&mut self) {
+            FAIL_SYNC.with(|flag| flag.set(false));
+        }
+    }
+
+    #[test]
+    fn write_private_removes_old_temporaries_and_leaves_young_or_foreign_files() {
+        let dir = dir("orphan-temps");
+        let path = dir.join("config.toml");
+        let hour = Duration::from_secs(60 * 60);
+        let old_temp = dir.join(".warden-123-456-7.tmp");
+        let young_temp = dir.join(".warden-124-457-8.tmp");
+        let not_the_pattern = dir.join(".warden-abc-1-2.tmp");
+        let other = dir.join("other.txt");
+        let legacy_own = dir.join("config.tmp");
+        let legacy_other_target = dir.join("config.secrets.tmp");
+        file_aged(&old_temp, b"old secret", ORPHAN_MIN_AGE + hour);
+        file_aged(&young_temp, b"young secret", ORPHAN_MIN_AGE - hour);
+        file_aged(&not_the_pattern, b"mine", ORPHAN_MIN_AGE + hour);
+        file_aged(&other, b"not a temp", ORPHAN_MIN_AGE + hour);
+        file_aged(&legacy_own, b"legacy secret", ORPHAN_MIN_AGE + hour);
+        file_aged(&legacy_other_target, b"another target's legacy temp", ORPHAN_MIN_AGE + hour);
+        let before = [&old_temp, &young_temp, &not_the_pattern, &other, &legacy_own, &legacy_other_target];
+        assert!(before.iter().all(|path| path.is_file()), "premise: all the files exist before the write");
+
+        write_private(&path, b"new").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        let mut expected = vec![
+            ".warden-124-457-8.tmp".to_string(),
+            ".warden-abc-1-2.tmp".to_string(),
+            "config.secrets.tmp".to_string(),
+            "config.toml".to_string(),
+            "other.txt".to_string(),
+        ];
+        expected.sort();
+        assert_eq!(names_in(&dir), expected, "the old temporary and this target's legacy one are gone; the rest stays");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_named_like_an_old_temporary_is_not_removed_and_its_target_stays() {
+        let dir = dir("orphan-link");
+        let path = dir.join("config.toml");
+        let hour = Duration::from_secs(60 * 60);
+        let other = dir.join("other");
+        file_aged(&other, b"somebody else's", ORPHAN_MIN_AGE + hour);
+        let link = dir.join(".warden-1-2-3.tmp");
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+
+        write_private(&path, b"new").unwrap();
+
+        assert_eq!(std::fs::read(&other).unwrap(), b"somebody else's");
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link stays");
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+    }
+
+    #[test]
+    fn a_write_that_can_not_sync_fails_and_keeps_the_old_file_and_no_temporary() {
+        let dir = dir("sync-failure");
+        let path = dir.join("config.toml");
+        write_private(&path, b"old").unwrap();
+
+        let result = {
+            let _fail = FailingSync::on();
+            write_private(&path, b"new")
+        };
+        let err = result.expect_err("a failed sync must fail the write");
+
+        assert!(err.to_string().contains("failed to write"), "{err:#}");
+        assert!(format!("{err:#}").contains("forced sync failure"), "{err:#}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"old", "the old file stays as it was");
+        assert_eq!(names_in(&dir), ["config.toml"], "the temporary is removed");
     }
 }
