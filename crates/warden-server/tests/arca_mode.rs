@@ -162,6 +162,28 @@ fn files(root: &Path) -> BTreeMap<String, String> {
     out
 }
 
+/// Every file and folder under `root` (folders as `name/` with empty bytes), to prove a refusal changes nothing.
+fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap()).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let rel = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            let meta = std::fs::symlink_metadata(&path).unwrap();
+            if meta.is_dir() {
+                out.insert(format!("{rel}/"), Vec::new());
+                walk(root, &path, out);
+            } else {
+                out.insert(rel, std::fs::read(&path).unwrap_or_default());
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
 /// The arca's own view of the storage `arca_enable` and `arca_sync` keep next to the manifest, with the group's key at epoch 0.
 fn arca_view(device: &Device, key: [u8; 32]) -> Engine<DiskStore> {
     let store = DiskStore::open(store_path_for(&device.manifest)).unwrap();
@@ -3292,6 +3314,7 @@ async fn a_device_left_behind_reads_the_way_out_from_its_second_cycle_on() {
 
     for why in [format!("{again:#}"), format!("{accepting:#}")] {
         assert!(why.starts_with("a newer key is announced for this vault (epoch 1; this device has 0)"), "{why}");
+        assert!(why.contains("/arca rotate resume") && why.contains("24 words"), "the normal cycle keeps the resume sentence: {why}");
     }
 }
 
@@ -5171,7 +5194,8 @@ async fn a_damaged_pairing_refuses_to_clean_derived_state_that_holds_the_vault()
         let b = Device { engine: TestEngine(engine), vault: vault.clone(), manifest: manifest.clone(), oauth: base.join("mcp_oauth") };
         let (b_access, _b_store) = hub.pair(&format!("dev-{name}-b"));
         let result = pair_again(&g, &b, &b_access, &format!("dev-{name}-b")).await;
-        assert!(result.is_err(), "{case}: a vault inside arca-store must refuse the repair");
+        let error = format!("{result:?}");
+        assert!(result.is_err() && error.contains("which the pairing repair has to remove"), "{case}: the guard itself refuses: {error}");
         assert!(vault.join("precious.md").is_file(), "{case}: the vault was not deleted");
         assert!(!repair_mark(&b).exists(), "{case}: the refusal happens before the repair mark");
     }
@@ -5186,6 +5210,12 @@ async fn a_repair_mark_blocks_the_cycle_and_legacy_engines_and_is_cleared_by_a_n
 
     let error = g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the mark blocks the cycle");
     assert_eq!(error.downcast_ref::<AnchorError>(), Some(&AnchorError::BrokenRecord), "{error:#}");
+
+    let error = g.b.engine.arca_accept_logins().await.expect_err("the mark blocks accepting the logins");
+    assert!(error.to_string().contains("Pair this device again"), "{error}");
+    let mut script = Script::default();
+    let error = run_grant(&g.b_access, &g.b.engine, &mut script).await.expect_err("the mark blocks granting");
+    assert!(error.to_string().contains("Pair this device again"), "{error}");
 
     std::fs::remove_file(mode_path_for(&g.b.manifest)).unwrap();
     assert!(ensure_off(&g.b.manifest).is_err(), "the legacy sync engines refuse while the mark is there");
@@ -5245,6 +5275,105 @@ async fn derived_state_that_is_a_link_is_unlinked_and_its_target_survives() {
     assert!(outside.join("sentinel").is_file(), "the link's directory target survives");
     assert!(target_file.is_file(), "the link's file target survives");
     assert!(!store.exists() && !state.exists() && !folder.exists(), "the links themselves are gone");
+}
+
+#[tokio::test]
+async fn a_non_empty_anchor_folder_is_refused_and_keeps_its_contents() {
+    let hub = hub().await;
+    let g = anchored(&hub, "repair-anchor-non-empty").await;
+    let anchor_path = anchor_path_for(&g.b.manifest);
+    std::fs::remove_file(&anchor_path).unwrap();
+    std::fs::create_dir(&anchor_path).unwrap();
+    std::fs::write(anchor_path.join("keep.md"), b"mine").unwrap();
+
+    let result = pair_again(&g, &g.b, &g.b_access, "dev-repair-anchor-non-empty-b").await;
+
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(std::fs::read(anchor_path.join("keep.md")).unwrap(), b"mine", "the non-empty folder is not touched");
+    assert!(!repair_mark(&g.b).exists(), "the refusal happens before the repair mark");
+}
+
+#[tokio::test]
+async fn a_repair_mark_wins_over_corrupt_secrets_in_the_cycle() {
+    let hub = hub().await;
+    let g = anchored(&hub, "repair-mark-secrets").await;
+    std::fs::write(repair_mark(&g.b), b"").unwrap();
+    std::fs::write(g.b.manifest.with_file_name("sync_secrets.json"), b"{").unwrap();
+
+    let error = g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the mark stops the cycle before reading secrets");
+    assert_eq!(error.downcast_ref::<AnchorError>(), Some(&AnchorError::BrokenRecord), "{error:#}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_damaged_pairing_refuses_to_clean_derived_state_that_holds_other_protected_files() {
+    for case in ["vault in incomplete", "vault link in incomplete", "config in store", "secrets in incomplete", "oauth in store"] {
+        let name = format!("guard2-{}", case.replace(' ', "-"));
+        let hub = hub().await;
+        let g = anchored(&hub, &name).await;
+        let base = support::unique_temp_dir(&format!("warden-guard2-{}", case.replace(' ', "-")));
+        std::fs::create_dir_all(base.join("vault")).unwrap();
+        std::fs::write(base.join("vault/note.md"), "mine").unwrap();
+        let manifest = base.join("sync_manifest.json");
+        let (vault, config, secrets, oauth) = match case {
+            "vault in incomplete" => {
+                let vault = base.join("arca-incomplete").join("notes");
+                std::fs::create_dir_all(&vault).unwrap();
+                std::fs::write(vault.join("precious.md"), "do not delete").unwrap();
+                (vault, base.join("config.toml"), base.join("sync_secrets.json"), base.join("mcp_oauth"))
+            }
+            "vault link in incomplete" => {
+                let real = base.join("arca-incomplete").join("notes");
+                std::fs::create_dir_all(&real).unwrap();
+                std::fs::write(real.join("precious.md"), "do not delete").unwrap();
+                let link = base.join("vault-link");
+                std::os::unix::fs::symlink(&real, &link).unwrap();
+                (link, base.join("config.toml"), base.join("sync_secrets.json"), base.join("mcp_oauth"))
+            }
+            "config in store" => {
+                std::fs::create_dir_all(base.join("arca-store")).unwrap();
+                (base.join("vault"), base.join("arca-store/config.toml"), base.join("sync_secrets.json"), base.join("mcp_oauth"))
+            }
+            "secrets in incomplete" => {
+                (base.join("vault"), base.join("config.toml"), base.join("arca-incomplete/sync_secrets.json"), base.join("mcp_oauth"))
+            }
+            _ => {
+                (base.join("vault"), base.join("config.toml"), base.join("sync_secrets.json"), base.join("arca-store/mcp_oauth"))
+            }
+        };
+        let mut engine = SyncEngine::new(vault.clone(), config.clone(), secrets.clone(), manifest.clone()).with_oauth_dir(oauth.clone());
+        engine.init_fresh().unwrap();
+        std::fs::write(anchor_path_for(&manifest), b"{").unwrap();
+        let b = Device { engine: TestEngine(engine), vault: vault.clone(), manifest: manifest.clone(), oauth: oauth.clone() };
+        let (b_access, _b_store) = hub.pair(&format!("dev-{name}-b"));
+        let result = pair_again(&g, &b, &b_access, &format!("dev-{name}-b")).await;
+        let error = format!("{result:?}");
+        assert!(result.is_err() && error.contains("which the pairing repair has to remove"), "{case}: {error}");
+        assert!(std::fs::metadata(&secrets).is_ok(), "{case}: the secrets were not deleted");
+        assert!(std::fs::metadata(&manifest).is_ok(), "{case}: the manifest was not deleted");
+        if case.contains("incomplete") && case.contains("vault") {
+            let note = if case.contains("link") { base.join("arca-incomplete/notes/precious.md") } else { vault.join("precious.md") };
+            assert_eq!(std::fs::read_to_string(note).unwrap(), "do not delete", "{case}: the vault was not deleted");
+        }
+        if case == "config in store" {
+            assert!(base.join("arca-store").is_dir(), "the store holding the config was not deleted");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_healthy_device_with_a_key_is_still_refused_and_nothing_changes() {
+    let hub = hub().await;
+    let g = anchored(&hub, "healthy-refuse").await;
+    let base = g.b.manifest.parent().unwrap().to_path_buf();
+    let before = tree(&base);
+    let mut script = Script::default();
+
+    let result = run_offer(&g.b_access, "dev-healthy-refuse-b", &g.b.engine, &mut script, POLL, WAIT).await;
+
+    assert!(matches!(result, Err(FlowError::AlreadyHasKey)), "{result:?}");
+    assert_eq!(tree(&base), before, "a refused offer changes no file on the device");
+    assert!(list_offers(&g.a_access).await.unwrap().is_empty(), "no offer was published");
 }
 
 #[tokio::test]

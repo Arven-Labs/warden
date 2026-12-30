@@ -1237,10 +1237,11 @@ impl SyncEngine {
 
     /// The pairing anchor still to be checked, if any (P215). One of an earlier key has nothing left to say and is removed; one of a
     /// later key, or one that cannot be read, is refused.
-    fn pairing_anchor(&self, key_epoch: u32) -> anyhow::Result<Option<DeviceState>> {
+    fn pairing_anchor(&self) -> anyhow::Result<Option<DeviceState>> {
         if crate::arca_mode::repair_mark_exists(&self.manifest_path) {
             return Err(AnchorError::BrokenRecord.into());
         }
+        let key_epoch = self.load_secrets()?.key_epoch;
         let path = anchor_path_for(&self.manifest_path);
         let anchor = match crate::arca_pairing::anchor_record_status(&path) {
             crate::arca_pairing::AnchorRecordStatus::Whole(anchor) => anchor,
@@ -1330,7 +1331,7 @@ impl SyncEngine {
             tracing::warn!("removing what a key swap left behind: {error:#}");
         }
         // P215: the version confirmed at pairing. Read before anything: a record that cannot be trusted stops the cycle.
-        let anchor = self.pairing_anchor(self.load_secrets()?.key_epoch)?;
+        let anchor = self.pairing_anchor()?;
         let (engine, mut roots) = self.arca_engine(mode.secret_accepted, false)?;
         let folder_path = folder_path_for(&self.manifest_path);
         let mut report = ArcaSyncReport { secret_folder_missing: mode.secret_accepted && self.oauth_dir.is_some() && roots.secret.is_none(), ..Default::default() };

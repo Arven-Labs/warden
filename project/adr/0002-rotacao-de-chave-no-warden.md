@@ -27,7 +27,7 @@ A ordem do fluxo segue o ADR 0018 da arca: (1) revogar o token no hub (declaraç
 - **Época em `arca_mode.json`:** descartada. É outro arquivo: uma queda entre gravar a chave e gravar a época deixa a chave nova com a época velha, e nada abre. Além disso um `arca_mode.json` ilegível faz todo motor recusar o cofre.
 - **Descobrir a época a cada ciclo, sem guardar:** descartada como caminho normal. Lista e baixa todos os manifests (até 64 MiB cada) em todo ciclo. Fica só como ferramenta de recuperação.
 - **Esperar a frente do S3, ou construir o cofre e a entrega da credencial S3 dentro da C:** descartadas. A primeira prende a C a uma frente sem data que não é pré-requisito dela. A segunda inventa onde guardar a credencial e estende o pareamento a um segundo segredo: a parte mais cara e mais arriscada do P-49.
-- **Apagar o pareamento local e parear de novo como dispositivo novo:** descartada. Perde o `device_id`, obriga a apagar à mão o `sync_secrets.json` e deixa o T15 sem semente de hash.
+- **Apagar o pareamento local e parear de novo como dispositivo novo:** descartada. Perde o `device_id`, obriga a apagar à mão o `sync_secrets.json` e deixa o T15 sem semente de hash. A exceção do P215 PR 3 só vale para registro de pareamento estragado (`AnchorError::BrokenRecord`): re-pareia pelo hub sob `SyncLock`, com o marcador `arca_repair_pending` e a limpeza do estado derivado (e também gera novo `device_id`).
 - **Endpoint de admin no hub para listar e revogar, usado pelo fluxo:** descartada por ora: protocolo novo no `warden-server`, com autenticação de dono, é uma PR e uma área de segurança à parte. Pode vir depois e trocar a declaração por verificação.
 - **Recibo no pareamento (fechar o P182 i1):** descartada: muda o ADR 0016 para resolver um caso que a rotação já cobre com a frase confirmada e o dispositivo que concede de novo.
 
@@ -35,7 +35,7 @@ A ordem do fluxo segue o ADR 0018 da arca: (1) revogar o token no hub (declaraç
 - `SyncSecrets` ganha um campo e o ciclo do arca passa a ler a época dele; é a única mudança de formato (opcional, compatível com o arquivo atual). O struct **não** tem `deny_unknown_fields` (`manifest.rs`, conferido), então um binário antigo lê o arquivo novo sem erro e **ignora** o `key_epoch`: com a chave nova e a época 0 ele não abre nada, e falha fechado (não grava lixo). Não há corrupção, mas a volta ao binário anterior depois da primeira rotação deixa o cofre ilegível para ele.
 - A C só aparece com o modo arca ligado e sem S3 configurado; quem usa S3 não tem o fluxo até a frente do S3 trazer o passo 2.
 - O passo de revogar vira dependência de uma pessoa que age fora do Warden: se ela declara sem ter revogado, o dispositivo perdido continua escrevendo na época antiga (os de época nova o ignoram, ADR 0018 da arca, item 6, mas ele ainda lê o que a chave velha alcança). O limite fica na tela e na documentação.
-- O caminho "trocar chave" muda o contrato do pareamento (hoje só dispositivo novo recebe chave): custo médio de reverter.
+- O caminho "trocar chave" muda o contrato do pareamento (hoje só dispositivo novo recebe chave, exceto aparelho com registro de pareamento estragado pelo P215 PR 3): custo médio de reverter.
 - O re-pareamento de um dispositivo ao qual o hub já consumiu o grant exige conceder de novo: um passo manual a mais para quem perde a resposta.
 
 ## Atualização (P-49 C2, 2026-11-20): o caminho "trocar chave" como foi feito

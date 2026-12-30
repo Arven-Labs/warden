@@ -253,7 +253,8 @@ impl SyncEngine {
 
     /// Sweeps the LAN for a `PairingHost` showing `code`, then adopts the vault key it hands
     /// over. Errors if this device already has one — pairing an already-initialized device would
-    /// silently discard its existing key and orphan whatever it had already pushed.
+    /// silently discard its existing key and orphan whatever it had already pushed. The hub
+    /// damaged-pairing-record repair (P215 PR 3) does not come through here: LAN still refuses.
     pub async fn pairing_join(&self, code: &str) -> anyhow::Result<()> {
         self.ensure_lan_pairing_allowed()?;
         // The LAN pairing is the Arweave/git motors', which know no key epoch.
@@ -403,15 +404,18 @@ impl SyncEngine {
             Err(error) => return Err(error.into()),
         };
         if meta.is_dir() && std::fs::read_dir(&path)?.next().is_some() {
-            anyhow::bail!("the pairing record path {} is a folder that is not empty: move it out before pairing again", path.display());
+            return Err(std::io::Error::from(std::io::ErrorKind::DirectoryNotEmpty).into());
         }
         Ok(())
     }
 
     fn finish_repair(&self, material: pairing::JoinedKeyMaterial, key_epoch: u32, anchor: Option<ObjectId>) -> anyhow::Result<()> {
         // Step 3: everything derived goes while the mark protects the device; mode/folder pointers go after the new key is saved.
+        // The anchor folder is never removed recursively: only a file/link or an empty folder.
+        let anchor_path = arca_mode::anchor_path_for(&self.manifest_path);
+        remove_file_link_or_empty_dir(&anchor_path)?;
         for path in self.repair_delete_paths() {
-            if path == arca_mode::folder_path_for(&self.manifest_path) || path == arca_mode::mode_path_for(&self.manifest_path) {
+            if path == anchor_path || path == arca_mode::folder_path_for(&self.manifest_path) || path == arca_mode::mode_path_for(&self.manifest_path) {
                 continue;
             }
             remove_derived_path(&path)?;
@@ -434,6 +438,8 @@ impl SyncEngine {
         Ok(())
     }
 
+    /// Shared by `init_fresh`-time adoption, LAN and `adopt_vault_key` (restore/direct callers): refuses any initialized device.
+    /// Only the hub pairing repair (`adopt_vault_key_anchored`) replaces a key when the pairing record is damaged (P215 PR 3).
     fn adopt_joined_material(&self, material: pairing::JoinedKeyMaterial, key_epoch: u32, anchor: Option<ObjectId>) -> anyhow::Result<()> {
         if self.is_initialized() {
             anyhow::bail!("this device already has sync set up — pairing now would overwrite the existing key");
@@ -492,5 +498,36 @@ fn remove_derived_path(path: &Path) -> anyhow::Result<()> {
         Err(error) => Err(error.into()),
         Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path).map_err(Into::into),
         Ok(_) => std::fs::remove_file(path).map_err(Into::into),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_base(name: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let base = std::env::temp_dir().join(format!("warden-sync-adopt-{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    #[tokio::test]
+    async fn anchored_adoption_refuses_a_healthy_device_and_repairs_a_damaged_one() {
+        let base = unique_base("anchored");
+        let manifest = base.join("sync_manifest.json");
+        let engine = SyncEngine::new(base.join("vault"), base.join("config.toml"), base.join("sync_secrets.json"), manifest.clone());
+        engine.init_fresh().unwrap();
+        let before = engine.export_vault_key().unwrap();
+        let error = engine.adopt_vault_key_anchored([7u8; 32], 0, None).await.expect_err("a healthy device refuses");
+        assert!(error.to_string().contains("already has sync set up"), "{error}");
+        assert_eq!(engine.export_vault_key().unwrap(), before);
+
+        std::fs::write(arca_mode::anchor_path_for(&manifest), b"{").unwrap();
+        engine.adopt_vault_key_anchored([7u8; 32], 0, None).await.expect("the damaged record is repaired");
+        assert_eq!(engine.export_vault_key().unwrap(), [7u8; 32]);
+        assert!(!arca_mode::repair_mark_path_for(&manifest).exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

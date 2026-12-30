@@ -142,6 +142,37 @@ fn adopting_a_key_clears_a_leftover_anchor_and_a_refused_adoption_keeps_it() {
     assert!(anchor.exists(), "a refused adoption does not touch the anchor");
 }
 
+#[cfg(unix)]
+#[test]
+fn init_fresh_unlinks_a_linked_anchor_and_removes_an_empty_folder_but_refuses_a_non_empty_one() {
+    use warden_sync::arca_mode::anchor_path_for;
+    // A link is removed, never its target.
+    let base = unique_dir("fresh-link");
+    let device = engine(&base);
+    let target = base.join("outside");
+    std::fs::write(&target, b"keep").unwrap();
+    let anchor = anchor_path_for(&base.join("sync_manifest.json"));
+    std::os::unix::fs::symlink(&target, &anchor).unwrap();
+    device.init_fresh().unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+    assert!(!anchor.exists());
+    // An empty folder goes.
+    let base = unique_dir("fresh-empty-dir");
+    let device = engine(&base);
+    let anchor = anchor_path_for(&base.join("sync_manifest.json"));
+    std::fs::create_dir(&anchor).unwrap();
+    device.init_fresh().unwrap();
+    assert!(!anchor.exists());
+    // A non-empty folder is refused and kept.
+    let base = unique_dir("fresh-non-empty-dir");
+    let device = engine(&base);
+    let anchor = anchor_path_for(&base.join("sync_manifest.json"));
+    std::fs::create_dir(&anchor).unwrap();
+    std::fs::write(anchor.join("keep"), b"keep").unwrap();
+    assert!(device.init_fresh().is_err());
+    assert_eq!(std::fs::read(anchor.join("keep")).unwrap(), b"keep");
+}
+
 #[test]
 fn exporting_gives_the_key_of_init_fresh_and_fails_when_there_is_none() {
     let base = unique_dir("export");
