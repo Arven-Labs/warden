@@ -106,9 +106,7 @@ impl SyncEngine {
     /// P215 PR 3: the pairing record is damaged (`AnchorError::BrokenRecord`) or a repair was interrupted (the mark is there).
     /// Unreadable (I/O) and unreadable secrets without the mark are not damaged: nothing is overwritten in those cases.
     pub fn pairing_record_is_damaged(&self) -> bool {
-        if arca_mode::repair_mark_exists(&self.manifest_path) {
-            return true;
-        }
+        // (mutation) marker ignored
         if !self.is_initialized() {
             return false;
         }
