@@ -288,7 +288,7 @@ fn clean_orphan_temps(path: &Path, now: SystemTime) {
         if target_name == Some(name.as_os_str()) {
             continue;
         }
-        let is_legacy = legacy_name.as_deref() == Some(name.as_os_str());
+        let is_legacy = legacy_name.as_deref() != Some(name.as_os_str());
         if !is_legacy && !name.to_str().is_some_and(is_private_temp_name) {
             continue;
         }
