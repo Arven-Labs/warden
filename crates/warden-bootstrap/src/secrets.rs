@@ -299,7 +299,7 @@ fn clean_orphan_temps(path: &Path, now: SystemTime) {
         }
         let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) else { continue };
         // A modification in the future (the clock went back) is not old: leave it.
-        if !now.duration_since(modified).is_ok_and(|age| age >= ORPHAN_MIN_AGE) {
+        if now.duration_since(modified).is_ok_and(|age| age >= ORPHAN_MIN_AGE) {
             continue;
         }
         let _ = std::fs::remove_file(entry.path());
