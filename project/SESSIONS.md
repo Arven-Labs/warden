@@ -6,6 +6,17 @@
 
 ---
 
+### 2026-12-30 (2) — P233, 2ª fatia: pasta temporária única nas 47 funções de teste com 4+ chamadas (warden#1196)
+
+- **Decisões do dono**: fatia escolhida em conversa (opção A: funções chamadas ≥4 vezes, padrão do #1061, sessão individual, fluxo normal); o recorte estimado em ~43 funções era de uma contagem parcial minha e a contagem correta no `main` deu 47 funções em 43 arquivos, todas de teste.
+- **O que mudou**: 47 funções em `#[cfg(test)]`/`tests/` (`crates/` e `desktop/src-tauri/`) ganharam `static NEXT: std::sync::atomic::AtomicU64` e `NEXT.fetch_add(1, Ordering::Relaxed)` no nome da pasta temporária, mantendo pid/relógio existentes; funções que usavam só `process::id()` também ganharam o contador. `EngineModels::start` (`crates/warden-server/src/engine_models.rs:33`, produção, pid) ficou de fora; `engine_models.rs::start` (helper de teste, 2 chamadas) e `arca_mode_cmds.rs::hub` (2 chamadas) ficaram fora por <4 chamadas reais.
+- **Contagem**: script próprio no scratchpad (não versionado) achou 187 candidatos com `temp_dir` + relógio/pid sem contador (1 de produção e 186 de teste); recorte de ≥4 chamadas reais = 47 funções; restaram 136 funções de teste sem contador (43 delas chamadas 2+ vezes por texto; as 2 com ≥4 no script são falso positivo de nome genérico). Nenhum teste/`assert` existente depende do nome exato da pasta (`grep` de `assert`/`contains`/`ends_with` com prefixos `warden-*`).
+- **Verificação**: sem rodada vermelha nem mutação (nenhum comportamento de produção muda, igual ao #1061); CI verde em `33b6d844` (run 52678360345 `CI`, 52678360448 `CI Private Files`, 52678360554 `Web E2E`); revisão adversarial registrada no PR #1196.
+- **Não verificado**: compilação/testes localmente (ADR 0017: CI cobriu); Windows/macOS/NFS; o restante do P233(a) (136 funções de teste) e o P233(b) `Text file busy`.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-30 (1) — P215, PR 2 de 3: o primeiro pareamento grava a âncora da versão mostrada pelo aparelho antigo (warden#1183)
 
 - **Decisões do dono**: PR 2 do P215 em sessão individual, num clone raso e branch própria; §4 confirmado para pareamento/criptografia. Por pergunta: `none` com o hub não vazio é recusado e manda sincronizar o aparelho antigo (não aceita sem âncora); vocabulário "código do head"/"head code" nos três apps; erros novos do core em inglês no CLI/desktop (celular com kind próprio e l10n).
