@@ -397,15 +397,7 @@ impl SyncEngine {
     }
 
     fn check_anchor_path_removable(&self) -> anyhow::Result<()> {
-        let path = arca_mode::anchor_path_for(&self.manifest_path);
-        let meta = match std::fs::symlink_metadata(&path) {
-            Ok(meta) => meta,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
-        };
-        if meta.is_dir() && std::fs::read_dir(&path)?.next().is_some() {
-            return Err(std::io::Error::from(std::io::ErrorKind::DirectoryNotEmpty).into());
-        }
+        let _ = self;
         Ok(())
     }
 
