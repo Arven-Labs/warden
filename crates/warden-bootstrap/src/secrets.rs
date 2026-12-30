@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -256,15 +256,59 @@ pub fn store_and_strip(config: &FileConfig, lock: &ConfigLock, existing: Option<
     Ok(stripped)
 }
 
+/// How old a temporary a crashed `write_private` left in a folder must be before the next write removes it. The same 24 h as
+/// the arca sweep (`ORPHAN_MIN_AGE`): a write takes milliseconds, so a temporary this old has no write in flight (unless the clock
+/// jumped forward); a younger one may belong to another process writing at the same time.
+const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Whether `name` is a temporary `write_private` creates: `.warden-<pid>-<nanos>-<counter>.tmp`, all three decimal numbers.
+fn is_private_temp_name(name: &str) -> bool {
+    let Some(body) = name.strip_prefix(".warden-").and_then(|body| body.strip_suffix(".tmp")) else { return false };
+    let mut parts = body.split('-');
+    let (Some(pid), Some(nanos), Some(counter), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return false };
+    [pid, nanos, counter].iter().all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// Removes the old temporaries of `write_private` next to `path`: `.warden-<pid>-<nanos>-<n>.tmp` from this naming (P235) and
+/// the `<name>.tmp` the previous naming (before P235) left for this target. Only a real regular file (never a link or a folder)
+/// that is `ORPHAN_MIN_AGE` old is removed, and every error is ignored: a cleanup that fails must never fail the write.
+fn clean_orphan_temps(path: &Path, now: SystemTime) {
+    let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) else { return };
+    let legacy_name = path.with_extension("tmp").file_name().map(|name| name.to_os_string());
+    let Ok(entries) = std::fs::read_dir(parent) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let is_legacy = legacy_name.as_deref() == Some(name.as_os_str());
+        if !is_legacy && !name.to_str().is_some_and(is_private_temp_name) {
+            continue;
+        }
+        // `file_type` and `metadata` on an entry do not follow a link: a link named like a temporary is left alone.
+        let Ok(file_type) = entry.file_type() else { continue };
+        if !file_type.is_file() {
+            continue;
+        }
+        let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) else { continue };
+        // A modification in the future (the clock went back) is not old: leave it.
+        if !now.duration_since(modified).is_ok_and(|age| age >= ORPHAN_MIN_AGE) {
+            continue;
+        }
+        let _ = std::fs::remove_file(entry.path());
+    }
+}
+
 /// Writes `bytes` to `path` through a temporary file and a rename, with mode 0600 from the first byte on
 /// unix (so the content is never readable by others, not even for an instant).
 ///
 /// Each call has a temporary of its own, so writers at the same time can't write into each other's (P235):
 /// the file is always one of theirs, whole. It does not stop the last one from replacing what another wrote.
+/// A failed `sync_all` fails the write, and the old file stays. Before writing, it removes the temporaries a
+/// crashed write left in the folder once they are `ORPHAN_MIN_AGE` old (P238).
 pub fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    let now = SystemTime::now();
+    let nanos = now.duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    clean_orphan_temps(path, now);
     // Not derived from the file's name, which may already be as long as the system takes.
     let tmp = path.with_file_name(format!(".warden-{}-{nanos}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let mut options = std::fs::OpenOptions::new();
@@ -283,10 +327,11 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
             file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         }
         file.write_all(bytes).with_context(|| format!("failed to write {}", tmp.display()))?;
-        sync_file(&file).ok();
-        drop(file);
-        std::fs::rename(&tmp, path).with_context(|| format!("failed to replace {}", path.display()))
+        sync_file(&file).with_context(|| format!("failed to write {}", tmp.display()))?;
+        Ok(())
     })();
+    drop(file);
+    let written = written.and_then(|()| std::fs::rename(&tmp, path).with_context(|| format!("failed to replace {}", path.display())));
     if written.is_err() {
         // Nobody else will use this name again, so it would stay there with what was being written.
         let _ = std::fs::remove_file(&tmp);
@@ -312,7 +357,6 @@ std::thread_local! {
 mod tests {
     use super::*;
     use crate::{load_config_from_path, save_config, Provider, ProviderConfig};
-    use std::time::Duration;
 
     fn dir(name: &str) -> PathBuf {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -749,8 +793,6 @@ mod tests {
     }
 
     // ---------- orphan temporaries and `sync_all` (P238) ----------
-
-    const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
     fn file_aged(path: &Path, content: &[u8], age: Duration) {
         use std::io::Write;
