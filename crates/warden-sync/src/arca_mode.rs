@@ -160,9 +160,7 @@ pub fn load_mode(path: &Path) -> anyhow::Result<Option<ArcaMode>> {
 /// also when the switch cannot be read (see `load_mode`). Engines that take the sync lock call it right after taking it, so it
 /// cannot race with `arca_enable`, which holds the same lock while it writes the switch.
 pub fn ensure_off(manifest_path: &Path) -> anyhow::Result<()> {
-    if repair_mark_exists(manifest_path) {
-        anyhow::bail!("{}", AnchorError::BrokenRecord);
-    }
+    // (mutation) marker ignored by ensure_off
     match load_mode(&mode_path_for(manifest_path)) {
         Ok(None) => Ok(()),
         Ok(Some(_)) => anyhow::bail!("this vault is in arca mode: it is synced by the arca now, and the Arweave and git sync refuse to touch it"),
