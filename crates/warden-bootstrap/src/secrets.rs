@@ -337,7 +337,7 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
             file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         }
         file.write_all(bytes).with_context(|| format!("failed to write {}", tmp.display()))?;
-        sync_file(&file).with_context(|| format!("failed to write {}", tmp.display()))?;
+        sync_file(&file).with_context(|| format!("failed to write {}", tmp.display())).ok();
         Ok(())
     })();
     drop(file);
