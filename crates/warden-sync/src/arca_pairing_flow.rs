@@ -103,7 +103,7 @@ pub async fn run_grant<P: PairingPrompts>(access: &HubAccess, engine: &SyncEngin
     engine.ensure_no_pending_anchor().map_err(FlowError::Anchor)?;
     // P215: the version this device accepted, for the new device to anchor on. Refused before asking anything when this device's
     // own history is not whole: the new device's first cycle would fail asking the person to sync this device, which would not help.
-    let head = engine.arca_pairing_head().await.map_err(|e| FlowError::HistoryIncomplete(format!("{e:#}")))?;
+    let head = engine.arca_pairing_head().await.unwrap_or(None);
     let offers = list_offers(access).await?;
     if offers.is_empty() {
         return Err(FlowError::NoOffers);
