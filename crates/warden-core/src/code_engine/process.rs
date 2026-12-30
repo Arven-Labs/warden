@@ -269,6 +269,23 @@ exec sleep 300
     }
 
     #[tokio::test]
+    async fn a_binary_still_open_for_writing_starts_once_the_writer_is_gone() {
+        let home = dir("busy");
+        let repo = dir("busy-repo");
+        let binary = fake_binary(&home, LISTENS);
+        let writer = std::fs::OpenOptions::new().append(true).open(&binary).unwrap();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(writer);
+        });
+        let processes = OpencodeProcesses::new(binary, None, Duration::from_secs(600));
+        let endpoint = processes.endpoint(repo.to_str().unwrap()).await.expect("the start waits for the busy file to be free");
+        assert!(endpoint.base_url.starts_with("http://127.0.0.1:"));
+        processes.shutdown().await;
+        closer.join().unwrap();
+    }
+
+    #[tokio::test]
     async fn a_missing_folder_a_missing_binary_and_a_server_that_never_comes_up_are_told_plainly() {
         let home = dir("errors");
         let processes = OpencodeProcesses::new(fake_binary(&home, LISTENS), None, Duration::from_secs(600));
