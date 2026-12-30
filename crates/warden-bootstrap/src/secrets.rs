@@ -258,7 +258,7 @@ pub fn store_and_strip(config: &FileConfig, lock: &ConfigLock, existing: Option<
 
 /// How old a temporary a crashed `write_private` left in a folder must be before the next write removes it: 24 h, the same
 /// value as the two `ORPHAN_MIN_AGE` of the arca sweep (`warden-sync/src/arca_sync.rs` and `warden-server/src/arca_api.rs`;
-/// this one is local and no test ties them). A write takes milliseconds, so a temporary this old has no write in flight (unless
+/// this one is local and kept equal by hand). A write takes milliseconds, so a temporary this old has no write in flight (unless
 /// the clock jumped forward); a younger one may belong to another process writing at the same time.
 const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
