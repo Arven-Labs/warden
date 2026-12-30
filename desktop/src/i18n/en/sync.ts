@@ -57,7 +57,7 @@ export const sync = {
 
   "arcaPair.title": "Pair a device with arca",
   "arcaPair.hintGrant": "This computer has the vault key. Start, then type here the code the new device shows. The new device must run the same on its side.",
-  "arcaPair.hintOffer": "This computer will receive the vault key from another device. Start: it shows a code to type on the device that has the key.",
+  "arcaPair.hintOffer": "This computer has no vault key yet. Start: it shows a code to type on the device that has the key.",
   "arcaPair.hub": "Hub",
   "arcaPair.noHubs": "Save a hub and sign in to it first (the Hubs section).",
   "arcaPair.start": "Start",
