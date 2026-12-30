@@ -529,17 +529,19 @@ impl Vault {
         let index_path = self.physical(&Path::new(semantic::INDEX_DIR).join(semantic::INDEX_FILE))?;
         let mut index = semantic::SemanticIndex::from_bytes(self.read_file(&index_path).ok().as_deref());
 
-        let unread_before = unread.as_deref().map_or(0, Vec::len);
+        let mut skipped: Vec<String> = Vec::new();
         let mut wanted: Vec<(String, usize, String, String)> = Vec::new();
         for relative in self.own_markdown_files(false)? {
             let path = relative.to_string_lossy().to_string();
-            let Some(content) = self.read_for_search(&relative, unread.as_deref_mut())? else { continue };
+            let Some(content) = self.read_for_search(&relative, unread.as_deref_mut())? else {
+                skipped.push(path);
+                continue;
+            };
             for (start_line, text) in semantic::chunk_file(&content, semantic::CHUNK_WINDOW_LINES) {
                 let hash = semantic::hash_chunk(&text);
                 wanted.push((path.clone(), start_line, hash, text));
             }
         }
-        let skipped: Vec<String> = unread.as_deref().map(|names| names[unread_before..].to_vec()).unwrap_or_default();
 
         let existing: HashMap<(&str, usize), &semantic::IndexedChunk> =
             index.chunks.iter().map(|c| ((c.path.as_str(), c.start_line), c)).collect();
@@ -605,10 +607,9 @@ impl Vault {
             Ok(model.embed(vec![query], None)?.into_iter().next().unwrap_or_default())
         })?;
 
-        let mut scored: Vec<(f32, &semantic::IndexedChunk)> = index
-            .chunks
+        // `persisted` starts with the readable chunks (`readable` of them) and only then the preserved ones.
+        let mut scored: Vec<(f32, &semantic::IndexedChunk)> = index.chunks[..readable]
             .iter()
-            .take(readable)
             .filter(|c| !c.embedding.is_empty())
             .map(|c| (semantic::cosine_similarity(&query_embedding, &c.embedding), c))
             .collect();
@@ -1176,6 +1177,14 @@ mod tests {
             preview: "dentist secrets".to_string(),
             embedding: vec![1.0, 0.0],
         });
+        // A note no longer listed is not kept: only the skipped path's old chunks survive.
+        index.chunks.push(semantic::IndexedChunk {
+            path: "gone.md".to_string(),
+            start_line: 1,
+            hash: semantic::hash_chunk("left the vault"),
+            preview: "left the vault".to_string(),
+            embedding: vec![0.0, 1.0],
+        });
         vault.write_file(&index_path, &index.to_bytes().unwrap()).unwrap();
 
         let found = vault.recall_semantic("dentist", 8).expect("the note is skipped and named");
@@ -1184,7 +1193,9 @@ mod tests {
         assert!(!embed::vault_model_loaded(), "nothing readable to rank, so the model was not needed");
 
         let kept = semantic::SemanticIndex::from_bytes(vault.read_file(&index_path).ok().as_deref());
-        assert_eq!(kept.chunks.len(), 1, "the skipped note's chunks were dropped from the saved index");
-        assert_eq!((kept.chunks[0].path.as_str(), kept.chunks[0].embedding.as_slice()), ("bad.md", &[1.0_f32, 0.0][..]));
+        assert_eq!(kept.chunks.len(), 1, "only the skipped note's chunks should stay in the saved index: {:?}", kept.chunks.iter().map(|c| c.path.as_str()).collect::<Vec<_>>());
+        let chunk = &kept.chunks[0];
+        assert_eq!((chunk.path.as_str(), chunk.start_line), ("bad.md", 1));
+        assert_eq!((chunk.hash.as_str(), chunk.preview.as_str(), chunk.embedding.as_slice()), (semantic::hash_chunk("dentist secrets").as_str(), "dentist secrets", &[1.0_f32, 0.0][..]));
     }
 }
