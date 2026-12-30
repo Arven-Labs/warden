@@ -234,9 +234,11 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_vault(suffix: &str) -> Vault {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "warden-sync-bundle-test-{suffix}-{}",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            "warden-sync-bundle-test-{suffix}-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         Vault::new(dir)
     }

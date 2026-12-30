@@ -271,7 +271,15 @@ mod tests {
     }
 
     fn orchestrator() -> Orchestrator {
-        Orchestrator::new(Arc::new(NoModel), Arc::new(warden_core::memory::Vault::new(std::env::temp_dir().join(format!("desktop-code-cmds-{}", std::process::id())))))
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Orchestrator::new(
+            Arc::new(NoModel),
+            Arc::new(warden_core::memory::Vault::new(std::env::temp_dir().join(format!(
+                "desktop-code-cmds-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            )))),
+        )
     }
 
     fn request() -> TurnRequest {

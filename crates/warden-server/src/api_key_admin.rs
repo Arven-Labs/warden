@@ -180,7 +180,16 @@ mod tests {
     const KEY: &str = "pairing-key-0123456789-0123456789";
 
     fn store(name: &str) -> ApiKeyStore {
-        ApiKeyStore::new(std::env::temp_dir().join(format!("warden-hub-api-keys-{name}-{}", std::process::id())).join("api_keys.json"))
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        ApiKeyStore::new(
+            std::env::temp_dir()
+                .join(format!(
+                    "warden-hub-api-keys-{name}-{}-{}",
+                    std::process::id(),
+                    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                ))
+                .join("api_keys.json"),
+        )
     }
 
     #[test]
@@ -259,7 +268,12 @@ mod tests {
     }
 
     fn raw_config(name: &str) -> Host {
-        let config = std::env::temp_dir().join(format!("warden-hub-api-keys-raw-{name}-{}.toml", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let config = std::env::temp_dir().join(format!(
+            "warden-hub-api-keys-raw-{name}-{}-{}.toml",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         std::fs::write(
             &config,
             "[[providers]]\nid = \"spare\"\nkind = \"openai\"\nmodel = \"m\"\n\n[[providers]]\nid = \"far\"\nkind = \"node\"\nnode = \"n\"\nmodel = \"m\"\n\n[[combos]]\nid = \"fast\"\nproviders = [\"spare\"]\n\n[[agents]]\nid = \"poet\"\npersona = \"p\"\n",

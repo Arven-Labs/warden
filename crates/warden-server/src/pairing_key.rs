@@ -111,7 +111,14 @@ mod tests {
     const START: &str = "start-up-key-start-up-key-start-up-key-0123456789";
 
     fn temp_path(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("warden-pairing-key-{name}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())).join("pairing_key")
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        std::env::temp_dir()
+            .join(format!(
+                "warden-pairing-key-{name}-{}-{}",
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ))
+            .join("pairing_key")
     }
 
     #[test]

@@ -37,7 +37,12 @@ struct Harness {
 }
 
 async fn start(name: &str) -> Harness {
-    let dir = std::env::temp_dir().join(format!("warden-orchestrator-api-{name}-{}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "warden-orchestrator-api-{name}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     let manager = Arc::new(InstanceManager::new(InstanceStore::new(dir), FakeRuntime::default()));
     let config = ApiConfig { secrets: vec![SECRET.into(), PREVIOUS.into()], retention: Duration::from_millis(THIRTY_DAYS_MS), keep_backups: 7 };

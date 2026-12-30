@@ -121,10 +121,12 @@ fn skills(count: usize) -> Vec<(String, Vec<u8>)> {
 }
 
 fn scratch(name: &str) -> (Vault, PathBuf) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
-        "warden-sync-pull-skips-{name}-{}-{}",
+        "warden-sync-pull-skips-{name}-{}-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     (Vault::new(dir.join("vault")), dir.join("config.toml"))
 }

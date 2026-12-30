@@ -10,9 +10,11 @@ use warden_sync::arca_mode::{anchor_path_for, mode_path_for, save_mode, AnchorEr
 use warden_sync::SyncEngine;
 
 fn device(name: &str) -> (SyncEngine, PathBuf) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let base = std::env::temp_dir().join(format!(
-        "warden-sync-anchor-{name}-{}",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        "warden-sync-anchor-{name}-{}-{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     std::fs::create_dir_all(base.join("vault")).unwrap();
     let manifest = base.join("sync_manifest.json");

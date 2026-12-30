@@ -170,7 +170,12 @@ mod tests {
     }
 
     fn orchestrator(name: &str) -> (Orchestrator, Arc<Vault>) {
-        let dir = std::env::temp_dir().join(format!("warden-project-scope-{name}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "warden-project-scope-{name}-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let vault = Arc::new(Vault::new(dir));
         let mut orchestrator = Orchestrator::new(Arc::new(NoModel), vault.clone());
         orchestrator.register_tool(Arc::new(ReadFileTool::new(vault.clone())));

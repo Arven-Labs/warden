@@ -347,8 +347,13 @@ mod tests {
 
     impl Fixture {
         async fn new(name: &str, extra_oauth: usize) -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let server = spawn_authorization_server().await;
-            let dir = std::env::temp_dir().join(format!("warden-mcp-login-{name}-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!(
+                "warden-mcp-login-{name}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let mut config = format!(
