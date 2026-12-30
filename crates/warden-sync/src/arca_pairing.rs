@@ -541,10 +541,6 @@ impl Received {
         let (epoch, anchor) = if typed_head == "none" {
             // Decided by what the hub lists, not by whether the key opens it: any manifest means there is a history this device would
             // take without an anchor, even one of another vault/key.
-            let ids = store.list(ObjectKind::Manifest).await.map_err(|e| PairingError::Hub(e.to_string()))?;
-            if !ids.is_empty() {
-                return Err(PairingError::NoneWithHistory);
-            }
             (0, None)
         } else {
             let epoch = match discover_epoch(store, &key).await {
