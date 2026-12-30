@@ -150,7 +150,7 @@ async fn start(binary: &str, workdir: &str, config: Option<&str>) -> anyhow::Res
     if let Some(config) = config {
         command.env("OPENCODE_CONFIG_CONTENT", config);
     }
-    let mut child = spawn_with_retry(&mut command).await.map_err(not_installed)?;
+    let mut child = command.spawn().map_err(not_installed)?;
 
     // Both streams are read for as long as the process lives: a pipe nobody empties ends up blocking it.
     let (lines, mut heard) = tokio::sync::mpsc::unbounded_channel::<String>();
