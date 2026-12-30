@@ -591,9 +591,6 @@ async fn find_head<S: BlobStore>(store: &S, key: &VaultKey, epoch: u32, typed_he
         Ok(None) | Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => return Err(PairingError::HeadMismatch),
         Err(error) => return Err(PairingError::Hub(error.to_string())),
     };
-    if Manifest::open(&EpochKeys::derive(key, epoch), &bytes).is_err() {
-        return Err(PairingError::HeadMismatch);
-    }
     Ok(id)
 }
 
