@@ -731,3 +731,31 @@ async fn none_is_refused_when_the_hub_already_holds_versions_of_the_vault() {
     assert!(!b_engine.is_initialized(), "nothing is written when the hub already holds history and the old device showed none");
     assert!(!b_anchor.exists());
 }
+
+#[tokio::test]
+async fn none_is_refused_when_the_hub_holds_versions_its_key_cannot_open() {
+    let hub = hub().await;
+    let (a, b) = (hub.approved("dev-a"), hub.approved("dev-b"));
+    let (a_engine, key) = a_device_with_a_key("a-other-vault");
+    let (other, other_base) = device_paths("other-other-vault");
+    other.init_fresh().unwrap();
+    std::fs::create_dir_all(other_base.join("vault")).unwrap();
+    std::fs::write(other_base.join("vault").join("note.md"), "hello").unwrap();
+    other.arca_enable(false, 1).await.unwrap();
+    other.arca_sync(&hub.store("dev-other-vault"), 2).await.unwrap();
+
+    let (b_engine, b_base) = device_paths("b-other-vault");
+    let b_anchor = anchor_path_for(&b_base.join("sync_manifest.json"));
+    let b_task = tokio::spawn({
+        let b_engine = b_engine.clone();
+        async move { run_offer(&b, "dev-b", &b_engine, &mut Script { typed: Some(format!("{} none", key_fingerprint(&key))), ..Script::default() }, POLL, WAIT).await }
+    });
+
+    let offer = wait_for_offer(&a).await;
+    run_grant(&a, &a_engine, &mut Script { pick: Some(0), typed: Some(offer.code()), ..Script::default() }).await.unwrap();
+
+    let error = pairing_error(b_task.await.unwrap());
+    assert!(matches!(error, PairingError::NoneWithHistory), "{error:?}");
+    assert!(!b_engine.is_initialized());
+    assert!(!b_anchor.exists());
+}

@@ -1,9 +1,10 @@
-//! Arca pairing for the phone as the NEW device (B): publishes an offer on the hub, shows its code, waits for the grant, and stores
-//! the key only after the person types the fingerprint the OTHER device shows. Mirrors `desktop/src-tauri/src/arca_pair_cmds.rs`
-//! (same `run_offer`, same `ChannelPrompts`), as a begin / next-event / answer / cancel loop because FRB has no event channel.
+//! Arca pairing for the phone: as the NEW device (B) it publishes an offer on the hub, shows its code, waits for the grant, and stores
+//! the key only after the person types the fingerprint and head code (or `none`) the OTHER device shows. Mirrors
+//! `desktop/src-tauri/src/arca_pair_cmds.rs` (same `run_offer`, same `ChannelPrompts`), as a begin / next-event / answer / cancel loop
+//! because FRB has no event channel.
 //!
-//! The phone never plays A (the one that grants) in this slice, and nothing here can store a key by another path: the only writer
-//! is `Received::confirm` inside `run_offer`, which compares the typed fingerprint first.
+//! Nothing here can store a key by another path: the only writer is `Received::confirm` inside `run_offer`, which checks the typed
+//! fingerprint and head code first (P215).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -108,13 +109,14 @@ pub struct ArcaPairFailure {
 pub enum ArcaPairEvent {
     /// The code of this phone's offer, to read out and type on the other device.
     OfferCode(String),
-    /// Ask for the fingerprint the other device shows now.
+    /// Ask for the fingerprint and head code (or `none`) the other device shows now.
     AskFingerprint,
     /// As the device that grants: the device ids of the offers waiting on the hub, in the order `arca_pair_pick` counts them.
     ChooseOffer(Vec<String>),
     /// As the device that grants: ask for the code the new device shows. Carries no value, like `AskFingerprint`.
     AskOfferCode,
-    /// As the device that grants: the fingerprint of the key it handed over, for the person to type on the new device.
+    /// As the device that grants: the fingerprint of the key it handed over and the head code of the version it accepted (or
+    /// `none`), for the person to type on the new device.
     ShowFingerprint(String),
     Done,
     Cancelled,

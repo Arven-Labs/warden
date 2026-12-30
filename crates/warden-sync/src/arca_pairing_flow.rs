@@ -4,7 +4,8 @@
 //! What `arca_pairing` enforces by type (nothing is granted or stored without a typed code) this module enforces by shape: an
 //! interface implements `PairingPrompts`, where what a device **computes** can only be `show`n and what the person **types**
 //! can only come back from `ask`. The code B shows is never handed to the `ask` that A answers, and the other way round, so an
-//! interface has no argument to fill in "typed" with what its own device computed.
+//! interface has no argument to fill in "typed" with what its own device computed. A shows the key fingerprint and the head code of
+//! the version it accepted (or `none`); B asks for that whole text, because the head code is what anchors B's first cycle (P215).
 
 use std::time::Duration;
 
@@ -19,7 +20,8 @@ const MAX_FAILURES_IN_A_ROW: u32 = 3;
 pub enum Shown {
     /// B shows the code of its offer; the person types it on A.
     OfferCode(String),
-    /// A shows the fingerprint of the key it handed over; the person types it on B.
+    /// A shows the fingerprint of the key it handed over and the head code of the version it accepted (or `none`); the person
+    /// types that whole text on B.
     KeyFingerprint(String),
 }
 
@@ -28,7 +30,7 @@ pub enum Shown {
 pub enum Ask {
     /// On A: the code B shows.
     CodeShownByTheNewDevice,
-    /// On B: the fingerprint A shows.
+    /// On B: the fingerprint and head code (or `none`) A shows.
     FingerprintShownByTheOldDevice,
 }
 

@@ -2021,7 +2021,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaPairGrantIntro =>
-      'Entrega a chave do cofre deste dispositivo a um dispositivo novo que a está esperando. Escolha o dispositivo novo, digite o código que ele mostra e depois digite no dispositivo novo a impressão digital e o código do head mostrados aqui (ou \'none\' quando ele mostrar none).';
+      'Entrega a chave do cofre deste dispositivo a um dispositivo novo que a está esperando. Escolha o dispositivo novo, digite o código que ele mostra e depois digite no dispositivo novo a impressão digital e o código do head mostrados aqui (ou a impressão e \'none\' quando ele mostrar none).';
 
   @override
   String get arcaPairChooseOffer =>
@@ -2036,7 +2036,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaPairGranted =>
-      'Chave enviada. Agora digite esta impressão digital e este código do head no dispositivo novo (ou \'none\' quando ele mostrar none):';
+      'Chave enviada. Agora digite esta impressão digital e este código do head no dispositivo novo (ou a impressão e \'none\' quando ele mostrar none):';
 
   @override
   String get arcaPairErrNoOffers =>
@@ -2056,7 +2056,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaPairIntro =>
-      'Dá a este dispositivo a chave do cofre de outro dispositivo que já a tem. Você lê um código aqui e o digita no outro dispositivo; depois digita aqui a impressão digital e o código do head que ele mostrar (ou \'none\' quando ele mostrar none).';
+      'Dá a este dispositivo a chave do cofre de outro dispositivo que já a tem. Você lê um código aqui e o digita no outro dispositivo; depois digita aqui a impressão digital e o código do head que ele mostrar (ou a impressão e \'none\' quando ele mostrar none).';
 
   @override
   String get arcaPairStart => 'Iniciar pareamento';
@@ -2073,7 +2073,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaPairAskFingerprint =>
-      'Agora digite a impressão digital e o código do head que o outro dispositivo mostra (ou \'none\' quando ele mostrar none). Não copie e cole: digitar os dois é o que protege você de um hub que troque a chave ou mostre um cofre antigo.';
+      'Agora digite a impressão digital e o código do head que o outro dispositivo mostra (ou a impressão e \'none\' quando ele mostrar none). Não copie e cole: digitar os dois é o que protege você de um hub que troque a chave ou mostre um cofre antigo.';
 
   @override
   String get arcaPairFingerprintLabel => 'Impressão digital e código do head';

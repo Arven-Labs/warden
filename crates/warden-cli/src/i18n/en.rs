@@ -361,7 +361,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("arca.offer_code", "this offer's code: {code}"),
     ("arca.offer_instructions", "on the device that has the key, run /arca pair grant and type this code. Read it on both screens and type it: copy and paste defeats the check. waiting… (Ctrl+D cancels)"),
     ("arca.key_fingerprint", "fingerprint of the key handed over and head code of the version accepted here: {fingerprint}"),
-    ("arca.fingerprint_instructions", "type this fingerprint and head code on the new device (or just 'none' if it shows none). If it refuses, what it received is NOT your key, or the hub is not showing your vault: do not trust this hub."),
+    ("arca.fingerprint_instructions", "type this fingerprint and head code on the new device (if it shows none, type the fingerprint followed by 'none'). If it refuses, what it received is NOT your key, or the hub is not showing your vault: check the text and whether this device has synced; if both are right, do not trust this hub."),
     ("arca.granted_ok", "key handed over. The new device still has to check the fingerprint and the head code."),
     ("arca.stored_ok", "key stored on this device."),
     ("arca.cancelled", "cancelled"),

@@ -5,8 +5,8 @@
 //! has to compare two codes, and this API makes that unskippable by type:
 //! - A cannot grant without the **typed** `verification_code` of the offer it is granting to (`grant` compares it, and a
 //!   mismatch fails before any request is made);
-//! - B cannot adopt the key without the **typed** `key_fingerprint` A shows (`Received::confirm` compares it, and a mismatch
-//!   writes nothing).
+//! - B cannot adopt the key without the **typed** text A shows: the `key_fingerprint`, followed by the head code of the version A
+//!   accepted or `none` (`Received::confirm` compares both, and anything else writes nothing).
 //!
 //! Typed means what the person typed, compared whole: case, spaces and dashes are forgiven, a single wrong digit is not.
 //!
@@ -89,8 +89,10 @@ impl SyncEngine {
     /// Refuses when the record or the local history cannot be read as a whole: showing no head then would silently drop the check,
     /// and showing a head whose parents are missing sends the new device to a cycle it can only fail.
     pub async fn arca_pairing_head(&self) -> anyhow::Result<Option<ObjectId>> {
-        let _one_sync_at_a_time = SyncLock::acquire(&crate::lock::lock_path_for(&self.manifest_path)).await?;
+        // The mode is read before the lock: a vault not in arca mode has nothing to show and must not wait behind an old sync (or need
+        // the lock file created) just to pair with the ordinary flow.
         let Some(_mode) = load_mode(&mode_path_for(&self.manifest_path))? else { return Ok(None) };
+        let _one_sync_at_a_time = SyncLock::acquire(&crate::lock::lock_path_for(&self.manifest_path)).await?;
         let secrets = self.load_secrets()?;
         let state = match DeviceState::load(&state_path_for(&self.manifest_path)) {
             Ok(Some(state)) => state,
@@ -536,16 +538,22 @@ impl Received {
             return Err(PairingError::FingerprintMismatch);
         }
         let key = VaultKey::from_bytes(self.key);
-        let (epoch, empty) = match discover_epoch(store, &key).await {
-            Ok(found) => (found.epoch, false),
-            Err(DiscoverError::Empty) => (0, true),
-            Err(DiscoverError::NoneOpens) => return Err(PairingError::Adopt("this key opens none of the vault's manifests".into())),
-            Err(DiscoverError::Store(e)) => return Err(PairingError::Hub(e.to_string())),
-        };
-        let anchor = match typed_head {
-            "none" if empty => None,
-            "none" => return Err(PairingError::NoneWithHistory),
-            head => Some(find_head(store, &key, epoch, head).await?),
+        let (epoch, anchor) = if typed_head == "none" {
+            // Decided by what the hub lists, not by whether the key opens it: any manifest means there is a history this device would
+            // take without an anchor, even one of another vault/key.
+            let ids = store.list(ObjectKind::Manifest).await.map_err(|e| PairingError::Hub(e.to_string()))?;
+            if !ids.is_empty() {
+                return Err(PairingError::NoneWithHistory);
+            }
+            (0, None)
+        } else {
+            let epoch = match discover_epoch(store, &key).await {
+                Ok(found) => found.epoch,
+                Err(DiscoverError::Empty) => 0,
+                Err(DiscoverError::NoneOpens) => return Err(PairingError::Adopt("this key opens none of the vault's manifests".into())),
+                Err(DiscoverError::Store(e)) => return Err(PairingError::Hub(e.to_string())),
+            };
+            (epoch, Some(find_head(store, &key, epoch, typed_head).await?))
         };
         engine.adopt_vault_key_anchored(self.key, epoch, anchor).map_err(|e| PairingError::Adopt(e.to_string()))
     }

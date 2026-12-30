@@ -64,7 +64,7 @@ export const sync = {
   "arcaPair.cancel": "Cancel",
   "arcaPair.confirm": "Confirm",
   "arcaPair.offerCodeHint": "Read this code to the device that has the key and type it there:",
-  "arcaPair.fingerprintHint": "Fingerprint of the key handed over and head code of the version this computer accepted (or none). Type both on the new device. If it refuses, what it received is NOT your key, or the hub is not showing your vault: do not trust this hub.",
+  "arcaPair.fingerprintHint": "Fingerprint of the key handed over and head code of the version this computer accepted. Type both on the new device (if it shows none, type the fingerprint followed by none). If it refuses, what it received is NOT your key, or the hub is not showing your vault: check the text and whether this computer has synced; if both are right, do not trust this hub.",
   "arcaPair.askCode": "Code the new device shows",
   "arcaPair.askFingerprint": "Fingerprint and head code the old device shows (or none)",
   "arcaPair.typeHint": "Read it on the other screen and type it, so you do compare the two. Pasting is off to keep you from skipping that, but it is a help, not a guarantee.",

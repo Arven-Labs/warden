@@ -361,7 +361,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("arca.offer_code", "código desta oferta: {code}"),
     ("arca.offer_instructions", "no dispositivo que tem a chave, rode /arca pair grant e digite este código. Leia nas duas telas e digite: copiar e colar anula a conferência. aguardando… (Ctrl+D cancela)"),
     ("arca.key_fingerprint", "impressão da chave entregue e código do head da versão aceita aqui: {fingerprint}"),
-    ("arca.fingerprint_instructions", "digite esta impressão e o código do head no dispositivo novo (ou só 'none', se ele mostrar none). Se ele recusar, o que ele recebeu NÃO é a sua chave, ou o hub não está mostrando o seu cofre: não confie neste hub."),
+    ("arca.fingerprint_instructions", "digite esta impressão e o código do head no dispositivo novo (se ele mostrar none, digite a impressão seguida de 'none'). Se ele recusar, o que ele recebeu NÃO é a sua chave, ou o hub não está mostrando o seu cofre: confira o texto e se este dispositivo já sincronizou; se os dois estiverem certos, não confie neste hub."),
     ("arca.granted_ok", "chave entregue. Falta o dispositivo novo conferir a impressão e o código do head."),
     ("arca.stored_ok", "chave guardada neste dispositivo."),
     ("arca.cancelled", "cancelado"),

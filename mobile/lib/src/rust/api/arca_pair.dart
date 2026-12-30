@@ -234,7 +234,7 @@ class ArcaPairStep {
   /// The device ids of the waiting offers when `kind` is `ChooseOffer`; empty otherwise.
   final List<String> offers;
 
-  /// The fingerprint of the key handed over when `kind` is `ShowFingerprint`; empty otherwise.
+  /// The fingerprint of the key handed over and the head code of the version it accepted (or `none`) when `kind` is `ShowFingerprint`; empty otherwise.
   final String fingerprint;
 
   /// Set when `kind` is `Failed`.

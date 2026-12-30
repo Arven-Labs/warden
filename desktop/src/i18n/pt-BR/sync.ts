@@ -65,7 +65,7 @@ export const syncPt: Record<keyof typeof sync, string> = {
   "arcaPair.cancel": "Cancelar",
   "arcaPair.confirm": "Confirmar",
   "arcaPair.offerCodeHint": "Leia este código no dispositivo que tem a chave e digite lá:",
-  "arcaPair.fingerprintHint": "Impressão da chave entregue e código do head da versão que este computador aceitou (ou none). Digite os dois no dispositivo novo. Se ele recusar, o que ele recebeu NÃO é a sua chave, ou o hub não está mostrando o seu cofre: não confie neste hub.",
+  "arcaPair.fingerprintHint": "Impressão da chave entregue e código do head da versão que este computador aceitou. Digite os dois no dispositivo novo (se ele mostrar none, digite a impressão seguida de none). Se ele recusar, o que ele recebeu NÃO é a sua chave, ou o hub não está mostrando o seu cofre: confira o texto e se este computador já sincronizou; se os dois estiverem certos, não confie neste hub.",
   "arcaPair.askCode": "Código que o dispositivo novo mostra",
   "arcaPair.askFingerprint": "Impressão e código do head que o dispositivo antigo mostra (ou none)",
   "arcaPair.typeHint": "Leia na outra tela e digite, para de fato comparar as duas. Colar está desligado para você não pular essa conferência, mas é uma ajuda, não uma garantia.",

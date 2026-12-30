@@ -3317,7 +3317,7 @@ abstract class AppLocalizations {
   /// No description provided for @arcaPairGrantIntro.
   ///
   /// In en, this message translates to:
-  /// **'Hands this device\'s vault key to a new device that is waiting for it. Pick the new device, type the code it shows, then type the fingerprint and head code shown here on the new device (or \'none\' when it shows none).'**
+  /// **'Hands this device\'s vault key to a new device that is waiting for it. Pick the new device, type the code it shows, then type the fingerprint and head code shown here on the new device (or the fingerprint and \'none\' when it shows none).'**
   String get arcaPairGrantIntro;
 
   /// No description provided for @arcaPairChooseOffer.
@@ -3341,7 +3341,7 @@ abstract class AppLocalizations {
   /// No description provided for @arcaPairGranted.
   ///
   /// In en, this message translates to:
-  /// **'Key sent. Now type this fingerprint and head code on the new device (or 'none' when it shows none):'**
+  /// **'Key sent. Now type this fingerprint and head code on the new device (or the fingerprint and 'none' when it shows none):'**
   String get arcaPairGranted;
 
   /// No description provided for @arcaPairErrNoOffers.
@@ -3371,7 +3371,7 @@ abstract class AppLocalizations {
   /// No description provided for @arcaPairIntro.
   ///
   /// In en, this message translates to:
-  /// **'Gives this device the vault key from another device that already has it. You will read a code here and type it on the other device, then type the fingerprint and head code that device shows back here (or 'none' when it shows none).'**
+  /// **'Gives this device the vault key from another device that already has it. You will read a code here and type it on the other device, then type the fingerprint and head code that device shows back here (or the fingerprint and 'none' when it shows none).'**
   String get arcaPairIntro;
 
   /// No description provided for @arcaPairStart.
@@ -3401,7 +3401,7 @@ abstract class AppLocalizations {
   /// No description provided for @arcaPairAskFingerprint.
   ///
   /// In en, this message translates to:
-  /// **'Now type the fingerprint and head code the other device shows (or 'none' when it shows none). Do not copy and paste: typing them is what protects you from a hub that swaps the key or shows an older vault.'**
+  /// **'Now type the fingerprint and head code the other device shows (or the fingerprint and 'none' when it shows none). Do not copy and paste: typing them is what protects you from a hub that swaps the key or shows an older vault.'**
   String get arcaPairAskFingerprint;
 
   /// No description provided for @arcaPairFingerprintLabel.

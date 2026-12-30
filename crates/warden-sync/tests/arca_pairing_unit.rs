@@ -153,3 +153,16 @@ fn exporting_gives_the_key_of_init_fresh_and_fails_when_there_is_none() {
     assert_ne!(key, [0u8; 32]);
     assert_eq!(manifest::load_secrets(&base.join("sync_secrets.json")).unwrap().unwrap().vault_key, key);
 }
+
+#[tokio::test]
+async fn pairing_head_of_a_vault_not_in_arca_mode_does_not_wait_for_the_sync_lock() {
+    let base = unique_dir("head-mode-off");
+    let device = engine(&base);
+    device.init_fresh().unwrap();
+    let manifest = base.join("sync_manifest.json");
+    let _held = warden_sync::lock::SyncLock::acquire(&warden_sync::lock::lock_path_for(&manifest)).await.unwrap();
+
+    let head = tokio::time::timeout(std::time::Duration::from_millis(250), device.arca_pairing_head()).await.expect("must not wait for the lock");
+
+    assert!(head.unwrap().is_none());
+}

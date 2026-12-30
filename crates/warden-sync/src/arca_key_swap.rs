@@ -1,7 +1,7 @@
 //! "Swap the key" (warden ADR 0002, item 4; P-49 C2): a device that still has the old key takes the new one through the pairing.
 //!
-//! The ordinary pairing (`arca_pairing_flow`) is for a device with no key at all and stays as it is. This is a separate pair of
-//! functions, so the interfaces that already speak `Shown`, `Ask` and `FlowError` do not change:
+//! The ordinary pairing (`arca_pairing_flow`) is for a device with no key at all and has its own head-code anchoring (P215). This is a
+//! separate pair of functions that keep the interfaces that speak `Shown`, `Ask` and `FlowError` unchanged:
 //! - `run_grant_replacing` on the device that rotated (A): like `run_grant`, but the text it shows holds the key's fingerprint
 //!   **and** the head code (the first 32 hex digits of the hash of A's last accepted manifest).
 //! - `run_replace_key` on the stranded device (B): the person types that text; B checks the fingerprint, finds the epoch
