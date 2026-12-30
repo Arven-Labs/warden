@@ -35,6 +35,7 @@ use arca_core::replicate::ReplicateReport;
 use arca_core::scan::Skipped;
 
 use crate::arca_key_swap::KeySwapError;
+use crate::arca_pairing::{history_of, History};
 use crate::arca_mode::{
     anchor_path_for, conflicts_dir_for, folder_path_for, incomplete_path_for, load_mode, load_verify_state, mode_path_for, save_mode, save_verify_state, state_path_for, store_path_for, swap_dir_for, swap_mark_path_for, verify_state_path_for, AnchorError, ArcaMode, ArcaVerifyState,
 };
@@ -1084,6 +1085,13 @@ impl SyncEngine {
         };
         let (engine, _roots) = self.arca_engine(mode.secret_accepted, false)?;
         engine.acknowledge_foreign(seen).await.map_err(|e| engine_failure(e, "acknowledging the newer key epochs"))
+    }
+
+    /// P215: the rotation screens ask this before making and showing the 24 words. With a pairing anchor still pending the account of
+    /// the rotation would be refused anyway (`ensure_no_pending_anchor`); the person should know before any phrase is made.
+    pub fn arca_rotation_pairing_check(&self) -> Result<(), crate::arca_rotation::RotationFailure> {
+        use crate::arca_rotation::{Remedy, RotationFailure};
+        self.ensure_no_pending_anchor().map_err(|why| RotationFailure::refused(Remedy::SyncFirst, why.to_string()))
     }
 
     /// The 24 words of the key this device uses (warden ADR 0007, P225), refused when they are not, or may not be, the key in use.
@@ -2324,43 +2332,6 @@ async fn drop_incomplete(store: &DiskStore, aside: &Path, keys: &EpochKeys, acce
     Ok(absent)
 }
 
-/// What can be reached from one manifest in the store (P215).
-struct History {
-    reached: HashSet<[u8; 32]>,
-    /// Named, and not in the store.
-    absent: Vec<[u8; 32]>,
-    /// Some manifest is in the store and does not open: what is under it cannot be told.
-    unopened: bool,
-}
-
-/// Walks every parent from `from`. Unlike `missing_parents`, a manifest that is there and does not open is not skipped: it counts
-/// against the history, or a damaged one would pass for a whole one.
-async fn history_of(store: &DiskStore, keys: &EpochKeys, from: [u8; 32]) -> Result<History, StoreError> {
-    let mut history = History { reached: HashSet::new(), absent: Vec::new(), unopened: false };
-    let mut next = vec![from];
-    while let Some(hash) = next.pop() {
-        if !history.reached.insert(hash) {
-            continue;
-        }
-        let bytes = match verified_get(store, &ObjectId { kind: ObjectKind::Manifest, hash }).await {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) => {
-                history.absent.push(hash);
-                continue;
-            }
-            Err(StoreError::Corrupt | StoreError::Unavailable(std::io::ErrorKind::InvalidData)) => {
-                history.unopened = true;
-                continue;
-            }
-            Err(error) => return Err(error),
-        };
-        match Manifest::open(keys, &bytes) {
-            Ok(manifest) => next.extend(manifest.base_version.iter().chain(&manifest.merged_from).map(|parent| parent.0)),
-            Err(_) => history.unopened = true,
-        }
-    }
-    Ok(history)
-}
 
 /// Why the anchored history cannot be taken, or `None` when it is whole. "Damaged" only when nothing is missing for another reason:
 /// the hub lists every absent one and could not give it whole.
@@ -5423,7 +5394,7 @@ mod tests {
 
     // ---------- pairing into a vault that was already rotated (P-49 C1: the epoch is found, not assumed) ----------
 
-    use crate::arca_pairing::{key_fingerprint, PairingError, Received};
+    use crate::arca_pairing::{head_code, key_fingerprint, PairingError, Received};
     use arca_core::object::ObjectKind;
     use arca_core::store::{BlobStore, Capabilities, StoreError};
     use std::future::{ready, Future};
@@ -5433,9 +5404,31 @@ mod tests {
         DiskStore::open(store_path_for(&device.base.join("sync_manifest.json"))).unwrap()
     }
 
-    /// What B does after A granted `key` and the person typed A's fingerprint.
+    /// What B does after A granted `key` and the person typed A's fingerprint and the head code of a version that opens with the key
+    /// at the epoch the store announces (or `none` for a store with no manifest).
     async fn pair_b_with<S: BlobStore>(b: &Device, key: [u8; 32], store: &S) -> Result<(), PairingError> {
-        Received::from_key_for_test(key).confirm(&key_fingerprint(&key), store, &b.engine).await
+        let ids = store.list(ObjectKind::Manifest).await.unwrap();
+        let typed = if ids.is_empty() {
+            format!("{} none", key_fingerprint(&key))
+        } else {
+            let epoch = match arca_core::discover::discover_epoch(store, &VaultKey::from_bytes(key)).await {
+                Ok(found) => found.epoch,
+                Err(_) => 0,
+            };
+            let keys = EpochKeys::derive(&VaultKey::from_bytes(key), epoch);
+            let mut head = None;
+            for id in ids {
+                if let Ok(Some(bytes)) = verified_get(store, &id).await {
+                    if Manifest::open(&keys, &bytes).is_ok() {
+                        head = Some(head_code(&id));
+                        break;
+                    }
+                }
+            }
+            let head = head.unwrap_or_else(|| "0000-0000-0000-0000-0000-0000-0000-0000".to_string());
+            format!("{} {head}", key_fingerprint(&key))
+        };
+        Received::from_key_for_test(key).confirm(&typed, store, &b.engine).await
     }
 
     #[tokio::test]

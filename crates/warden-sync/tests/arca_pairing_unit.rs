@@ -127,6 +127,22 @@ fn adopting_a_key_on_a_device_that_has_one_fails_and_leaves_it() {
 }
 
 #[test]
+fn adopting_a_key_clears_a_leftover_anchor_and_a_refused_adoption_keeps_it() {
+    use warden_sync::arca_mode::anchor_path_for;
+    let base = unique_dir("adopt-anchor");
+    let device = engine(&base);
+    let anchor = anchor_path_for(&base.join("sync_manifest.json"));
+    std::fs::write(&anchor, b"left over").unwrap();
+
+    device.adopt_vault_key([7u8; 32], 0).unwrap();
+    assert!(!anchor.exists(), "no anchor of an earlier pairing survives a new key without one");
+
+    std::fs::write(&anchor, b"left over").unwrap();
+    assert!(device.adopt_vault_key([9u8; 32], 0).is_err());
+    assert!(anchor.exists(), "a refused adoption does not touch the anchor");
+}
+
+#[test]
 fn exporting_gives_the_key_of_init_fresh_and_fails_when_there_is_none() {
     let base = unique_dir("export");
     let device = engine(&base);
@@ -136,4 +152,17 @@ fn exporting_gives_the_key_of_init_fresh_and_fails_when_there_is_none() {
     let key = device.export_vault_key().unwrap();
     assert_ne!(key, [0u8; 32]);
     assert_eq!(manifest::load_secrets(&base.join("sync_secrets.json")).unwrap().unwrap().vault_key, key);
+}
+
+#[tokio::test]
+async fn pairing_head_of_a_vault_not_in_arca_mode_does_not_wait_for_the_sync_lock() {
+    let base = unique_dir("head-mode-off");
+    let device = engine(&base);
+    device.init_fresh().unwrap();
+    let manifest = base.join("sync_manifest.json");
+    let _held = warden_sync::lock::SyncLock::acquire(&warden_sync::lock::lock_path_for(&manifest)).await.unwrap();
+
+    let head = tokio::time::timeout(std::time::Duration::from_millis(250), device.arca_pairing_head()).await.expect("must not wait for the lock");
+
+    assert!(head.unwrap().is_none());
 }

@@ -4477,6 +4477,9 @@ enum ArcaRotate {
     Cancelled,
     Done,
     Refused(RotationError),
+    /// A refusal before any phrase was made or shown (the pairing anchor is pending, P215): no "the phrase is discarded" line,
+    /// because no phrase existed.
+    RefusedBeforePhrase(RotationError),
     /// A refusal with `Remedy::NothingToResume` (warden ADR 0004): no manifest of a new key is in the local store, or the words are
     /// those of a stopped swap between devices, so there is nothing to resume. The text is the cause the core gave, without its English hint; it says what to do in the CLI's own words.
     NothingToResume(String),
@@ -4512,6 +4515,11 @@ async fn arca_rotate_run(engine: &warden_sync::SyncEngine, pending: PendingRotat
 /// ends by saying the phrase that was shown is discarded (the person may throw the paper away). `Failed` is the one that may have
 /// written something: it sends the person to resume with the same 24 words and never to a new key, and never calls the phrase void.
 fn rotation_error_lines(error: &RotationError, resuming: bool) -> Vec<String> {
+    rotation_error_lines_for(error, resuming, true)
+}
+
+/// Same, saying whether a phrase had been shown (`phrase_shown`): a refusal before it makes no "discard the phrase" sense.
+fn rotation_error_lines_for(error: &RotationError, resuming: bool, phrase_shown: bool) -> Vec<String> {
     let command = if resuming { "/arca rotate resume" } else { "/arca rotate" };
     let (line, wrote_nothing) = match error {
         RotationError::NotDeclared => (tr!("arca.rotate_not_declared", command = command), true),
@@ -4523,7 +4531,7 @@ fn rotation_error_lines(error: &RotationError, resuming: bool) -> Vec<String> {
         RotationError::Failed(why) => (tr!("arca.rotate_partial", why = why), false),
     };
     let mut lines = vec![line];
-    if wrote_nothing && !resuming {
+    if wrote_nothing && !resuming && phrase_shown {
         lines.push(tr!("arca.rotate_discarded"));
     }
     lines
@@ -4752,6 +4760,7 @@ async fn finish_arca_rotate(terminal: &mut CliTerminal, engine: &warden_sync::Sy
     match outcome {
         ArcaRotate::Cancelled => rotation_cancelled_card(terminal, resuming),
         ArcaRotate::Refused(error) => render_message_card(terminal, "arca", error_style(), rotation_error_lines(&error, resuming).into_iter().map(|line| (line, error_style())).collect()),
+        ArcaRotate::RefusedBeforePhrase(error) => render_message_card(terminal, "arca", error_style(), rotation_error_lines_for(&error, resuming, false).into_iter().map(|line| (line, error_style())).collect()),
         ArcaRotate::NothingToResume(cause) => render_message_card(terminal, "arca", error_style(), nothing_to_resume_lines(&cause, resuming).into_iter().map(|line| (line, error_style())).collect()),
         ArcaRotate::Done => {
             let _ = render_message_card(terminal, "arca", accent_style(), vec![(tr!("arca.rotate_sending"), Style::default())]);
@@ -4773,6 +4782,9 @@ async fn cmd_arca_rotate(terminal: &mut CliTerminal, session: &CliSession) -> an
     let engine = make_sync_engine(session)?;
     if engine.arca_mode()?.is_none() {
         return arca_error_card(terminal, tr!("arca.rotate_needs_mode"));
+    }
+    if let Err(failure) = engine.arca_rotation_pairing_check() {
+        return finish_arca_rotate(terminal, &engine, ArcaRotate::RefusedBeforePhrase(failure.error), false).await;
     }
     // Before a key is made or anything is shown: a terminal that cannot show all 24 words would let the person confirm a view that
     // was cut. The size is looked at again while the words are on the screen (`PhraseScreen::Resized`).
@@ -4800,6 +4812,9 @@ async fn cmd_arca_rotate_resume(terminal: &mut CliTerminal, session: &CliSession
     let engine = make_sync_engine(session)?;
     if engine.arca_mode()?.is_none() {
         return arca_error_card(terminal, tr!("arca.rotate_needs_mode"));
+    }
+    if let Err(failure) = engine.arca_rotation_pairing_check() {
+        return finish_arca_rotate(terminal, &engine, ArcaRotate::RefusedBeforePhrase(failure.error), true).await;
     }
     render_message_card(terminal, "arca", accent_style(), vec![(tr!("arca.rotate_resume_intro"), Style::default())])?;
     discard_pending_keys();
@@ -6417,12 +6432,19 @@ mod tests {
     }
 
     #[test]
-    fn the_plain_pairing_screens_do_not_change() {
+    fn the_plain_pairing_screens_say_to_type_the_fingerprint_and_the_head_code_or_none() {
         speak(i18n::Locale::En);
         let offer = shown_lines(Shown::OfferCode("1234".into()), false).join("\n");
         assert!(offer.contains("/arca pair grant") && !offer.contains("/arca swap"), "{offer}");
-        assert_eq!(ask_title(Ask::FingerprintShownByTheOldDevice, false), tr!("arca.ask_fingerprint"));
-        assert!(!ask_title(Ask::FingerprintShownByTheOldDevice, false).contains("head code"));
+        let key = shown_lines(Shown::KeyFingerprint("0123456789abcdef none".into()), false).join("\n");
+        assert!(key.contains("0123456789abcdef none") && key.contains("head code") && key.contains("none"), "{key}");
+        let asked = ask_title(Ask::FingerprintShownByTheOldDevice, false);
+        assert!(asked.contains("fingerprint") && asked.contains("head code") && asked.contains("none"), "{asked}");
+        speak(i18n::Locale::PtBr);
+        let key_pt = shown_lines(Shown::KeyFingerprint("0123456789abcdef none".into()), false).join("\n");
+        assert!(key_pt.contains("código do head") && key_pt.contains("none"), "{key_pt}");
+        let asked_pt = ask_title(Ask::FingerprintShownByTheOldDevice, false);
+        assert!(asked_pt.contains("impressão") && asked_pt.contains("código do head") && asked_pt.contains("none"), "{asked_pt}");
     }
 
     #[test]
@@ -9112,6 +9134,16 @@ mod tests {
             assert_eq!(*refusing.offered.borrow(), ON);
         }
     }
+    #[test]
+    fn a_refusal_before_any_phrase_does_not_say_the_phrase_was_discarded() {
+        speak(i18n::Locale::En);
+        let error = RotationError::Refused("this device has not checked the version from its pairing yet".into());
+        let before = rotation_error_lines_for(&error, false, false).join("\n");
+        assert!(!before.contains("phrase that was shown is discarded"), "{before}");
+        let after = rotation_error_lines(&error, false).join("\n");
+        assert!(after.contains("phrase that was shown is discarded"), "{after}");
+    }
+
 }
 
 #[cfg(test)]

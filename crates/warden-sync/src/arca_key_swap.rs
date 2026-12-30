@@ -1,7 +1,7 @@
 //! "Swap the key" (warden ADR 0002, item 4; P-49 C2): a device that still has the old key takes the new one through the pairing.
 //!
-//! The ordinary pairing (`arca_pairing_flow`) is for a device with no key at all and stays as it is. This is a separate pair of
-//! functions, so the interfaces that already speak `Shown`, `Ask` and `FlowError` do not change:
+//! The ordinary pairing (`arca_pairing_flow`) is for a device with no key at all and has its own head-code anchoring (P215). This is a
+//! separate pair of functions that keep the interfaces that speak `Shown`, `Ask` and `FlowError` unchanged:
 //! - `run_grant_replacing` on the device that rotated (A): like `run_grant`, but the text it shows holds the key's fingerprint
 //!   **and** the head code (the first 32 hex digits of the hash of A's last accepted manifest).
 //! - `run_replace_key` on the stranded device (B): the person types that text; B checks the fingerprint, finds the epoch
@@ -19,13 +19,10 @@ use arca_core::hub::HubStore;
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::store::BlobStore;
 
-use crate::arca_pairing::{grant, key_fingerprint, list_offers, HubAccess, PairingError};
+use crate::arca_pairing::{grant, key_fingerprint, list_offers, HubAccess, PairingError, FINGERPRINT_HEX, HEAD_CODE_HEX};
+pub use crate::arca_pairing::head_code;
 use crate::arca_pairing_flow::{publish_and_await_grant, Ask, FlowError, PairingPrompts, Shown};
 use crate::SyncEngine;
-
-/// Hex digits of the manifest hash the head code carries (128 bits), and of the fingerprint (`key_fingerprint`, 64 bits).
-const HEAD_CODE_HEX: usize = 32;
-const FINGERPRINT_HEX: usize = 16;
 
 /// Why a key swap did not happen. When it is neither `Failed` nor `HistoryGap`, nothing was written on this device. After those two
 /// the vault and the key are as before, and so is what the arca keeps here (P230): an error in the last step puts it back, short of
@@ -51,12 +48,6 @@ pub enum KeySwapError {
     Pairing(PairingError),
     /// Anything else (the hub, the disk). A swap that stopped is finished by running it again.
     Failed(String),
-}
-
-/// The head code of a manifest: the first 32 hex digits of its hash, in groups of four (`0123-4567-...`).
-pub fn head_code(id: &ObjectId) -> String {
-    let hex: String = id.hash.iter().take(HEAD_CODE_HEX / 2).map(|byte| format!("{byte:02x}")).collect();
-    hex.as_bytes().chunks(4).map(|group| std::str::from_utf8(group).unwrap_or_default()).collect::<Vec<_>>().join("-")
 }
 
 /// What the person typed with spaces, dashes and case taken out.
@@ -136,5 +127,6 @@ fn from_flow(error: FlowError) -> KeySwapError {
         FlowError::NoKey(why) => KeySwapError::NoKey(why),
         other @ FlowError::AlreadyHasKey => KeySwapError::Failed(other.to_string()),
         FlowError::Anchor(why) => KeySwapError::NoKey(why.to_string()),
+        FlowError::HistoryIncomplete(why) => KeySwapError::NoKey(why),
     }
 }

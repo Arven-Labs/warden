@@ -7,8 +7,9 @@ import '../src/rust/api/arca_pair.dart' as bridge;
 
 /// Pairs this phone, as the NEW device, with another that already has the vault key (arca pairing through the hub).
 ///
-/// The phone shows a code to type on the other device, and later asks for the fingerprint the other device shows. That field
-/// takes only typed characters: copying the fingerprint across would defeat the check against a hub that swaps the key.
+/// The phone shows a code to type on the other device, and later asks for the fingerprint and head code (or `none`) the other device
+/// shows. That field takes only typed characters: copying the fingerprint across would defeat the check against a hub that swaps the
+/// key.
 class ArcaPairScreen extends StatefulWidget {
   const ArcaPairScreen({super.key, this.backend, this.swap});
 
@@ -26,7 +27,7 @@ enum _Phase { loading, noHub, ready, waiting, asking, choosing, askingCode, done
 
 class _ArcaPairScreenState extends State<ArcaPairScreen> {
   late final ArcaPairBackend _backend = widget.backend ?? BridgeArcaPairBackend();
-  /// What the person types in the current step: the fingerprint (new device) or the offer code (the device that grants).
+  /// What the person types in the current step: the fingerprint and head code or `none` (new device) or the offer code (the device that grants).
   final _typed = TextEditingController();
 
   _Phase _phase = _Phase.loading;

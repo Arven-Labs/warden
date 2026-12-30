@@ -160,7 +160,7 @@ async fn a_key_goes_from_one_device_to_another_when_both_codes_are_typed_right()
     // B reads it; the person types A's fingerprint on B; only then is the key stored.
     let received = offer.receive(&b).await.unwrap().expect("a grant is waiting");
     assert!(!b_device.engine.is_initialized(), "nothing is written before the fingerprint is confirmed");
-    received.confirm(&key_fingerprint(&key), &b.manifests(), &b_device.engine).await.unwrap();
+    received.confirm(&format!("{} none", key_fingerprint(&key)), &b.manifests(), &b_device.engine).await.unwrap();
 
     assert_eq!(b_device.engine.export_vault_key().unwrap(), key);
 }
@@ -249,7 +249,7 @@ async fn reading_with_no_grant_waiting_is_none_and_so_is_reading_twice() {
     let listed = list_offers(&a).await.unwrap();
     grant(&a, &listed[0], &offer.code(), &key).await.unwrap();
     let received = offer.receive(&b).await.unwrap().unwrap();
-    received.confirm(&key_fingerprint(&key), &b.manifests(), &b_device.engine).await.unwrap();
+    received.confirm(&format!("{} none", key_fingerprint(&key)), &b.manifests(), &b_device.engine).await.unwrap();
     assert!(offer.receive(&b).await.unwrap().is_none(), "a grant is read once");
 }
 
@@ -290,7 +290,7 @@ async fn the_errors_say_what_is_wrong_with_the_hub_or_the_token() {
     assert!(matches!(Offer::publish(&b, "dev-b").await, Err(PairingError::Forbidden)));
 
     // The messages are for a person: none of them is empty.
-    for error in [PairingError::InsecureUrl, PairingError::BadUrl, PairingError::NotAvailable, PairingError::Unauthorized, PairingError::Forbidden, PairingError::Conflict, PairingError::NoOffer, PairingError::CodeMismatch, PairingError::FingerprintMismatch, PairingError::Adopt("x".into()), PairingError::Hub("x".into())] {
+    for error in [PairingError::InsecureUrl, PairingError::BadUrl, PairingError::NotAvailable, PairingError::Unauthorized, PairingError::Forbidden, PairingError::Conflict, PairingError::NoOffer, PairingError::CodeMismatch, PairingError::FingerprintMismatch, PairingError::HeadMismatch, PairingError::NoneWithHistory, PairingError::Adopt("x".into()), PairingError::Hub("x".into())] {
         assert!(!error.to_string().is_empty(), "{error:?}");
     }
 }

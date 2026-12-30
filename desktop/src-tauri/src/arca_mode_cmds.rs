@@ -532,6 +532,7 @@ fn set_slot(runner: &SyncRunner, slot: &RotationSlot, key: Option<PendingRotatio
 /// show once. Writes nothing to the vault.
 pub fn rotation_begin(engine: &SyncEngine, runner: &SyncRunner, slot: &RotationSlot) -> Result<RotationStart, String> {
     require_arca_mode(engine)?;
+    engine.arca_rotation_pairing_check().map_err(|failure| failure.error.to_string())?;
     let pending = PendingRotation::generate().map_err(|e| format!("{e:#}"))?;
     let phrase = pending.phrase().map_err(|e| e.to_string())?;
     let start = RotationStart { phrase: phrase.words().map(str::to_string).collect(), positions: pending.positions() };
@@ -544,6 +545,7 @@ pub fn rotation_begin(engine: &SyncEngine, runner: &SyncRunner, slot: &RotationS
 /// was waiting keeps waiting; an empty slot stays empty).
 pub fn rotation_resume(engine: &SyncEngine, runner: &SyncRunner, slot: &RotationSlot, phrase: &str) -> Result<(), String> {
     require_arca_mode(engine)?;
+    engine.arca_rotation_pairing_check().map_err(|failure| failure.error.to_string())?;
     let pending = PendingRotation::from_phrase(phrase).map_err(|e| e.to_string())?;
     set_slot(runner, slot, Some(pending));
     Ok(())
@@ -1126,6 +1128,16 @@ mod tests {
     /// The words the screen asks to type back, read off what `rotation_begin` showed.
     fn asked(start: &RotationStart) -> Vec<String> {
         start.positions.iter().map(|position| start.phrase[position - 1].clone()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_rotation_with_the_pairing_anchor_pending_refuses_before_showing_the_24_words() {
+        let device = device_in_arca_mode("rotation-anchor").await;
+        std::fs::write(warden_sync::arca_mode::anchor_path_for(&device.base.join("sync_manifest.json")), b"pending").unwrap();
+        let slot = RotationSlot::default();
+        let error = rotation_begin(&device.engine, &device.runner, &slot).unwrap_err();
+        assert!(error.contains("pairing"), "{error}");
+        assert!(slot.lock().unwrap().is_none(), "no key is made or kept");
     }
 
     #[test]

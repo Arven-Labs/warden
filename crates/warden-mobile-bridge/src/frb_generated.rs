@@ -1636,6 +1636,10 @@ impl SseDecode for crate::api::arca_pair::ArcaPairErrorKind {
             21 => crate::api::arca_pair::ArcaPairErrorKind::NoAcceptedHead,
             22 => crate::api::arca_pair::ArcaPairErrorKind::KeyOpensNothing,
             23 => crate::api::arca_pair::ArcaPairErrorKind::Hub,
+            24 => crate::api::arca_pair::ArcaPairErrorKind::AnchorPending,
+            25 => crate::api::arca_pair::ArcaPairErrorKind::HistoryIncomplete,
+            26 => crate::api::arca_pair::ArcaPairErrorKind::HeadMismatch,
+            27 => crate::api::arca_pair::ArcaPairErrorKind::NoneWithHistory,
             _ => unreachable!("Invalid variant for ArcaPairErrorKind: {}", inner),
         };
     }
@@ -2365,6 +2369,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::arca_pair::ArcaPairErrorKind 
             Self::NoAcceptedHead => 21.into_dart(),
             Self::KeyOpensNothing => 22.into_dart(),
             Self::Hub => 23.into_dart(),
+            Self::AnchorPending => 24.into_dart(),
+            Self::HistoryIncomplete => 25.into_dart(),
+            Self::HeadMismatch => 26.into_dart(),
+            Self::NoneWithHistory => 27.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -2856,6 +2864,10 @@ impl SseEncode for crate::api::arca_pair::ArcaPairErrorKind {
                 crate::api::arca_pair::ArcaPairErrorKind::NoAcceptedHead => 21,
                 crate::api::arca_pair::ArcaPairErrorKind::KeyOpensNothing => 22,
                 crate::api::arca_pair::ArcaPairErrorKind::Hub => 23,
+                crate::api::arca_pair::ArcaPairErrorKind::AnchorPending => 24,
+                crate::api::arca_pair::ArcaPairErrorKind::HistoryIncomplete => 25,
+                crate::api::arca_pair::ArcaPairErrorKind::HeadMismatch => 26,
+                crate::api::arca_pair::ArcaPairErrorKind::NoneWithHistory => 27,
                 _ => {
                     unimplemented!("");
                 }

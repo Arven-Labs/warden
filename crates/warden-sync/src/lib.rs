@@ -41,6 +41,9 @@ pub mod syncignore;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
+use arca_core::manifest::Hash32;
+use arca_core::object::{ObjectId, ObjectKind};
+use arca_core::state::DeviceState;
 use warden_core::memory::Vault;
 
 pub use arweave::ArweaveClient;
@@ -222,6 +225,7 @@ impl SyncEngine {
     /// device that already has a vault key (`is_initialized() == true`).
     pub async fn pairing_host(&self) -> anyhow::Result<pairing::PairingHost> {
         self.ensure_no_pending_anchor()?;
+        self.ensure_lan_pairing_allowed()?;
         let secrets = self.load_secrets()?;
         let manifest = manifest::load_manifest(&self.manifest_path)?;
         pairing::PairingHost::start(&secrets, &manifest).await
@@ -231,21 +235,28 @@ impl SyncEngine {
     /// over. Errors if this device already has one — pairing an already-initialized device would
     /// silently discard its existing key and orphan whatever it had already pushed.
     pub async fn pairing_join(&self, code: &str) -> anyhow::Result<()> {
+        self.ensure_lan_pairing_allowed()?;
         // The LAN pairing is the Arweave/git motors', which know no key epoch.
         self.adopt_lan_material(pairing::join(code).await?)
     }
 
     /// Same as `pairing_join`, but sweeps only `hosts` — used by tests.
     pub async fn pairing_join_with_hosts(&self, code: &str, hosts: Vec<Ipv4Addr>) -> anyhow::Result<()> {
+        self.ensure_lan_pairing_allowed()?;
         self.adopt_lan_material(pairing::join_with_hosts(code, hosts).await?)
     }
 
     fn adopt_lan_material(&self, material: pairing::JoinedKeyMaterial) -> anyhow::Result<()> {
-        // Only for a device without a key: the anchor of a device that has one is kept (`adopt_joined_material` refuses it).
-        if !self.is_initialized() {
-            self.drop_leftover_anchor()?;
+        // The anchor of a device that already has a key is kept (`adopt_joined_material` refuses it before touching anything).
+        self.adopt_joined_material(material, 0, None)
+    }
+
+    /// P215: the LAN pairing does not know the key epoch or the version to check, so it refuses a vault that is in arca mode.
+    fn ensure_lan_pairing_allowed(&self) -> anyhow::Result<()> {
+        match arca_mode::load_mode(&arca_mode::mode_path_for(&self.manifest_path))? {
+            None => Ok(()),
+            Some(_) => anyhow::bail!("this vault is in arca mode: the LAN pairing does not work with it; pair this device through the hub (arca pairing) instead"),
         }
-        self.adopt_joined_material(material, 0)
     }
 
     /// P215: an anchor left by an earlier key says nothing about the one this device is getting.
@@ -292,12 +303,30 @@ impl SyncEngine {
     /// `arca_core::discover::discover_epoch`, or passes 0 for a vault that never rotated.
     pub fn adopt_vault_key(&self, vault_key: [u8; 32], key_epoch: u32) -> anyhow::Result<()> {
         // No `owner_address` and no `last_tx_id`: nothing has been fetched or applied here yet.
-        self.adopt_joined_material(pairing::JoinedKeyMaterial { vault_key, owner_address: None }, key_epoch)
+        self.adopt_vault_key_anchored(vault_key, key_epoch, None)
     }
 
-    fn adopt_joined_material(&self, material: pairing::JoinedKeyMaterial, key_epoch: u32) -> anyhow::Result<()> {
+    /// P215: like `adopt_vault_key`, with an optional anchor to replace any leftover one with, before the key is saved. `None`
+    /// removes a leftover anchor (the `none` typed at the pairing, or a caller with no version to check). A device that already
+    /// has a key is refused without touching the anchor.
+    pub(crate) fn adopt_vault_key_anchored(&self, vault_key: [u8; 32], key_epoch: u32, anchor: Option<ObjectId>) -> anyhow::Result<()> {
+        self.adopt_joined_material(pairing::JoinedKeyMaterial { vault_key, owner_address: None }, key_epoch, anchor)
+    }
+
+    fn adopt_joined_material(&self, material: pairing::JoinedKeyMaterial, key_epoch: u32, anchor: Option<ObjectId>) -> anyhow::Result<()> {
         if self.is_initialized() {
             anyhow::bail!("this device already has sync set up — pairing now would overwrite the existing key");
+        }
+        match anchor {
+            Some(id) => {
+                // The pairing resolved and opened the manifest before calling this; a wrong kind here would be a caller bug, not a
+                // reason to save a key without the anchor.
+                anyhow::ensure!(id.kind == ObjectKind::Manifest, "the pairing anchor is not a manifest");
+                DeviceState { key_epoch, last_accepted: Hash32(id.hash) }
+                    .save(&arca_mode::anchor_path_for(&self.manifest_path))
+                    .map_err(|e| anyhow::Error::from(e).context("writing the pairing anchor"))?;
+            }
+            None => self.drop_leftover_anchor()?,
         }
         let secrets = manifest::SyncSecrets { version: 1, device_id: manifest::generate_device_id(), vault_key: material.vault_key, key_epoch };
         manifest::save_secrets(&self.secrets_path, &secrets)?;

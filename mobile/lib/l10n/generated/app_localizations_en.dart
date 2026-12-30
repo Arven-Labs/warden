@@ -2016,7 +2016,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get arcaPairGrantIntro =>
-      'Hands this device\'s vault key to a new device that is waiting for it. Pick the new device, type the code it shows, then type the fingerprint shown here on the new device.';
+      'Hands this device\'s vault key to a new device that is waiting for it. Pick the new device, type the code it shows, then type the fingerprint and head code shown here on the new device (or the fingerprint and \'none\' when it shows none).';
 
   @override
   String get arcaPairChooseOffer =>
@@ -2031,7 +2031,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get arcaPairGranted =>
-      'Key sent. Now type this fingerprint on the new device:';
+      'Key sent. Now type this fingerprint and head code on the new device (or the fingerprint and \'none\' when it shows none):';
 
   @override
   String get arcaPairErrNoOffers =>
@@ -2050,7 +2050,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get arcaPairIntro =>
-      'Gives this device the vault key from another device that already has it. You will read a code here and type it on the other device, then type the fingerprint that device shows back here.';
+      'Gives this device the vault key from another device that already has it. You will read a code here and type it on the other device, then type the fingerprint and head code that device shows back here (or the fingerprint and \'none\' when it shows none).';
 
   @override
   String get arcaPairStart => 'Start pairing';
@@ -2067,10 +2067,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get arcaPairAskFingerprint =>
-      'Now type the fingerprint the other device shows. Do not copy and paste it: typing it is what protects you from a hub that swaps the key.';
+      'Now type the fingerprint and head code the other device shows (or the fingerprint and \'none\' when it shows none). Do not copy and paste: typing them is what protects you from a hub that swaps the key or shows an older vault.';
 
   @override
-  String get arcaPairFingerprintLabel => 'Fingerprint';
+  String get arcaPairFingerprintLabel => 'Fingerprint and head code';
 
   @override
   String get arcaPairConfirm => 'Confirm';
@@ -2214,6 +2214,22 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get arcaPairErrKeyOpensNothing =>
       'This key does not open the vault the hub shows. Nothing was changed on this device. Check the other device, and do not trust this hub until you have.';
+
+  @override
+  String get arcaPairErrAnchorPending =>
+      'This device has not checked the version from its pairing yet. Sync this device first (Arca mode, Sync now), then hand the key over.';
+
+  @override
+  String get arcaPairErrHistoryIncomplete =>
+      'This device\'s vault history is not whole, so it cannot show the version to check. Sync this device with the hub first; if it keeps happening, do not hand the key over from this device.';
+
+  @override
+  String get arcaPairErrHeadMismatch =>
+      'The head code does not match any version of this vault the hub holds. Nothing was saved. Check the text on the other device, and that it has synced; if both are right, do not trust this hub.';
+
+  @override
+  String get arcaPairErrNoneWithHistory =>
+      'The other device showed none, but the hub already holds manifests. Sync the other device first, then pair this one again.';
 
   @override
   String get arcaSwapErrNoOffers =>
@@ -2466,7 +2482,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get arcaRotationCauseSyncFirst =>
-      'The copies of the vault do not agree yet, or an interrupted update is waiting. Sync first, then try again.';
+      'The copies of the vault do not agree yet, an interrupted update is waiting, or this device has not checked the version from its pairing yet. Sync first, then try again.';
 
   @override
   String get arcaRotationCauseStorageChanged =>

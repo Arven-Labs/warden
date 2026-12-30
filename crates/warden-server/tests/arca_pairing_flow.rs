@@ -4,6 +4,7 @@
 mod support;
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,13 +12,29 @@ use warden_core::memory::Vault;
 use warden_core::orchestrator::Orchestrator;
 use warden_server::arca_api::ArcaLimits;
 use warden_server::{PairingProof, PairingStore, Server};
-use warden_sync::arca_pairing::{key_fingerprint, list_offers, HubAccess, Offer, PairingError, PendingOffer};
+use warden_sync::arca_mode::{anchor_path_for, store_path_for};
+use warden_sync::arca_pairing::{head_code, key_fingerprint, list_offers, HubAccess, Offer, PairingError, PendingOffer};
 use warden_sync::arca_pairing_flow::{channel_prompts, run_grant, run_offer, Ask, FlowError, PairEvent, PairReply, PairingPrompts, PairingSide, Shown, Wait};
+use warden_sync::arca_sync::{BlobStore, HubStore};
 use warden_sync::SyncEngine;
 
 struct Hub {
     addr: SocketAddr,
     devices: PairingStore,
+}
+
+impl Hub {
+    /// A store for an approved device of the one owner every device here belongs to.
+    fn store(&self, id: &str) -> HubStore {
+        let proof = if self.devices.list().unwrap().is_empty() {
+            PairingProof::PairingKey
+        } else {
+            PairingProof::Invite(self.devices.create_invite("test", Duration::from_secs(60)).unwrap())
+        };
+        let token = self.devices.authenticate_as(id, id, None, proof).unwrap().unwrap().issued_token.unwrap();
+        self.devices.approve(id).unwrap();
+        HubStore::new(&format!("http://{}", self.addr), &token).unwrap()
+    }
 }
 
 async fn hub() -> Hub {
@@ -46,10 +63,16 @@ impl Hub {
     }
 }
 
-fn device(name: &str) -> Arc<SyncEngine> {
+fn device_paths(name: &str) -> (Arc<SyncEngine>, PathBuf) {
     let base = support::unique_temp_dir(&format!("warden-sync-flow-{name}"));
     std::fs::create_dir_all(&base).unwrap();
-    Arc::new(SyncEngine::new(base.join("vault"), base.join("config.toml"), base.join("sync_secrets.json"), base.join("sync_manifest.json")))
+    let manifest = base.join("sync_manifest.json");
+    let engine = Arc::new(SyncEngine::new(base.join("vault"), base.join("config.toml"), base.join("sync_secrets.json"), manifest));
+    (engine, base)
+}
+
+fn device(name: &str) -> Arc<SyncEngine> {
+    device_paths(name).0
 }
 
 fn a_device_with_a_key(name: &str) -> (Arc<SyncEngine>, [u8; 32]) {
@@ -126,7 +149,7 @@ async fn the_key_moves_when_the_person_types_both_codes_right() {
     let b_task = tokio::spawn({
         let b_engine = b_engine.clone();
         async move {
-            let mut script = Script { typed: Some(key_fingerprint(&key).to_uppercase().replace('-', " ")), ..Script::default() };
+            let mut script = Script { typed: Some(format!("{} none", key_fingerprint(&key)).to_uppercase().replace('-', " ")), ..Script::default() };
             let result = run_offer(&b, "dev-b", &b_engine, &mut script, POLL, WAIT).await;
             (result, script)
         }
@@ -138,7 +161,7 @@ async fn the_key_moves_when_the_person_types_both_codes_right() {
     run_grant(&a, &a_engine, &mut a_script).await.unwrap();
 
     assert_eq!(a_script.asked, vec![Ask::CodeShownByTheNewDevice]);
-    assert_eq!(a_script.shown, vec![Shown::KeyFingerprint(key_fingerprint(&key))], "A shows the key's fingerprint and nothing else");
+    assert_eq!(a_script.shown, vec![Shown::KeyFingerprint(format!("{} none", key_fingerprint(&key)))], "A shows the fingerprint and none when it has no accepted version");
 
     let (b_result, b_script) = b_task.await.unwrap();
     b_result.unwrap();
@@ -393,11 +416,11 @@ async fn a_window_moves_the_key_when_the_person_types_both_codes_right() {
     reply(&a_side, PairReply::Picked(0));
     assert_eq!(next_event(&mut a_side).await, PairEvent::Ask(Ask::CodeShownByTheNewDevice));
     reply(&a_side, PairReply::Typed(code));
-    assert_eq!(next_event(&mut a_side).await, PairEvent::Show(Shown::KeyFingerprint(key_fingerprint(&key))));
+    assert_eq!(next_event(&mut a_side).await, PairEvent::Show(Shown::KeyFingerprint(format!("{} none", key_fingerprint(&key)))));
     a_task.await.unwrap().unwrap();
 
     assert_eq!(next_event(&mut b_side).await, PairEvent::Ask(Ask::FingerprintShownByTheOldDevice));
-    reply(&b_side, PairReply::Typed(key_fingerprint(&key)));
+    reply(&b_side, PairReply::Typed(format!("{} none", key_fingerprint(&key))));
     b_task.await.unwrap().unwrap();
     assert_eq!(b_engine.export_vault_key().unwrap(), key);
 }
@@ -513,7 +536,7 @@ async fn text_sent_while_b_waits_never_answers_the_fingerprint_question() {
     let code = b_shows_its_code(&mut b_side).await;
 
     // The person types on B before any question was asked; with the right fingerprint, even: it must still not count.
-    reply(&b_side, PairReply::Typed(key_fingerprint(&key)));
+    reply(&b_side, PairReply::Typed(format!("{} none", key_fingerprint(&key))));
     tokio::time::sleep(POLL * 3).await;
     let a_task = tokio::spawn(async move { run_grant(&a, &a_engine, &mut a_prompts).await });
     next_event(&mut a_side).await;
@@ -588,4 +611,191 @@ async fn an_offer_number_outside_the_list_or_giving_up_at_the_choice_grants_noth
         assert!(matches!(a_task.await.unwrap(), Err(FlowError::Cancelled)));
         assert!(a_side.events.try_recv().is_err(), "the person was never asked for a code");
     }
+}
+
+// ---- the version confirmed at the pairing (P215, T15) ----
+
+#[tokio::test]
+async fn the_plain_pairing_shows_the_fingerprint_with_none_and_stores_no_anchor() {
+    let hub = hub().await;
+    let (a, b) = (hub.approved("dev-a"), hub.approved("dev-b"));
+    let (a_engine, key) = a_device_with_a_key("a");
+    let (b_engine, b_base) = device_paths("b");
+    let b_task = tokio::spawn({
+        let b_engine = b_engine.clone();
+        async move {
+            let mut script = Script { typed: Some(format!("{} none", key_fingerprint(&key))), ..Script::default() };
+            let result = run_offer(&b, "dev-b", &b_engine, &mut script, POLL, WAIT).await;
+            (result, script)
+        }
+    });
+
+    let offer = wait_for_offer(&a).await;
+    let mut a_script = Script { pick: Some(0), typed: Some(offer.code()), ..Script::default() };
+    run_grant(&a, &a_engine, &mut a_script).await.unwrap();
+
+    let expected = format!("{} none", key_fingerprint(&key));
+    assert_eq!(a_script.shown, vec![Shown::KeyFingerprint(expected)], "A shows the fingerprint and none when it has no accepted version");
+    let (result, _) = b_task.await.unwrap();
+    result.unwrap();
+    assert_eq!(b_engine.export_vault_key().unwrap(), key);
+    assert!(!anchor_path_for(&b_base.join("sync_manifest.json")).exists(), "none leaves no anchor");
+}
+
+#[tokio::test]
+async fn typing_only_the_fingerprint_is_refused_and_writes_nothing() {
+    let hub = hub().await;
+    let (a, b) = (hub.approved("dev-a"), hub.approved("dev-b"));
+    let (a_engine, key) = a_device_with_a_key("a");
+    let (b_engine, b_base) = device_paths("b");
+    let b_task = tokio::spawn({
+        let b_engine = b_engine.clone();
+        async move { run_offer(&b, "dev-b", &b_engine, &mut Script { typed: Some(key_fingerprint(&key)), ..Script::default() }, POLL, WAIT).await }
+    });
+
+    let offer = wait_for_offer(&a).await;
+    run_grant(&a, &a_engine, &mut Script { pick: Some(0), typed: Some(offer.code()), ..Script::default() }).await.unwrap();
+
+    let error = pairing_error(b_task.await.unwrap());
+    assert!(matches!(error, PairingError::HeadMismatch), "{error:?}");
+    assert!(!b_engine.is_initialized(), "nothing is written without the head code or none");
+    assert!(!anchor_path_for(&b_base.join("sync_manifest.json")).exists());
+}
+
+#[tokio::test]
+async fn a_leftover_anchor_is_removed_when_the_old_device_shows_none() {
+    let hub = hub().await;
+    let (a, b) = (hub.approved("dev-a"), hub.approved("dev-b"));
+    let (a_engine, key) = a_device_with_a_key("a");
+    let (b_engine, b_base) = device_paths("b");
+    let b_anchor = anchor_path_for(&b_base.join("sync_manifest.json"));
+    std::fs::write(&b_anchor, b"left over").unwrap();
+    let b_task = tokio::spawn({
+        let b_engine = b_engine.clone();
+        async move { run_offer(&b, "dev-b", &b_engine, &mut Script { typed: Some(format!("{} none", key_fingerprint(&key))), ..Script::default() }, POLL, WAIT).await }
+    });
+
+    let offer = wait_for_offer(&a).await;
+    run_grant(&a, &a_engine, &mut Script { pick: Some(0), typed: Some(offer.code()), ..Script::default() }).await.unwrap();
+
+    b_task.await.unwrap().unwrap();
+    assert_eq!(b_engine.export_vault_key().unwrap(), key);
+    assert!(!b_anchor.exists(), "a leftover anchor is cleared when none is typed");
+}
+
+#[tokio::test]
+async fn a_wrong_head_code_is_refused_and_writes_nothing() {
+    let hub = hub().await;
+    let (a, b) = (hub.approved("dev-a"), hub.approved("dev-b"));
+    let (a_engine, key) = a_device_with_a_key("a");
+    let (b_engine, b_base) = device_paths("b");
+    let typed = format!("{} 0123-4567-89ab-cdef-0123-4567-89ab-cdef", key_fingerprint(&key));
+    let b_task = tokio::spawn({
+        let b_engine = b_engine.clone();
+        async move { run_offer(&b, "dev-b", &b_engine, &mut Script { typed: Some(typed), ..Script::default() }, POLL, WAIT).await }
+    });
+
+    let offer = wait_for_offer(&a).await;
+    run_grant(&a, &a_engine, &mut Script { pick: Some(0), typed: Some(offer.code()), ..Script::default() }).await.unwrap();
+
+    let error = pairing_error(b_task.await.unwrap());
+    assert!(matches!(error, PairingError::HeadMismatch), "{error:?}");
+    assert!(!b_engine.is_initialized());
+    assert!(!anchor_path_for(&b_base.join("sync_manifest.json")).exists());
+}
+
+#[tokio::test]
+async fn none_is_refused_when_the_hub_already_holds_versions_of_the_vault() {
+    let hub = hub().await;
+    let (a, b) = (hub.approved("dev-a"), hub.approved("dev-b"));
+    let (a_engine, key) = a_device_with_a_key("a-no-state");
+    let (other, other_base) = device_paths("other-history");
+    other.adopt_vault_key(key, 0).unwrap();
+    std::fs::create_dir_all(other_base.join("vault")).unwrap();
+    std::fs::write(other_base.join("vault").join("note.md"), "hello").unwrap();
+    other.arca_enable(false, 1).await.unwrap();
+    other.arca_sync(&hub.store("dev-other"), 2).await.unwrap();
+
+    let (b_engine, b_base) = device_paths("b");
+    let b_anchor = anchor_path_for(&b_base.join("sync_manifest.json"));
+    let b_task = tokio::spawn({
+        let b_engine = b_engine.clone();
+        async move { run_offer(&b, "dev-b", &b_engine, &mut Script { typed: Some(format!("{} none", key_fingerprint(&key))), ..Script::default() }, POLL, WAIT).await }
+    });
+
+    let offer = wait_for_offer(&a).await;
+    run_grant(&a, &a_engine, &mut Script { pick: Some(0), typed: Some(offer.code()), ..Script::default() }).await.unwrap();
+
+    let error = pairing_error(b_task.await.unwrap());
+    assert!(matches!(error, PairingError::NoneWithHistory), "{error:?}");
+    assert!(!b_engine.is_initialized(), "nothing is written when the hub already holds history and the old device showed none");
+    assert!(!b_anchor.exists());
+}
+
+#[tokio::test]
+async fn none_is_refused_when_the_hub_holds_versions_its_key_cannot_open() {
+    let hub = hub().await;
+    let (a, b) = (hub.approved("dev-a"), hub.approved("dev-b"));
+    let (a_engine, key) = a_device_with_a_key("a-other-vault");
+    let (other, other_base) = device_paths("other-other-vault");
+    other.init_fresh().unwrap();
+    std::fs::create_dir_all(other_base.join("vault")).unwrap();
+    std::fs::write(other_base.join("vault").join("note.md"), "hello").unwrap();
+    other.arca_enable(false, 1).await.unwrap();
+    other.arca_sync(&hub.store("dev-other-vault"), 2).await.unwrap();
+
+    let (b_engine, b_base) = device_paths("b-other-vault");
+    let b_anchor = anchor_path_for(&b_base.join("sync_manifest.json"));
+    let b_task = tokio::spawn({
+        let b_engine = b_engine.clone();
+        async move { run_offer(&b, "dev-b", &b_engine, &mut Script { typed: Some(format!("{} none", key_fingerprint(&key))), ..Script::default() }, POLL, WAIT).await }
+    });
+
+    let offer = wait_for_offer(&a).await;
+    run_grant(&a, &a_engine, &mut Script { pick: Some(0), typed: Some(offer.code()), ..Script::default() }).await.unwrap();
+
+    let error = pairing_error(b_task.await.unwrap());
+    assert!(matches!(error, PairingError::NoneWithHistory), "{error:?}");
+    assert!(!b_engine.is_initialized());
+    assert!(!b_anchor.exists());
+}
+
+#[tokio::test]
+async fn a_typed_head_code_that_points_to_a_manifest_the_key_cannot_open_is_refused() {
+    let hub = hub().await;
+    let (a, b) = (hub.approved("dev-a-grant"), hub.approved("dev-b"));
+    let (a_engine, a_base) = device_paths("a-foreign-manifest");
+    a_engine.init_fresh().unwrap();
+    let key_a = a_engine.export_vault_key().unwrap();
+    std::fs::create_dir_all(a_base.join("vault")).unwrap();
+    std::fs::write(a_base.join("vault").join("note.md"), "from a").unwrap();
+    a_engine.arca_enable(false, 1).await.unwrap();
+    let hub_a = hub.store("dev-a-push");
+    a_engine.arca_sync(&hub_a, 2).await.unwrap();
+
+    // A manifest of another vault with its own key, put in the same hub store: it has a valid id/bytes but no key of this vault opens it.
+    let (foreign, foreign_base) = device_paths("foreign-manifest");
+    foreign.init_fresh().unwrap();
+    std::fs::create_dir_all(foreign_base.join("vault")).unwrap();
+    std::fs::write(foreign_base.join("vault").join("note.md"), "from another vault").unwrap();
+    foreign.arca_enable(false, 3).await.unwrap();
+    let local = arca_core::disk::DiskStore::open(store_path_for(&foreign_base.join("sync_manifest.json"))).unwrap();
+    let ids = local.list(arca_core::object::ObjectKind::Manifest).await.unwrap();
+    let foreign_id = ids[0];
+    let foreign_bytes = local.get(&foreign_id).await.unwrap().unwrap();
+    hub_a.put(&foreign_id, &foreign_bytes).await.unwrap();
+
+    let (b_engine, b_base) = device_paths("b-foreign-manifest");
+    let typed = format!("{} {}", key_fingerprint(&key_a), head_code(&foreign_id));
+    let b_task = tokio::spawn({
+        let b_engine = b_engine.clone();
+        async move { run_offer(&b, "dev-b", &b_engine, &mut Script { typed: Some(typed), ..Script::default() }, POLL, WAIT).await }
+    });
+    let offer = wait_for_offer(&a).await;
+    run_grant(&a, &a_engine, &mut Script { pick: Some(0), typed: Some(offer.code()), ..Script::default() }).await.unwrap();
+
+    let error = pairing_error(b_task.await.unwrap());
+    assert!(matches!(error, PairingError::HeadMismatch), "{error:?}");
+    assert!(!b_engine.is_initialized());
+    assert!(!anchor_path_for(&b_base.join("sync_manifest.json")).exists());
 }

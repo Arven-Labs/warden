@@ -134,6 +134,7 @@ fn require_arca_mode(engine: &SyncEngine) -> Result<(), ArcaRotationFailure> {
 #[flutter_rust_bridge::frb(ignore)]
 pub(crate) fn begin_with(engine: &SyncEngine, slot: &RotationSlot) -> Result<RotationStartDto, ArcaRotationFailure> {
     require_arca_mode(engine)?;
+    engine.arca_rotation_pairing_check().map_err(from_failure)?;
     let pending = PendingRotation::generate().map_err(|e| failure(ArcaRotationErrorKind::Other, format!("{e:#}")))?;
     let phrase = pending.phrase().map_err(from_error)?;
     let start = RotationStartDto {
@@ -149,6 +150,7 @@ pub(crate) fn begin_with(engine: &SyncEngine, slot: &RotationSlot) -> Result<Rot
 #[flutter_rust_bridge::frb(ignore)]
 pub(crate) fn resume_with(engine: &SyncEngine, slot: &RotationSlot, phrase: &str) -> Result<(), ArcaRotationFailure> {
     require_arca_mode(engine)?;
+    engine.arca_rotation_pairing_check().map_err(from_failure)?;
     let pending = PendingRotation::from_phrase(phrase).map_err(from_error)?;
     *slot.lock().unwrap() = Some(pending);
     Ok(())
@@ -268,6 +270,16 @@ mod tests {
         let failure = begin_with(&engine_of(&paths), &slot).unwrap_err();
         assert_eq!(failure.kind, ArcaRotationErrorKind::NotInArcaMode, "{}", failure.detail);
         assert!(slot.lock().unwrap().is_none(), "nothing is kept when nothing was shown");
+    }
+
+    #[test]
+    fn a_rotation_with_the_pairing_anchor_pending_refuses_before_showing_the_words() {
+        let paths = phone_in_arca_mode("anchor");
+        std::fs::write(warden_sync::arca_mode::anchor_path_for(Path::new(&paths[3])), b"pending").unwrap();
+        let slot = RotationSlot::default();
+        let failure = begin_with(&engine_of(&paths), &slot).unwrap_err();
+        assert_eq!(failure.kind, ArcaRotationErrorKind::SyncFirst, "{}", failure.detail);
+        assert!(slot.lock().unwrap().is_none(), "no key is made or kept");
     }
 
     #[test]

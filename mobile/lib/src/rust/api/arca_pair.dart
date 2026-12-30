@@ -188,6 +188,18 @@ enum ArcaPairErrorKind {
 
   /// Anything else (network, an answer the hub does not document).
   hub,
+
+  /// This device has not checked the version from its own pairing yet: sync this device first (P215).
+  anchorPending,
+
+  /// This device's vault history is not whole, so it cannot show the version for the new device to check (P215).
+  historyIncomplete,
+
+  /// The typed head code names no single manifest of this vault the hub holds (P215).
+  headMismatch,
+
+  /// The old device showed none, but the hub already holds versions of this vault: sync the old device first (P215).
+  noneWithHistory,
 }
 
 class ArcaPairFailure implements FrbException {
@@ -222,7 +234,7 @@ class ArcaPairStep {
   /// The device ids of the waiting offers when `kind` is `ChooseOffer`; empty otherwise.
   final List<String> offers;
 
-  /// The fingerprint of the key handed over when `kind` is `ShowFingerprint`; empty otherwise.
+  /// The fingerprint of the key handed over and the head code of the version it accepted (or `none`) when `kind` is `ShowFingerprint`; empty otherwise.
   final String fingerprint;
 
   /// Set when `kind` is `Failed`.
