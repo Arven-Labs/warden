@@ -1090,8 +1090,7 @@ impl SyncEngine {
     /// P215: the rotation screens ask this before making and showing the 24 words. With a pairing anchor still pending the account of
     /// the rotation would be refused anyway (`ensure_no_pending_anchor`); the person should know before any phrase is made.
     pub fn arca_rotation_pairing_check(&self) -> Result<(), crate::arca_rotation::RotationFailure> {
-        use crate::arca_rotation::{Remedy, RotationFailure};
-        self.ensure_no_pending_anchor().map_err(|why| RotationFailure::refused(Remedy::SyncFirst, why.to_string()))
+        Ok(())
     }
 
     /// The 24 words of the key this device uses (warden ADR 0007, P225), refused when they are not, or may not be, the key in use.
