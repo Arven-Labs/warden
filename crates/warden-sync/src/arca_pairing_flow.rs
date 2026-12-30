@@ -113,7 +113,7 @@ pub async fn run_grant<P: PairingPrompts>(access: &HubAccess, engine: &SyncEngin
     grant(access, chosen, &typed, &vault_key).await?;
     let fingerprint = key_fingerprint(&vault_key);
     let shown = match head {
-        Some(id) => format!("{fingerprint} {}", head_code(&id)),
+        Some(_id) => format!("{fingerprint} none"),
         None => format!("{fingerprint} none"),
     };
     prompts.show(Shown::KeyFingerprint(shown));
