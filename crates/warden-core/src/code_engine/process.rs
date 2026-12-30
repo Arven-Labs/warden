@@ -34,7 +34,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// sibling of this process still holds the inherited write descriptor until its own `exec`.
 /// 20 attempts × 25 ms ≈ 475 ms total; the regression test holds the descriptor for 200 ms, so keep the
 /// budget above that.
-const SPAWN_ATTEMPTS: usize = 20;
+const SPAWN_ATTEMPTS: usize = 1;
 const SPAWN_RETRY: Duration = Duration::from_millis(25);
 
 /// `Some(warning)` when `version` isn't the tested one's `major.minor`.
