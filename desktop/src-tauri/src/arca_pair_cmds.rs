@@ -39,7 +39,7 @@ pub fn role_for(can_pair_as_new_device: bool) -> Role {
 
 /// The one place the two commands ask which role this engine plays (P215 PR 3: a damaged pairing record receives again).
 pub(crate) fn role_for_engine(sync: &warden_sync::SyncEngine) -> Role {
-    role_for(sync.can_pair_as_new_device())
+    role_for(sync.is_initialized())
 }
 
 /// Where the hub is and the token this computer was issued for it. Never asks the person for either.
