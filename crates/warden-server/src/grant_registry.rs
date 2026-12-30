@@ -87,12 +87,7 @@ mod tests {
     }
 
     fn policy(tag: &str) -> GrantPolicy {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "warden-grant-registry-{tag}-{}-{}",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let dir = std::env::temp_dir().join(format!("warden-grant-registry-{tag}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         GrantPolicy { dir, ttl: Duration::from_secs(3600) }
     }
 
