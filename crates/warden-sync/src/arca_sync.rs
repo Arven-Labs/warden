@@ -2480,12 +2480,7 @@ fn heads_failure(error: EngineError) -> anyhow::Error {
 /// The first cycle after pairing (`arca_anchor.json` present): that device cannot have started a rotation of its own, and
 /// `/arca rotate resume` is refused while the anchor is pending; the message says only what applies.
 fn heads_failure_at_first_cycle(error: EngineError) -> anyhow::Error {
-    match error {
-        EngineError::NeedsNewKey { have, found } => anyhow::anyhow!(
-            "a newer key is announced for this vault (epoch {found}; this device has {have}), so it cannot sync. If another device changed the key, replace this device's key (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed it hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you do not recognise it, do not trust it: the epoch is not authenticated, so anyone with the old key can forge one."
-        ),
-        other => anyhow::Error::from(other),
-    }
+    heads_failure(error)
 }
 
 /// `engine_failure` for the merge of the cycle (the one caller of `merge_with_losers`).
