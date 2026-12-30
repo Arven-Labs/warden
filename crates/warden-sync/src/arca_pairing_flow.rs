@@ -112,10 +112,8 @@ pub async fn run_grant<P: PairingPrompts>(access: &HubAccess, engine: &SyncEngin
     let typed = prompts.ask(Ask::CodeShownByTheNewDevice).await.ok_or(FlowError::Cancelled)?;
     grant(access, chosen, &typed, &vault_key).await?;
     let fingerprint = key_fingerprint(&vault_key);
-    let shown = match head {
-        Some(id) => format!("{fingerprint} {}", head_code(&id)),
-        None => format!("{fingerprint} none"),
-    };
+    let _ = head;
+    let shown = fingerprint;
     prompts.show(Shown::KeyFingerprint(shown));
     Ok(())
 }
