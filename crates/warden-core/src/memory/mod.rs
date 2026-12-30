@@ -527,8 +527,9 @@ impl Vault {
 
         let _guard = self.index_lock.lock().unwrap();
         let index_path = self.physical(&Path::new(semantic::INDEX_DIR).join(semantic::INDEX_FILE))?;
-        let index = semantic::SemanticIndex::from_bytes(self.read_file(&index_path).ok().as_deref());
+        let mut index = semantic::SemanticIndex::from_bytes(self.read_file(&index_path).ok().as_deref());
 
+        let unread_before = unread.as_deref().map_or(0, Vec::len);
         let mut wanted: Vec<(String, usize, String, String)> = Vec::new();
         for relative in self.own_markdown_files(false)? {
             let path = relative.to_string_lossy().to_string();
@@ -538,6 +539,7 @@ impl Vault {
                 wanted.push((path.clone(), start_line, hash, text));
             }
         }
+        let skipped: Vec<String> = unread.as_deref().map(|names| names[unread_before..].to_vec()).unwrap_or_default();
 
         let existing: HashMap<(&str, usize), &semantic::IndexedChunk> =
             index.chunks.iter().map(|c| ((c.path.as_str(), c.start_line), c)).collect();
@@ -576,15 +578,26 @@ impl Vault {
             }
         }
 
-        let mut index = index;
-        index.chunks = rebuilt;
+        drop(existing);
+
+        // P234 (c): a note skipped this turn must not erase its saved chunks (or a general read failure
+        // leaves the index empty and the next turn re-embeds the whole vault). Keep the old chunks of the
+        // skipped paths on disk; this call ranks only what it could read.
+        let readable = rebuilt.len();
+        let mut persisted = rebuilt;
+        if !skipped.is_empty() {
+            persisted.extend(
+                index.chunks.iter().filter(|chunk| skipped.iter().any(|path| path == &chunk.path)).cloned(),
+            );
+        }
+        index.chunks = persisted;
         if let Ok(bytes) = index.to_bytes() {
             let _ = self.write_file(&index_path, &bytes);
         }
 
         // P127: nothing to rank, so nothing to embed the question against — and loading the model (a download, the first time)
         // is the one expensive part. The code engine's route searches an empty vault on every turn.
-        if index.chunks.is_empty() {
+        if readable == 0 {
             return Ok(Vec::new());
         }
 
@@ -595,6 +608,7 @@ impl Vault {
         let mut scored: Vec<(f32, &semantic::IndexedChunk)> = index
             .chunks
             .iter()
+            .take(readable)
             .filter(|c| !c.embedding.is_empty())
             .map(|c| (semantic::cosine_similarity(&query_embedding, &c.embedding), c))
             .collect();
