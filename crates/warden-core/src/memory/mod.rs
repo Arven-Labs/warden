@@ -533,8 +533,13 @@ impl Vault {
         let mut wanted: Vec<(String, usize, String, String)> = Vec::new();
         for relative in self.own_markdown_files(false)? {
             let path = relative.to_string_lossy().to_string();
+            let unread_len = unread.as_deref().map_or(0, Vec::len);
             let Some(content) = self.read_for_search(&relative, unread.as_deref_mut())? else {
-                skipped.push(path);
+                // Only a note that could not be read (named in `unread`) keeps its old chunks; a markdown
+                // file that is simply not UTF-8 is left out of the index as before.
+                if unread.as_deref().is_some_and(|names| names.len() > unread_len) {
+                    skipped.push(path);
+                }
                 continue;
             };
             for (start_line, text) in semantic::chunk_file(&content, semantic::CHUNK_WINDOW_LINES) {
