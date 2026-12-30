@@ -67,6 +67,8 @@ pub enum FlowError {
     AlreadyHasKey,
     /// This device has not checked the version from its own pairing yet (P215).
     Anchor(crate::arca_mode::AnchorError),
+    /// This device's own vault history cannot be read as whole, so it cannot show the version for the new device to check (P215).
+    HistoryIncomplete(String),
 }
 
 impl std::fmt::Display for FlowError {
@@ -79,6 +81,7 @@ impl std::fmt::Display for FlowError {
             FlowError::NoKey(why) => write!(f, "this device has no key to hand over: {why}"),
             FlowError::AlreadyHasKey => write!(f, "this device already has a key; pairing is for a new device"),
             FlowError::Anchor(why) => write!(f, "{why}"),
+            FlowError::HistoryIncomplete(why) => write!(f, "this device cannot show the version from its vault to check: {why}"),
         }
     }
 }

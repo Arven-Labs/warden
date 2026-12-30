@@ -56,6 +56,10 @@ pub enum PairingError {
     CodeMismatch,
     /// The typed fingerprint is not the key's.
     FingerprintMismatch,
+    /// The typed head code names no single manifest of the vault the key opens at the key's epoch (P215).
+    HeadMismatch,
+    /// The old device showed `none`, but the hub already holds versions of this vault: the old device must sync first (P215).
+    NoneWithHistory,
     /// The key could not be stored on this device (it already has one, or the disk refused).
     Adopt(String),
     /// Anything else: network, an answer that is not what the hub documents, a hub that is full or unavailable.
@@ -74,6 +78,8 @@ impl std::fmt::Display for PairingError {
             PairingError::NoOffer => write!(f, "that device has no offer waiting (it expired, or was used)"),
             PairingError::CodeMismatch => write!(f, "that is not the code of this offer"),
             PairingError::FingerprintMismatch => write!(f, "that is not the fingerprint of the key that arrived; nothing was stored"),
+            PairingError::HeadMismatch => write!(f, "that is not the head code of a version of this vault on the hub; nothing was stored"),
+            PairingError::NoneWithHistory => write!(f, "the old device showed none, but the hub already holds versions of this vault: sync the old device first, then pair again"),
             PairingError::Adopt(why) => write!(f, "could not store the key on this device: {why}"),
             PairingError::Hub(why) => write!(f, "the hub call failed: {why}"),
         }

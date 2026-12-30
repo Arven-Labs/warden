@@ -271,6 +271,16 @@ mod tests {
     }
 
     #[test]
+    fn a_rotation_with_the_pairing_anchor_pending_refuses_before_showing_the_words() {
+        let paths = phone_in_arca_mode("anchor");
+        std::fs::write(warden_sync::arca_mode::anchor_path_for(Path::new(&paths[3])), b"pending").unwrap();
+        let slot = RotationSlot::default();
+        let failure = begin_with(&engine_of(&paths), &slot).unwrap_err();
+        assert_eq!(failure.kind, ArcaRotationErrorKind::SyncFirst, "{}", failure.detail);
+        assert!(slot.lock().unwrap().is_none(), "no key is made or kept");
+    }
+
+    #[test]
     fn a_rotation_shows_24_words_and_asks_for_3_of_them_in_ascending_order_and_writes_nothing() {
         let paths = phone_in_arca_mode("begin");
         let slot = RotationSlot::default();

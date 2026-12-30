@@ -136,5 +136,6 @@ fn from_flow(error: FlowError) -> KeySwapError {
         FlowError::NoKey(why) => KeySwapError::NoKey(why),
         other @ FlowError::AlreadyHasKey => KeySwapError::Failed(other.to_string()),
         FlowError::Anchor(why) => KeySwapError::NoKey(why.to_string()),
+        FlowError::HistoryIncomplete(why) => KeySwapError::NoKey(why),
     }
 }

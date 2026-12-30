@@ -26,8 +26,8 @@ use warden_server::arca_api::ArcaLimits;
 use warden_server::{PairingProof, PairingStore, Server};
 use warden_sync::arca_key_swap::{head_code, run_grant_replacing, run_replace_key, KeySwapError};
 use warden_sync::arca_mode::{anchor_path_for, folder_path_for, load_mode, mode_path_for, state_path_for, store_path_for, AnchorError};
-use warden_sync::arca_pairing::{key_fingerprint, list_offers, HubAccess, PairingError, PendingOffer};
-use warden_sync::arca_pairing_flow::{Ask, PairingPrompts, Shown, Wait};
+use warden_sync::arca_pairing::{key_fingerprint, list_offers, HubAccess, Offer, PairingError, PendingOffer};
+use warden_sync::arca_pairing_flow::{run_grant, run_offer, Ask, FlowError, PairingPrompts, Shown, Wait};
 use warden_sync::arca_rotation::{PendingRotation, Remedy, RotationError, RotationFailure};
 use warden_sync::arca_sync::{NotCleared, PendingEpoch, PhraseRefusal, ORPHAN_MIN_AGE};
 use warden_sync::lock::{lock_path_for, SyncLock};
@@ -4784,6 +4784,7 @@ async fn a_cycle_whose_merge_goes_over_the_file_count_says_the_merge_text_and_se
 
 struct Anchored {
     a: Device,
+    a_access: HubAccess,
     a_store: HubStore,
     b: Device,
     b_access: HubAccess,
@@ -4805,7 +4806,7 @@ async fn anchored(hub: &Hub, name: &str) -> Anchored {
     write(&a, "note.md", "hello");
     write(&a, "gone.md", "to be removed");
     a.engine.arca_enable(false, 1).await.unwrap();
-    let a_store = hub.store(&format!("dev-{name}-a"));
+    let (a_access, a_store) = hub.pair(&format!("dev-{name}-a"));
     a.engine.arca_sync(&a_store, 2).await.unwrap();
     let old = a.engine.arca_head_id().await.unwrap();
     std::fs::remove_file(a.vault.join("gone.md")).unwrap();
@@ -4820,7 +4821,7 @@ async fn anchored(hub: &Hub, name: &str) -> Anchored {
     b.engine.arca_enable(false, 5).await.unwrap();
     let (b_access, b_store) = hub.pair(&format!("dev-{name}-b"));
     anchor_at(&b, 0, &anchor);
-    Anchored { a, a_store, b, b_access, b_store, removed, anchor }
+    Anchored { a, a_access, a_store, b, b_access, b_store, removed, anchor }
 }
 
 async fn on_the_hub(store: &HubStore) -> Vec<ObjectId> {
@@ -5205,4 +5206,60 @@ async fn a_hub_that_refuses_the_token_saves_nothing_and_says_so() {
     let Err(RestoreRefusal::Failed(why)) = refusal else { panic!("{refusal:?}") };
     assert!(is_auth_rejected(&why), "the screen tells a refused token apart: {why:#}");
     assert!(!new.manifest.with_file_name("sync_secrets.json").exists());
+}
+
+
+#[tokio::test]
+async fn a_device_whose_own_history_is_not_whole_does_not_grant() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-not-whole").await;
+    Offer::publish(&g.b_access, "new-device").await.unwrap();
+    let offer = wait_for_the_offer(&g.a_access).await;
+    let parent = store_path_for(&g.a.manifest).join(g.removed.to_string());
+    assert!(parent.is_file(), "premise: the parent of the accepted head is in the local store");
+    std::fs::remove_file(&parent).unwrap();
+
+    let mut script = Script { pick: Some(0), typed: Some(offer.code()), ..Script::default() };
+    let result = run_grant(&g.a_access, &g.a.engine, &mut script).await;
+
+    assert!(matches!(result, Err(FlowError::HistoryIncomplete(_))), "{result:?}");
+    assert!(script.shown.is_empty(), "no fingerprint or head code is shown when it cannot give the version");
+    assert!(list_offers(&g.a_access).await.unwrap().iter().any(|o| o.device_id == "new-device"), "no grant was sent: the offer is still waiting");
+}
+
+#[tokio::test]
+async fn a_pairing_from_an_anchored_device_writes_the_head_code_as_the_new_devices_anchor() {
+    let hub = hub().await;
+    let g = anchored(&hub, "anchor-pair-seed").await;
+    let (c, c_access, c_store) = {
+        let c = device("anchor-pair-seed-c");
+        let (access, store) = hub.pair("dev-anchor-pair-seed-c");
+        (c, access, store)
+    };
+    let key = g.a.engine.export_vault_key().unwrap();
+    let typed = format!("{} {}", key_fingerprint(&key), head_code(&g.anchor));
+    let mut b_script = Script { typed: Some(typed.clone()), ..Script::default() };
+    let b_future = run_offer(&c_access, "dev-c", &c.engine, &mut b_script, POLL, WAIT);
+    let a_future = async {
+        let offer = wait_for_the_offer(&g.a_access).await;
+        let mut script = Script { pick: Some(0), typed: Some(offer.code()), ..Script::default() };
+        let result = run_grant(&g.a_access, &g.a.engine, &mut script).await;
+        (result, script)
+    };
+    let (b_result, (a_result, a_script)) = tokio::join!(b_future, a_future);
+    a_result.unwrap();
+    b_result.unwrap();
+
+    assert_eq!(a_script.shown, vec![Shown::KeyFingerprint(typed)], "A shows the fingerprint and the head code of its accepted version");
+    assert_eq!(c.engine.export_vault_key().unwrap(), key);
+    let anchor = DeviceState::load(&anchor_path_for(&c.manifest)).unwrap().expect("the pairing wrote the anchor");
+    assert_eq!((anchor.key_epoch, anchor.last_accepted.0), (0, g.anchor.hash), "the anchor names the version whose head code was typed");
+
+    c.engine.arca_enable(false, 6).await.unwrap();
+    hide(&hub, &g.removed);
+    hide(&hub, &g.anchor);
+    let why = format!("{:#}", c.engine.arca_sync(&c_store, 7).await.expect_err("the anchored version is hidden"));
+    assert!(why.contains("does not show the version you confirmed when pairing"), "{why}");
+    assert!(anchor_path_for(&c.manifest).exists(), "the anchor stays while the version it names is not shown");
+    assert!(files(&c.vault).is_empty(), "nothing of the old version was applied");
 }

@@ -73,6 +73,10 @@ String arcaPairErrorText(AppLocalizations l10n, bridge.ArcaPairErrorKind kind) =
       bridge.ArcaPairErrorKind.noAcceptedHead => l10n.arcaPairErrNoAcceptedHead,
       bridge.ArcaPairErrorKind.keyOpensNothing => l10n.arcaPairErrKeyOpensNothing,
       bridge.ArcaPairErrorKind.hub => l10n.arcaPairErrHub,
+      bridge.ArcaPairErrorKind.anchorPending => l10n.arcaPairErrNoKey,
+      bridge.ArcaPairErrorKind.historyIncomplete => l10n.arcaPairErrNoKey,
+      bridge.ArcaPairErrorKind.headMismatch => l10n.arcaPairErrHashMismatch,
+      bridge.ArcaPairErrorKind.noneWithHistory => l10n.arcaPairErrHashMismatch,
     };
 
 /// The real backend: the Rust bridge, over the same four sync paths the Sync screen uses.

@@ -1128,6 +1128,16 @@ mod tests {
         start.positions.iter().map(|position| start.phrase[position - 1].clone()).collect()
     }
 
+    #[tokio::test]
+    async fn a_rotation_with_the_pairing_anchor_pending_refuses_before_showing_the_24_words() {
+        let device = device_in_arca_mode("rotation-anchor").await;
+        std::fs::write(warden_sync::arca_mode::anchor_path_for(&device.base.join("sync_manifest.json")), b"pending").unwrap();
+        let slot = RotationSlot::default();
+        let error = rotation_begin(&device.engine, &device.runner, &slot).unwrap_err();
+        assert!(error.contains("pairing"), "{error}");
+        assert!(slot.lock().unwrap().is_none(), "no key is made or kept");
+    }
+
     #[test]
     fn a_rotation_cannot_start_with_the_mode_off_and_no_phrase_is_shown() {
         let device = device_with_key("rotation-off");

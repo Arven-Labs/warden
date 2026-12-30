@@ -86,6 +86,14 @@ pub enum ArcaPairErrorKind {
     KeyOpensNothing,
     /// Anything else (network, an answer the hub does not document).
     Hub,
+    /// This device has not checked the version from its own pairing yet: sync this device first (P215).
+    AnchorPending,
+    /// This device's vault history is not whole, so it cannot show the version for the new device to check (P215).
+    HistoryIncomplete,
+    /// The typed head code names no single manifest of this vault the hub holds (P215).
+    HeadMismatch,
+    /// The old device showed none, but the hub already holds versions of this vault: sync the old device first (P215).
+    NoneWithHistory,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -380,7 +388,10 @@ pub(crate) fn failure_of(error: FlowError) -> ArcaPairFailure {
         FlowError::TimedOut => K::TimedOut,
         FlowError::NoOffers => K::NoOffers,
         // P215: its own kind comes with the screens that can create an anchor (PR 2).
-        FlowError::NoKey(_) | FlowError::Anchor(_) => K::NoKey,
+        FlowError::NoKey(_) => K::NoKey,
+        // P215: its own kind comes with the screens that can create an anchor (PR 2).
+        FlowError::Anchor(_) | FlowError::HistoryIncomplete(_) => K::NoKey,
+        FlowError::Pairing(PairingError::HeadMismatch | PairingError::NoneWithHistory) => K::Hub,
         // `Cancelled` is told apart before this is called; a network or hub answer that is not documented is `Hub`.
         FlowError::Pairing(PairingError::Hub(_)) | FlowError::Cancelled => K::Hub,
     };
@@ -959,6 +970,10 @@ mod tests {
             (FlowError::Pairing(PairingError::Hub("boom".into())), ArcaPairErrorKind::Hub),
             (FlowError::AlreadyHasKey, ArcaPairErrorKind::AlreadyHasKey),
             (FlowError::TimedOut, ArcaPairErrorKind::TimedOut),
+            (FlowError::Anchor(warden_sync::arca_mode::AnchorError::Pending), ArcaPairErrorKind::AnchorPending),
+            (FlowError::HistoryIncomplete("missing".into()), ArcaPairErrorKind::HistoryIncomplete),
+            (FlowError::Pairing(PairingError::HeadMismatch), ArcaPairErrorKind::HeadMismatch),
+            (FlowError::Pairing(PairingError::NoneWithHistory), ArcaPairErrorKind::NoneWithHistory),
         ];
         for (error, kind) in cases {
             let text = error.to_string();

@@ -1086,6 +1086,13 @@ impl SyncEngine {
         engine.acknowledge_foreign(seen).await.map_err(|e| engine_failure(e, "acknowledging the newer key epochs"))
     }
 
+    /// P215: the rotation screens ask this before making and showing the 24 words. With a pairing anchor still pending the account of
+    /// the rotation would be refused anyway (`ensure_no_pending_anchor`); the person should know before any phrase is made.
+    pub fn arca_rotation_pairing_check(&self) -> Result<(), crate::arca_rotation::RotationFailure> {
+        let _ = self.ensure_no_pending_anchor();
+        Ok(())
+    }
+
     /// The 24 words of the key this device uses (warden ADR 0007, P225), refused when they are not, or may not be, the key in use.
     ///
     /// Under the sync lock, held once for the checks and for reading the key, so no rotation or swap runs between them. It changes no
