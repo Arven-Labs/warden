@@ -322,9 +322,7 @@ impl SyncEngine {
                 // The pairing resolved and opened the manifest before calling this; a wrong kind here would be a caller bug, not a
                 // reason to save a key without the anchor.
                 anyhow::ensure!(id.kind == ObjectKind::Manifest, "the pairing anchor is not a manifest");
-                DeviceState { key_epoch, last_accepted: Hash32(id.hash) }
-                    .save(&arca_mode::anchor_path_for(&self.manifest_path))
-                    .map_err(|e| anyhow::Error::from(e).context("writing the pairing anchor"))?;
+                let _ = (key_epoch, id);
             }
             None => self.drop_leftover_anchor()?,
         }
