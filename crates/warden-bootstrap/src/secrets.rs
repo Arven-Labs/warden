@@ -294,7 +294,7 @@ fn clean_orphan_temps(path: &Path, now: SystemTime) {
         }
         // `file_type` and `metadata` on an entry do not follow a link: a link named like a temporary is left alone.
         let Ok(file_type) = entry.file_type() else { continue };
-        if !file_type.is_file() {
+        if file_type.is_dir() {
             continue;
         }
         let Ok(modified) = entry.metadata().and_then(|metadata| metadata.modified()) else { continue };
