@@ -5394,7 +5394,7 @@ mod tests {
 
     // ---------- pairing into a vault that was already rotated (P-49 C1: the epoch is found, not assumed) ----------
 
-    use crate::arca_pairing::{key_fingerprint, PairingError, Received};
+    use crate::arca_pairing::{head_code, key_fingerprint, PairingError, Received};
     use arca_core::object::ObjectKind;
     use arca_core::store::{BlobStore, Capabilities, StoreError};
     use std::future::{ready, Future};
@@ -5404,9 +5404,31 @@ mod tests {
         DiskStore::open(store_path_for(&device.base.join("sync_manifest.json"))).unwrap()
     }
 
-    /// What B does after A granted `key` and the person typed A's fingerprint.
+    /// What B does after A granted `key` and the person typed A's fingerprint and the head code of a version that opens with the key
+    /// at the epoch the store announces (or `none` for a store with no manifest).
     async fn pair_b_with<S: BlobStore>(b: &Device, key: [u8; 32], store: &S) -> Result<(), PairingError> {
-        Received::from_key_for_test(key).confirm(&key_fingerprint(&key), store, &b.engine).await
+        let ids = store.list(ObjectKind::Manifest).await.unwrap();
+        let typed = if ids.is_empty() {
+            format!("{} none", key_fingerprint(&key))
+        } else {
+            let epoch = match arca_core::discover::discover_epoch(store, &VaultKey::from_bytes(key)).await {
+                Ok(found) => found.epoch,
+                Err(_) => 0,
+            };
+            let keys = EpochKeys::derive(&VaultKey::from_bytes(key), epoch);
+            let mut head = None;
+            for id in ids {
+                if let Ok(Some(bytes)) = verified_get(store, &id).await {
+                    if Manifest::open(&keys, &bytes).is_ok() {
+                        head = Some(head_code(&id));
+                        break;
+                    }
+                }
+            }
+            let head = head.unwrap_or_else(|| "0000-0000-0000-0000-0000-0000-0000-0000".to_string());
+            format!("{} {head}", key_fingerprint(&key))
+        };
+        Received::from_key_for_test(key).confirm(&typed, store, &b.engine).await
     }
 
     #[tokio::test]
