@@ -133,7 +133,7 @@ pub enum ArcaPairRole {
 /// Which side this phone plays, for the screen to draw before anything starts.
 pub fn arca_pair_role(vault_root: String, config_path: String, secrets_path: String, manifest_path: String) -> ArcaPairRole {
     // Having a healthy vault key is what makes a device the one that grants (not being paired over Arweave, a different thing).
-    if SyncEngine::new(vault_root.into(), config_path.into(), secrets_path.into(), manifest_path.into()).can_pair_as_new_device() {
+    if SyncEngine::new(vault_root.into(), config_path.into(), secrets_path.into(), manifest_path.into()).is_initialized() {
         ArcaPairRole::Offer
     } else {
         ArcaPairRole::Grant
