@@ -5428,6 +5428,7 @@ mod tests {
 
     /// An orchestrator whose only tool is called `name`, so a test can tell which one the session holds.
     fn orchestrator_with_tool(name: &'static str) -> Orchestrator {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         struct Named(&'static str);
 
         #[async_trait::async_trait]
@@ -5440,7 +5441,11 @@ mod tests {
             }
         }
 
-        let dir = std::env::temp_dir().join(format!("warden-cli-reload-{name}-{}", now_millis()));
+        let dir = std::env::temp_dir().join(format!(
+            "warden-cli-reload-{name}-{}-{}",
+            now_millis(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         Orchestrator::new(Arc::new(NoModel), Arc::new(warden_core::memory::Vault::new(dir.join("vault")))).with_tool(Arc::new(Named(name)))
     }
 

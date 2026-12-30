@@ -341,7 +341,14 @@ mod tests {
     }
 
     fn file(tag: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("warden-grants-{tag}-{}", system_now_ms())).join("grants.json")
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        std::env::temp_dir()
+            .join(format!(
+                "warden-grants-{tag}-{}-{}",
+                system_now_ms(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ))
+            .join("grants.json")
     }
 
     #[test]
