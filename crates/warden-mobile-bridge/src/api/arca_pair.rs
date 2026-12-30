@@ -795,6 +795,40 @@ mod tests {
         assert_eq!(role_of(&with_key), ArcaPairRole::Grant);
     }
 
+    // P215 PR 3: a damaged pairing record (or an unfinished repair mark) makes an existing key pair as the new device again.
+    #[test]
+    fn a_phone_whose_pairing_record_is_damaged_plays_offer_and_an_unreadable_secret_stays_grant() {
+        let _turn = one_at_a_time();
+        let (paths, _engine, _key) = phone_with_key("role-damaged");
+        let anchor = std::path::PathBuf::from(&paths[3]).with_file_name("arca_anchor.json");
+        std::fs::write(&anchor, b"{").unwrap();
+        assert_eq!(role_of(&paths), ArcaPairRole::Offer);
+
+        let mark = std::path::PathBuf::from(&paths[3]).with_file_name("arca_repair_pending");
+        std::fs::write(&mark, b"").unwrap();
+        assert_eq!(role_of(&paths), ArcaPairRole::Offer);
+        std::fs::remove_file(&mark).unwrap();
+
+        // Unreadable secrets are not overwritten as damaged: without the repair mark the phone still grants.
+        std::fs::write(&paths[2], b"{").unwrap();
+        assert_eq!(role_of(&paths), ArcaPairRole::Grant);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_phone_with_an_unreadable_anchor_file_is_not_offered_as_damaged() {
+        use std::os::unix::fs::PermissionsExt;
+        let _turn = one_at_a_time();
+        let (paths, _engine, _key) = phone_with_key("role-anchor-io");
+        let anchor = std::path::PathBuf::from(&paths[3]).with_file_name("arca_anchor.json");
+        std::fs::write(&anchor, b"{}").unwrap();
+        std::fs::set_permissions(&anchor, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(std::fs::read(&anchor).is_err(), "premise: not run as root");
+        let role = role_of(&paths);
+        std::fs::set_permissions(&anchor, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(role, ArcaPairRole::Grant);
+    }
+
     // A2: nothing to hand over, nothing asked of the hub.
     #[test]
     fn a_phone_without_a_key_cannot_grant_and_asks_the_hub_nothing() {

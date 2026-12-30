@@ -151,7 +151,7 @@ describe("pairing a device with arca on the desktop", () => {
     const opened = await openSync("offer", run);
     const { context, page, errors } = opened;
     try {
-      await page.getByText("This computer has no vault key yet").waitFor();
+      await page.getByText("This computer will receive the vault key from another device").waitFor();
       await page.getByRole("button", { name: "Start", exact: true }).click();
 
       await send(opened, { kind: "show", what: "offerCode", value: "7f3a-91c2-0b4d-e8a5" });

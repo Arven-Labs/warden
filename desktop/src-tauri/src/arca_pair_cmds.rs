@@ -282,9 +282,9 @@ mod tests {
     }
 
     #[test]
-    fn a_computer_with_a_key_gives_and_one_without_receives() {
-        assert_eq!(role_for(true), Role::Grant);
-        assert_eq!(role_for(false), Role::Offer);
+    fn a_computer_that_can_pair_as_a_new_device_receives_and_the_other_gives() {
+        assert_eq!(role_for(true), Role::Offer);
+        assert_eq!(role_for(false), Role::Grant);
     }
 
     #[test]
