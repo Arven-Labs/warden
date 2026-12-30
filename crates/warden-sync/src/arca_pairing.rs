@@ -91,8 +91,8 @@ impl SyncEngine {
     pub async fn arca_pairing_head(&self) -> anyhow::Result<Option<ObjectId>> {
         // The mode is read before the lock: a vault not in arca mode has nothing to show and must not wait behind an old sync (or need
         // the lock file created) just to pair with the ordinary flow.
-        let Some(_mode) = load_mode(&mode_path_for(&self.manifest_path))? else { return Ok(None) };
         let _one_sync_at_a_time = SyncLock::acquire(&crate::lock::lock_path_for(&self.manifest_path)).await?;
+        let Some(_mode) = load_mode(&mode_path_for(&self.manifest_path))? else { return Ok(None) };
         let secrets = self.load_secrets()?;
         let state = match DeviceState::load(&state_path_for(&self.manifest_path)) {
             Ok(Some(state)) => state,
