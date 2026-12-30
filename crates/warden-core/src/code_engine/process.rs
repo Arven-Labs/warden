@@ -30,6 +30,11 @@ pub const TESTED_VERSION: &str = "1.18.34";
 /// How long a new server gets to say where it is listening.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// `ETXTBSY` (P159): a program whose file was just written can be briefly unexecutable while a forked
+/// sibling of this process still holds the inherited write descriptor until its own `exec`.
+const SPAWN_ATTEMPTS: usize = 20;
+const SPAWN_RETRY: Duration = Duration::from_millis(25);
+
 /// `Some(warning)` when `version` isn't the tested one's `major.minor`.
 pub fn version_warning(version: &str) -> Option<String> {
     let minor = |v: &str| v.trim().split('.').take(2).map(str::to_string).collect::<Vec<_>>();
@@ -126,7 +131,17 @@ async fn start(binary: &str, workdir: &str, config: Option<&str>) -> anyhow::Res
     if let Some(config) = config {
         command.env("OPENCODE_CONFIG_CONTENT", config);
     }
-    let mut child = command.spawn().map_err(not_installed)?;
+    let mut attempt = 0;
+    let mut child = loop {
+        attempt += 1;
+        match command.spawn() {
+            Ok(child) => break child,
+            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < SPAWN_ATTEMPTS => {
+                tokio::time::sleep(SPAWN_RETRY).await;
+            }
+            Err(err) => return Err(not_installed(err)),
+        }
+    };
 
     // Both streams are read for as long as the process lives: a pipe nobody empties ends up blocking it.
     let (lines, mut heard) = tokio::sync::mpsc::unbounded_channel::<String>();
