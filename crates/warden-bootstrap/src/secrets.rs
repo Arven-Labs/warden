@@ -256,9 +256,10 @@ pub fn store_and_strip(config: &FileConfig, lock: &ConfigLock, existing: Option<
     Ok(stripped)
 }
 
-/// How old a temporary a crashed `write_private` left in a folder must be before the next write removes it. The same 24 h as
-/// the arca sweep (`ORPHAN_MIN_AGE`): a write takes milliseconds, so a temporary this old has no write in flight (unless the clock
-/// jumped forward); a younger one may belong to another process writing at the same time.
+/// How old a temporary a crashed `write_private` left in a folder must be before the next write removes it: 24 h, the same
+/// value as the two `ORPHAN_MIN_AGE` of the arca sweep (`warden-sync/src/arca_sync.rs` and `warden-server/src/arca_api.rs`;
+/// this one is local and no test ties them). A write takes milliseconds, so a temporary this old has no write in flight (unless
+/// the clock jumped forward); a younger one may belong to another process writing at the same time.
 const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Whether `name` is a temporary `write_private` creates: `.warden-<pid>-<nanos>-<counter>.tmp`, all three decimal numbers.
@@ -273,11 +274,20 @@ fn is_private_temp_name(name: &str) -> bool {
 /// the `<name>.tmp` the previous naming (before P235) left for this target. Only a real regular file (never a link or a folder)
 /// that is `ORPHAN_MIN_AGE` old is removed, and every error is ignored: a cleanup that fails must never fail the write.
 fn clean_orphan_temps(path: &Path, now: SystemTime) {
-    let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) else { return };
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        Some(_) => Path::new("."),
+        None => return,
+    };
+    let target_name = path.file_name();
     let legacy_name = path.with_extension("tmp").file_name().map(|name| name.to_os_string());
     let Ok(entries) = std::fs::read_dir(parent) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
+        // The target itself is not a temporary: a target whose name ends in `.tmp` matches the legacy pattern.
+        if target_name == Some(name.as_os_str()) {
+            continue;
+        }
         let is_legacy = legacy_name.as_deref() == Some(name.as_os_str());
         if !is_legacy && !name.to_str().is_some_and(is_private_temp_name) {
             continue;
@@ -822,16 +832,20 @@ mod tests {
         let old_temp = dir.join(".warden-123-456-7.tmp");
         let young_temp = dir.join(".warden-124-457-8.tmp");
         let not_the_pattern = dir.join(".warden-abc-1-2.tmp");
+        let four_parts = dir.join(".warden-1-2-3-4.tmp");
+        let empty_part = dir.join(".warden--2-3.tmp");
         let other = dir.join("other.txt");
         let legacy_own = dir.join("config.tmp");
         let legacy_other_target = dir.join("config.secrets.tmp");
         file_aged(&old_temp, b"old secret", ORPHAN_MIN_AGE + hour);
         file_aged(&young_temp, b"young secret", ORPHAN_MIN_AGE - hour);
         file_aged(&not_the_pattern, b"mine", ORPHAN_MIN_AGE + hour);
+        file_aged(&four_parts, b"not a temp", ORPHAN_MIN_AGE + hour);
+        file_aged(&empty_part, b"not a temp", ORPHAN_MIN_AGE + hour);
         file_aged(&other, b"not a temp", ORPHAN_MIN_AGE + hour);
         file_aged(&legacy_own, b"legacy secret", ORPHAN_MIN_AGE + hour);
         file_aged(&legacy_other_target, b"another target's legacy temp", ORPHAN_MIN_AGE + hour);
-        let before = [&old_temp, &young_temp, &not_the_pattern, &other, &legacy_own, &legacy_other_target];
+        let before = [&old_temp, &young_temp, &not_the_pattern, &four_parts, &empty_part, &other, &legacy_own, &legacy_other_target];
         assert!(before.iter().all(|path| path.is_file()), "premise: all the files exist before the write");
 
         write_private(&path, b"new").unwrap();
@@ -839,6 +853,8 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         let mut expected = vec![
             ".warden-124-457-8.tmp".to_string(),
+            ".warden-1-2-3-4.tmp".to_string(),
+            ".warden--2-3.tmp".to_string(),
             ".warden-abc-1-2.tmp".to_string(),
             "config.secrets.tmp".to_string(),
             "config.toml".to_string(),
@@ -859,11 +875,51 @@ mod tests {
         let link = dir.join(".warden-1-2-3.tmp");
         std::os::unix::fs::symlink(&other, &link).unwrap();
 
-        write_private(&path, b"new").unwrap();
-
+        // A `now` far ahead makes the freshly created link look old, so the only thing that keeps it is its link type.
+        clean_orphan_temps(&path, SystemTime::now() + ORPHAN_MIN_AGE + hour);
         assert_eq!(std::fs::read(&other).unwrap(), b"somebody else's");
-        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link stays");
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link stays, even old");
+
+        write_private(&path, b"new").unwrap();
+        assert_eq!(std::fs::read(&other).unwrap(), b"somebody else's");
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the write leaves the link alone");
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
+    }
+
+    #[test]
+    fn the_age_limit_is_inclusive_and_a_timestamp_in_the_future_is_not_removed() {
+        let dir = dir("orphan-age");
+        let path = dir.join("config.toml");
+        let temp = dir.join(".warden-1-2-3.tmp");
+        file_aged(&temp, b"old", ORPHAN_MIN_AGE + Duration::from_secs(60 * 60));
+        let stored = std::fs::metadata(&temp).unwrap().modified().unwrap();
+
+        clean_orphan_temps(&path, stored + ORPHAN_MIN_AGE - Duration::from_secs(1));
+        assert!(temp.is_file(), "one second younger than the minimum stays");
+
+        clean_orphan_temps(&path, stored + ORPHAN_MIN_AGE);
+        assert!(!temp.exists(), "at the minimum it is removed");
+
+        let future = dir.join(".warden-4-5-6.tmp");
+        let file = std::fs::File::create(&future).unwrap();
+        file.set_modified(SystemTime::now() + Duration::from_secs(60)).unwrap();
+        clean_orphan_temps(&path, SystemTime::now());
+        assert!(future.is_file(), "a modification in the future stays");
+    }
+
+    #[test]
+    fn a_target_ending_in_tmp_is_not_taken_for_its_own_legacy_temporary() {
+        let dir = dir("target-tmp");
+        let path = dir.join("notes.tmp");
+        file_aged(&path, b"old", ORPHAN_MIN_AGE + Duration::from_secs(60 * 60));
+
+        let result = {
+            let _fail = FailingSync::on();
+            write_private(&path, b"new")
+        };
+        assert!(result.is_err(), "the forced sync failure fails the write");
+        assert_eq!(std::fs::read(&path).unwrap(), b"old", "the old target stays, not taken for a legacy temporary");
+        assert_eq!(names_in(&dir), ["notes.tmp"]);
     }
 
     #[test]
