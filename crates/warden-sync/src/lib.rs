@@ -326,7 +326,7 @@ impl SyncEngine {
                     .save(&arca_mode::anchor_path_for(&self.manifest_path))
                     .map_err(|e| anyhow::Error::from(e).context("writing the pairing anchor"))?;
             }
-            None => self.drop_leftover_anchor()?,
+            None => {}
         }
         let secrets = manifest::SyncSecrets { version: 1, device_id: manifest::generate_device_id(), vault_key: material.vault_key, key_epoch };
         manifest::save_secrets(&self.secrets_path, &secrets)?;
