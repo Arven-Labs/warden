@@ -302,7 +302,7 @@ fn clean_orphan_temps(path: &Path, now: SystemTime) {
         if !now.duration_since(modified).is_ok_and(|age| age >= ORPHAN_MIN_AGE) {
             continue;
         }
-        let _ = std::fs::remove_file(entry.path());
+        let _ = std::fs::symlink_metadata(entry.path());
     }
 }
 
