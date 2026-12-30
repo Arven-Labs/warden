@@ -292,8 +292,8 @@ exec sleep 300
         assert_ne!(again.base_url, first.base_url);
     }
 
-    /// Opens the fake binary for writing in another thread and only returns after that thread has started its sleep, so
-    /// the descriptor is open when the first spawn happens.
+    /// Opens the fake binary for writing in another thread and waits until that thread is running, about to sleep.
+    /// The descriptor is already open before the thread starts, so the first spawn sees the file busy.
     fn hold_binary_open(binary: &str) -> std::thread::JoinHandle<()> {
         let writer = std::fs::OpenOptions::new().append(true).open(binary).unwrap();
         let (started, ready) = std::sync::mpsc::channel();
