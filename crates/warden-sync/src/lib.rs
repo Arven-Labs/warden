@@ -415,7 +415,7 @@ impl SyncEngine {
         let anchor_path = arca_mode::anchor_path_for(&self.manifest_path);
         remove_file_link_or_empty_dir(&anchor_path)?;
         for path in self.repair_delete_paths() {
-            if path == anchor_path || path == arca_mode::folder_path_for(&self.manifest_path) || path == arca_mode::mode_path_for(&self.manifest_path) {
+            if path == anchor_path || path == arca_mode::folder_path_for(&self.manifest_path) || path == arca_mode::mode_path_for(&self.manifest_path) || path == arca_mode::store_path_for(&self.manifest_path) {
                 continue;
             }
             remove_derived_path(&path)?;
