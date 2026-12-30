@@ -267,7 +267,7 @@ fn is_private_temp_name(name: &str) -> bool {
     let Some(body) = name.strip_prefix(".warden-").and_then(|body| body.strip_suffix(".tmp")) else { return false };
     let mut parts = body.split('-');
     let (Some(pid), Some(nanos), Some(counter), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return false };
-    [pid, nanos, counter].iter().all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    [pid, nanos, counter].iter().all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_alphanumeric()))
 }
 
 /// Removes the old temporaries of `write_private` next to `path`: `.warden-<pid>-<nanos>-<n>.tmp` from this naming (P235) and
