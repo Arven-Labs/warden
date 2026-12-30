@@ -536,9 +536,6 @@ impl SyncEngine {
             anyhow::bail!("a Send is waiting for the phone: finish or cancel it before turning the arca mode on");
         }
         let _one_sync_at_a_time = self.sync_lock().await?;
-        if crate::arca_mode::repair_mark_exists(&self.manifest_path) {
-            anyhow::bail!("{}", AnchorError::BrokenRecord);
-        }
         if load_mode(&mode_path_for(&self.manifest_path))?.is_some() {
             anyhow::bail!("this vault is already in arca mode");
         }
