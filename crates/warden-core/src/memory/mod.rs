@@ -1198,4 +1198,32 @@ mod tests {
         assert_eq!((chunk.path.as_str(), chunk.start_line), ("bad.md", 1));
         assert_eq!((chunk.hash.as_str(), chunk.preview.as_str(), chunk.embedding.as_slice()), (semantic::hash_chunk("dentist secrets").as_str(), "dentist secrets", &[1.0_f32, 0.0][..]));
     }
+
+    /// P234 (c): a markdown file that is not UTF-8 is left out of the index as before, not kept like an unreadable note.
+    #[cfg(feature = "semantic-search")]
+    #[test]
+    fn searching_by_meaning_drops_the_old_index_of_a_markdown_file_that_is_not_text() {
+        let vault = temp_vault();
+        vault.write("blank.md", "").unwrap();
+        std::fs::write(vault.root().join("photo.md"), [0xff, 0xfe, 0x00]).unwrap();
+
+        let index_path = vault.root().join(semantic::INDEX_DIR).join(semantic::INDEX_FILE);
+        let mut index = semantic::SemanticIndex::new();
+        index.chunks.push(semantic::IndexedChunk {
+            path: "photo.md".to_string(),
+            start_line: 1,
+            hash: semantic::hash_chunk("a photo renamed to markdown"),
+            preview: "a photo renamed to markdown".to_string(),
+            embedding: vec![1.0, 0.0],
+        });
+        std::fs::create_dir_all(index_path.parent().unwrap()).unwrap();
+        std::fs::write(&index_path, index.to_bytes().unwrap()).unwrap();
+
+        let found = vault.recall_semantic("dentist", 8).expect("a note that is not text is left out");
+        assert!(found.hits.is_empty());
+        assert!(found.unread.is_empty(), "a file that is not text is not named as unreadable: {:?}", found.unread);
+        assert!(!embed::vault_model_loaded(), "nothing readable to rank, so the model was not needed");
+        let kept = semantic::SemanticIndex::from_bytes(std::fs::read(&index_path).ok().as_deref());
+        assert!(kept.chunks.is_empty(), "the not-text file's old chunks should be gone: {:?}", kept.chunks.len());
+    }
 }
