@@ -1089,9 +1089,11 @@ mod tests {
     }
 
     fn device(name: &str) -> Device {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let base = std::env::temp_dir().join(format!(
-            "warden-desktop-arca-mode-{name}-{}",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            "warden-desktop-arca-mode-{name}-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(base.join("vault")).unwrap();
         // A gateway nobody listens on: a Pull that reaches for it fails at once instead of going to the real network.
@@ -2196,13 +2198,15 @@ mod tests {
     /// Starts a hub for one test. The server runs detached until the test ends (the `#[tokio::test]` runtime drops the task); the
     /// hub directory stays on disk, like the other tests' base directories.
     async fn hub(name: &str) -> Hub {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         use warden_core::memory::Vault;
         use warden_core::orchestrator::Orchestrator;
         use warden_server::arca_api::ArcaLimits;
         use warden_server::Server;
         let dir = std::env::temp_dir().join(format!(
-            "warden-desktop-arca-hub-{name}-{}",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            "warden-desktop-arca-hub-{name}-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let orchestrator = Orchestrator::new(std::sync::Arc::new(NoModel), std::sync::Arc::new(Vault::new(dir.join("vault"))));

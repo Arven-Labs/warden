@@ -134,8 +134,13 @@ mod tests {
     }
 
     async fn start() -> (EngineModels, Seen, std::path::PathBuf) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seen = Arc::default();
-        let dir = std::env::temp_dir().join(format!("warden-engine-models-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let dir = std::env::temp_dir().join(format!(
+            "warden-engine-models-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         // The owner's vault has a note, and the hub's orchestrator has a tool that writes to it: neither may reach the engine.
         let vault = Arc::new(Vault::new(dir.join("vault")));
         vault.write("secrets.md", "the owner's secret plans for EDIT").unwrap();

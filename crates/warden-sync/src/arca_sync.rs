@@ -2716,7 +2716,13 @@ mod tests {
 
     /// `store` holds the new replica (moved in) and `old` the one it replaced; the mark was written by this swap (there was none).
     fn half_swapped(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf, Kept) {
-        let base = std::env::temp_dir().join(format!("warden-sync-undo-swap-{name}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let base = std::env::temp_dir().join(format!(
+            "warden-sync-undo-swap-{name}-{}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let (store, built, old) = (base.join("store"), base.join("built"), base.join("old"));
         for (dir, content) in [(&store, "new"), (&old, "old")] {
             std::fs::create_dir_all(dir).unwrap();
@@ -5060,9 +5066,11 @@ mod tests {
 
     /// Like `device_with_vault_at`, with the logins folder written as `logins_of(base)` (it is beside the manifest in production, and not in every host).
     fn device_with_vault_and_logins_at(name: &str, vault_of: impl FnOnce(&Path) -> PathBuf, logins_of: impl FnOnce(&Path) -> PathBuf) -> Device {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let base = std::env::temp_dir().join(format!(
-            "warden-sync-vault-path-{name}-{}",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            "warden-sync-vault-path-{name}-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&base).unwrap();
         let dead = ArweaveClient::new("http://127.0.0.1:1/graphql", "http://127.0.0.1:1");

@@ -6,6 +6,19 @@
 
 ---
 
+### 2026-12-30 (5) — P233(a), 3ª fatia: helpers de teste com 2+ chamadas ganham contador no nome da pasta (warden#1225, este PR)
+
+- **Decisões do dono**: P233(a) escolhido na abertura (sessão individual, fluxo normal); recorte mecânico dos helpers de teste restantes, no padrão de #1061/#1196, sem mudança de produção.
+- **Plano**: `/tmp/opencode/warden-p233-helpers/plano.md`.
+- **Contagem verificada no `main` (`1f60deb0`)**: 140 candidatas do script = 2 produção + 86 `#[test]` inline + 52 helpers; 44 helpers com 2+ chamadas reais (1 falso positivo excluído: `warden-mobile-bridge/src/api/sync.rs::temp_dir`, 1 chamada real; a textual 2 incluía `std::env::temp_dir()` do corpo); a revisão adversarial achou 5 helpers fora do script (relógio/pid atrás de `now_millis`/`system_now_ms` ou `Atomic` no corpo: `interactive::orchestrator_with_tool`, `grants::file`, `api_keys::store`, `webhook_tokens::store`, `settings::setup`, este último 41 chamadas só com pid) e os 5 entraram no mesmo PR: **49 helpers em 46 arquivos**.
+- **O que mudou**: cada um dos 49 helpers ganhou `static NEXT: std::sync::atomic::AtomicU64` e mais um `-{}`/`NEXT.fetch_add(1, Ordering::Relaxed)` no `format!` do nome da pasta temporária, mantendo pid/relógio; só arquivos de teste ou blocos `#[cfg(test)] mod tests`.
+- **Provas**: mudança só de teste, sem rodada vermelha nem mutação (mesmo critério de #1061/#1196); CI verde no commit de código `04de6b0a` (runs 52766943196 `CI`, 52766950834 `CI Private Files`, 52766943243 `Web E2E`); `git diff 1f60deb0..04de6b0a` tem 49 `static NEXT` e 49 `NEXT.fetch_add`, todos em teste.
+- **Revisões**: `adversarial-reviewer` leu o diff em `f9a5d6d4` (relatório literal em `/tmp/opencode/warden-p233-helpers/relatorio-adversarial-reviewer.md`): 1 importante (registro ainda não atualizado — feito neste commit) e 1 sugestão (5 helpers fora do script de candidatos); os 5 foram acrescentados em `04de6b0a` e o delta foi relido (`...-delta.md`). Sem crítico/importante.
+- **Limites e o que fica**: 86 funções `#[test]` que montam a pasta inline e 8 helpers chamados 1 vez seguem sem contador (cada função roda uma vez por processo; um contador por função seria sempre 0); helpers que só delegam a um helper coberto já herdam o nome único; o `pid` não separa testes do mesmo binário; Windows/macOS/NFS e P233(b) (`Text file busy`) fora; compilação/testes locais não rodados (ADR 0017/0020: CI cobriu).
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-30 (4) — P238: `write_private` limpa temporários órfãos com idade mínima e propaga falha do `sync_all` (warden#1214, este PR)
 
 - **Decisões do dono**: P238 escolhido na abertura (sessão individual, com `security-auditor`, fluxo normal); §4 confirmado (apaga temporários que podem conter chave; o save passa a falhar se o `sync_all` falhar); idade mínima 24 h (igual ao arca); limpar também o nome legado `<alvo>.tmp`.

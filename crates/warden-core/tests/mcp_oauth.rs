@@ -311,7 +311,12 @@ async fn address_the_browser_ends_at(auth_url: &str) -> String {
 }
 
 fn temp_store(label: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("warden-mcp-oauth-test-{label}-{}.json", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()))
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    std::env::temp_dir().join(format!(
+        "warden-mcp-oauth-test-{label}-{}-{}.json",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ))
 }
 
 /// P131: the two halves apart, with the person's browser on another machine. Begin gives the address to open, the browser ends at an

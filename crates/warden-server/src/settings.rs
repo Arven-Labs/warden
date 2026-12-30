@@ -755,7 +755,12 @@ api_key = "sk-ant-original-secret-9999"
     }
 
     async fn setup(name: &str) -> (TestHost, SharedOrchestrator) {
-        let dir = std::env::temp_dir().join(format!("warden-hub-settings-{name}-{}", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "warden-hub-settings-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("config.toml"), START).unwrap();

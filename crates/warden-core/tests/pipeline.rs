@@ -19,9 +19,11 @@ use warden_core::tool::file_tools::{ReadFileTool, WriteFileTool};
 use warden_core::tool::{Tool, ToolSpec};
 
 fn temp_vault(name: &str) -> Arc<Vault> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     Arc::new(Vault::new(std::env::temp_dir().join(format!(
-        "warden-pipeline-test-{name}-{}",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        "warden-pipeline-test-{name}-{}-{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ))))
 }
 

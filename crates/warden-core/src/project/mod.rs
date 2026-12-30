@@ -253,7 +253,12 @@ mod tests {
     use crate::memory::VaultCipher;
 
     fn dir(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("warden-project-{name}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()))
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        std::env::temp_dir().join(format!(
+            "warden-project-{name}-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))
     }
 
     fn store(name: &str) -> ProjectStore {

@@ -2751,9 +2751,11 @@ mod tests {
     }
 
     fn temp_json_path(name: &str) -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         std::env::temp_dir().join(format!(
-            "warden-bootstrap-hub-pairing-test-{name}-{}.json",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            "warden-bootstrap-hub-pairing-test-{name}-{}-{}.json",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ))
     }
 
@@ -4996,8 +4998,13 @@ oauth = true
 
     /// `run_hierarchy`, with the models of `extra` (providers, combos, policies) in the config and the manager asking for `worker_model`.
     async fn run_hierarchy_with(manager_delegates: bool, worker_model: Option<&'static str>, extra: FileConfig) -> (Vec<agent_tasks::AgentTask>, Offers) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let offered = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let dir = std::env::temp_dir().join(format!("warden-hierarchy-test-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let dir = std::env::temp_dir().join(format!(
+            "warden-hierarchy-test-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let log = dir.join("agent_tasks.jsonl");
         let mut base = Orchestrator::new(Arc::new(Hierarchy { offered: offered.clone(), worker_model }), Arc::new(Vault::new(dir.join("vault"))));
         base.register_tool(Arc::new(JobsTool::new()));
