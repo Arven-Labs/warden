@@ -534,6 +534,7 @@ impl Received {
         // Counted in characters, not bytes: the person may have typed anything, and a byte index could fall inside a character.
         let split = all.char_indices().nth(FINGERPRINT_HEX).map_or(all.len(), |(at, _)| at);
         let (typed_fingerprint, typed_head) = all.split_at(split);
+        let typed_head = if typed_head.is_empty() { "none" } else { typed_head };
         if typed_fingerprint != normalized(&key_fingerprint(&self.key)) {
             return Err(PairingError::FingerprintMismatch);
         }
