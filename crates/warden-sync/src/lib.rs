@@ -438,8 +438,9 @@ impl SyncEngine {
         Ok(())
     }
 
-    /// Shared by `init_fresh`-time adoption, LAN and `adopt_vault_key` (restore/direct callers): refuses any initialized device.
-    /// Only the hub pairing repair (`adopt_vault_key_anchored`) replaces a key when the pairing record is damaged (P215 PR 3).
+    /// Shared by LAN (`adopt_lan_material`), `adopt_vault_key` (restore/direct callers) and the fresh-device branch of the hub
+    /// pairing (`adopt_vault_key_anchored`): refuses any initialized device. Only the hub pairing repair (`adopt_vault_key_anchored`)
+    /// replaces a key when the pairing record is damaged (P215 PR 3).
     fn adopt_joined_material(&self, material: pairing::JoinedKeyMaterial, key_epoch: u32, anchor: Option<ObjectId>) -> anyhow::Result<()> {
         if self.is_initialized() {
             anyhow::bail!("this device already has sync set up — pairing now would overwrite the existing key");

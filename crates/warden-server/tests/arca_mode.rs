@@ -5218,6 +5218,8 @@ async fn a_repair_mark_blocks_the_cycle_and_legacy_engines_and_is_cleared_by_a_n
     assert!(error.to_string().contains("Pair this device again"), "{error}");
 
     std::fs::remove_file(mode_path_for(&g.b.manifest)).unwrap();
+    let error = g.b.engine.arca_sync(&g.b_store, 20).await.expect_err("the mark blocks the cycle without the mode switch too");
+    assert_eq!(error.downcast_ref::<AnchorError>(), Some(&AnchorError::BrokenRecord), "{error:#}");
     assert!(ensure_off(&g.b.manifest).is_err(), "the legacy sync engines refuse while the mark is there");
     let error = g.b.engine.arca_enable(false, 21).await.expect_err("the mode does not turn on over the mark");
     assert!(error.to_string().contains("Pair this device again"), "{error}");
@@ -5288,7 +5290,8 @@ async fn a_non_empty_anchor_folder_is_refused_and_keeps_its_contents() {
 
     let result = pair_again(&g, &g.b, &g.b_access, "dev-repair-anchor-non-empty-b").await;
 
-    assert!(result.is_err(), "{result:?}");
+    let message = result.expect_err("a non-empty anchor folder is refused").to_string().to_lowercase();
+    assert!(message.contains("directory not empty"), "{message}");
     assert_eq!(std::fs::read(anchor_path.join("keep.md")).unwrap(), b"mine", "the non-empty folder is not touched");
     assert!(!repair_mark(&g.b).exists(), "the refusal happens before the repair mark");
 }
@@ -5359,6 +5362,33 @@ async fn a_damaged_pairing_refuses_to_clean_derived_state_that_holds_other_prote
             assert!(base.join("arca-store").is_dir(), "the store holding the config was not deleted");
         }
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_damaged_pairing_refuses_to_clean_derived_state_that_holds_a_linked_manifest() {
+    let hub = hub().await;
+    let g = anchored(&hub, "guard-manifest-link").await;
+    let base = support::unique_temp_dir("warden-guard-manifest-link");
+    std::fs::create_dir_all(base.join("vault")).unwrap();
+    std::fs::write(base.join("vault/note.md"), "mine").unwrap();
+    std::fs::create_dir_all(base.join("arca-store")).unwrap();
+    std::fs::write(base.join("arca-store/real_manifest.json"), b"keep").unwrap();
+    let manifest = base.join("sync_manifest.json");
+    let engine = SyncEngine::new(base.join("vault"), base.join("config.toml"), base.join("sync_secrets.json"), manifest.clone());
+    engine.init_fresh().unwrap();
+    std::fs::remove_file(&manifest).unwrap();
+    std::os::unix::fs::symlink(base.join("arca-store/real_manifest.json"), &manifest).unwrap();
+    std::fs::write(anchor_path_for(&manifest), b"{").unwrap();
+    let b = Device { engine: TestEngine(engine), vault: base.join("vault"), manifest: manifest.clone(), oauth: base.join("mcp_oauth") };
+    let (b_access, _b_store) = hub.pair("dev-guard-manifest-link-b");
+
+    let result = pair_again(&g, &b, &b_access, "dev-guard-manifest-link-b").await;
+
+    let error = format!("{result:?}");
+    assert!(result.is_err() && error.contains("which the pairing repair has to remove"), "{error}");
+    assert_eq!(std::fs::read(base.join("arca-store/real_manifest.json")).unwrap(), b"keep", "the manifest target survives");
+    assert!(manifest.is_symlink(), "the manifest link was not removed");
 }
 
 #[tokio::test]

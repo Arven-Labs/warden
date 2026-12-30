@@ -581,6 +581,9 @@ impl SyncEngine {
         // mode file and `arca_engine` (unreadable secrets, a logins folder that is a link or overlaps the vault, a store that cannot
         // be opened) are not cured by closing a program: `NeedsRepair`, with the real error as the text.
         let _one_sync_at_a_time = self.sync_lock().await.map_err(lock_refusal)?;
+        if crate::arca_mode::repair_mark_exists(&self.manifest_path) {
+            return Err(RotationFailure::refused(Remedy::SyncFirst, AnchorError::BrokenRecord.to_string()));
+        }
         let Some(mode) = load_mode(&mode_path_for(&self.manifest_path)).map_err(open_refusal)? else {
             return Err(RotationError::NotInArcaMode.into());
         };
@@ -959,6 +962,9 @@ impl SyncEngine {
     /// lost. Several tips (not merged yet) refuse it too: the merge is the cycle's job, and the truth is not known before it.
     pub async fn arca_accept_logins(&self) -> anyhow::Result<()> {
         let _one_sync_at_a_time = self.sync_lock().await?;
+        if crate::arca_mode::repair_mark_exists(&self.manifest_path) {
+            return Err(AnchorError::BrokenRecord.into());
+        }
         let path = mode_path_for(&self.manifest_path);
         let Some(mode) = load_mode(&path)? else {
             anyhow::bail!("this vault is not in arca mode: turn it on first");
@@ -1320,6 +1326,9 @@ impl SyncEngine {
     /// permission is for this one cycle (nothing is saved).
     pub async fn arca_sync_allowing_empty(&self, hub: &HubStore, now_ms: u64, allow_empty: &[Class]) -> anyhow::Result<ArcaSyncReport> {
         let _one_sync_at_a_time = self.sync_lock().await?;
+        if crate::arca_mode::repair_mark_exists(&self.manifest_path) {
+            return Err(AnchorError::BrokenRecord.into());
+        }
         let Some(mode) = load_mode(&mode_path_for(&self.manifest_path))? else {
             anyhow::bail!("this vault is not in arca mode: turn it on first");
         };
