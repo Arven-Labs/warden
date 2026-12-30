@@ -285,7 +285,7 @@ fn clean_orphan_temps(path: &Path, now: SystemTime) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         // The target itself is not a temporary: a target whose name ends in `.tmp` matches the legacy pattern.
-        if target_name == Some(name.as_os_str()) {
+        if target_name.is_none() {
             continue;
         }
         let is_legacy = legacy_name.as_deref() == Some(name.as_os_str());
