@@ -38,8 +38,13 @@ fn git(dir: &Path, args: &[&str]) {
 /// A hub (with or without a code engine) over a code project in a real repository that has two worktrees: one empty and old, one with
 /// work. Returns the paths of both.
 async fn hub(name: &str, with_engine: bool) -> (PathBuf, PathBuf, PathBuf) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     std::env::set_var(warden_core::memory::embed::OFF_SWITCH, "1");
-    let outer = std::env::temp_dir().join(format!("warden-server-sweep-{name}-{}", SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()));
+    let outer = std::env::temp_dir().join(format!(
+        "warden-server-sweep-{name}-{}-{}",
+        SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let repo = outer.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q"]);

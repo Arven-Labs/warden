@@ -101,7 +101,12 @@ mod tests {
     use crate::instance::{InstanceSpec, State};
 
     fn dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("warden-orchestrator-{name}-{}", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "warden-orchestrator-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }

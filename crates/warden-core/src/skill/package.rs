@@ -242,10 +242,12 @@ mod tests {
     use crate::memory::Vault;
 
     fn temp_store() -> SkillStore {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "warden-package-test-{}-{}",
+            "warden-package-test-{}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         SkillStore::new(Arc::new(Vault::new(dir)))
     }

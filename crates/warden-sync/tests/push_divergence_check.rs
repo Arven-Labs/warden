@@ -297,9 +297,11 @@ use warden_sync::SyncEngine;
 
 /// A paired device with one note in its vault (so a Send has something to send) and `secrets` on disk.
 fn paired_engine(name: &str, arweave: ArweaveClient, secrets: &SyncSecrets) -> SyncEngine {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let base = std::env::temp_dir().join(format!(
-        "warden-sync-check-before-qr-{name}-{}",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        "warden-sync-check-before-qr-{name}-{}-{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     std::fs::create_dir_all(base.join("vault")).unwrap();
     std::fs::write(base.join("vault").join("note.md"), "something to send").unwrap();
