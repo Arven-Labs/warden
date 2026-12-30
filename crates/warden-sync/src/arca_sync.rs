@@ -37,7 +37,7 @@ use arca_core::scan::Skipped;
 use crate::arca_key_swap::KeySwapError;
 use crate::arca_pairing::{history_of, History};
 use crate::arca_mode::{
-    anchor_path_for, conflicts_dir_for, folder_path_for, incomplete_path_for, load_mode, load_verify_state, mode_path_for, save_mode, save_verify_state, state_path_for, store_path_for, swap_dir_for, swap_mark_path_for, verify_state_path_for, AnchorError, ArcaMode, ArcaVerifyState,
+    anchor_path_for, conflicts_dir_for, folder_path_for, incomplete_path_for, load_mode, load_verify_state, mode_path_for, resolve_for_guard, save_mode, save_verify_state, state_path_for, store_path_for, swap_dir_for, swap_mark_path_for, verify_state_path_for, AnchorError, ArcaMode, ArcaVerifyState,
 };
 use crate::manifest::{close_to_owner, create_private_dir, write_atomic};
 use crate::oauth::is_login_file_name;
@@ -536,6 +536,9 @@ impl SyncEngine {
             anyhow::bail!("a Send is waiting for the phone: finish or cancel it before turning the arca mode on");
         }
         let _one_sync_at_a_time = self.sync_lock().await?;
+        if crate::arca_mode::repair_mark_exists(&self.manifest_path) {
+            anyhow::bail!("{}", AnchorError::BrokenRecord);
+        }
         if load_mode(&mode_path_for(&self.manifest_path))?.is_some() {
             anyhow::bail!("this vault is already in arca mode");
         }
@@ -1235,13 +1238,16 @@ impl SyncEngine {
     /// The pairing anchor still to be checked, if any (P215). One of an earlier key has nothing left to say and is removed; one of a
     /// later key, or one that cannot be read, is refused.
     fn pairing_anchor(&self, key_epoch: u32) -> anyhow::Result<Option<DeviceState>> {
+        if crate::arca_mode::repair_mark_exists(&self.manifest_path) {
+            return Err(AnchorError::BrokenRecord.into());
+        }
         let path = anchor_path_for(&self.manifest_path);
-        let anchor = match DeviceState::load(&path) {
-            Ok(Some(anchor)) => anchor,
-            Ok(None) => return Ok(None),
-            Err(EngineError::CorruptState) => return Err(AnchorError::BrokenRecord.into()),
+        let anchor = match crate::arca_pairing::anchor_record_status(&path) {
+            crate::arca_pairing::AnchorRecordStatus::Whole(anchor) => anchor,
+            crate::arca_pairing::AnchorRecordStatus::Missing => return Ok(None),
+            crate::arca_pairing::AnchorRecordStatus::Broken => return Err(AnchorError::BrokenRecord.into()),
             // A read that fails now may work later: the cycle stops, but the person is not told to pair again.
-            Err(error) => return Err(engine_failure(error, "reading the pairing record")),
+            crate::arca_pairing::AnchorRecordStatus::Unreadable(error) => return Err(engine_failure(error, "reading the pairing record")),
         };
         if anchor.key_epoch > key_epoch {
             return Err(AnchorError::BrokenRecord.into());
@@ -1352,7 +1358,7 @@ impl SyncEngine {
         self.drop_incomplete_manifests(&keys).await?;
 
         // A snapshot builds on the tip. Only take one when the tip is what the folder reflects.
-        let heads = engine.heads().await.map_err(heads_failure)?;
+        let heads = engine.heads().await.map_err(|error| if anchor.is_some() { heads_failure_at_first_cycle(error) } else { heads_failure(error) })?;
         if !heads.rejected.is_empty() {
             anyhow::bail!("{} manifests in the local arca storage cannot be read; refusing to build on them", heads.rejected.len());
         }
@@ -1490,7 +1496,7 @@ impl SyncEngine {
             // A newer key is told first: it is what has to be done before anything else. Left to the merge below, it would get the
             // wording of a failed cycle (`engine_failure`), not the one for a device that cannot sync at all.
             if let Err(error @ EngineError::NeedsNewKey { .. }) = engine.heads().await {
-                return Err(heads_failure(error));
+                return Err(heads_failure_at_first_cycle(error));
             }
             if let Some(why) = why {
                 return Err(why.into());
@@ -1772,31 +1778,7 @@ impl SyncEngine {
     }
 }
 
-/// Where `path` really leads: the longest existing ancestor is canonicalized (links followed) and the part that does not exist
-/// yet is appended as it is. `canonicalize` alone fails on a path that is not there, and the manifest, the config or the logins
-/// folder itself may not exist yet. A `..` in the part that does not exist cannot be resolved without guessing, so it is refused.
-fn resolve_for_guard(path: &Path) -> anyhow::Result<std::path::PathBuf> {
-    let absolute = std::path::absolute(path).with_context(|| format!("making {} absolute", path.display()))?;
-    let mut missing = Vec::new();
-    let mut head = absolute.as_path();
-    let mut real = loop {
-        match head.canonicalize() {
-            Ok(real) => break real,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                let (Some(parent), Some(name)) = (head.parent(), head.file_name()) else {
-                    anyhow::bail!("cannot tell where {} leads: it goes through a folder that is not there and a `..`", path.display());
-                };
-                missing.push(name);
-                head = parent;
-            }
-            Err(err) => return Err(err).with_context(|| format!("resolving {}", head.display())),
-        }
-    };
-    for name in missing.iter().rev() {
-        real.push(name);
-    }
-    Ok(real)
-}
+
 
 /// The largest login this device applies from another one. A real login is a few KiB; the cap stops a peer from filling the disk.
 const MAX_LOGIN_BYTES: u64 = 1 << 20;
@@ -2480,6 +2462,17 @@ fn heads_failure(error: EngineError) -> anyhow::Error {
     match error {
         EngineError::NeedsNewKey { have, found } => anyhow::anyhow!(
             "a newer key is announced for this vault (epoch {found}; this device has {have}), so it cannot sync. If this device started making a new key and the change stopped half way, finish it with the same 24 words (`/arca rotate resume`; desktop: \"Resume an interrupted change…\") and do not acknowledge the epoch. If another device changed the key, replace this device's key (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed it hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you recognise neither, do not trust it: the epoch is not authenticated, so anyone with the old key can forge one."
+        ),
+        other => anyhow::Error::from(other),
+    }
+}
+
+/// The first cycle after pairing (`arca_anchor.json` present): that device cannot have started a rotation of its own, and
+/// `/arca rotate resume` is refused while the anchor is pending; the message says only what applies.
+fn heads_failure_at_first_cycle(error: EngineError) -> anyhow::Error {
+    match error {
+        EngineError::NeedsNewKey { have, found } => anyhow::anyhow!(
+            "a newer key is announced for this vault (epoch {found}; this device has {have}), so it cannot sync. If another device changed the key, replace this device's key (`/arca swap offer`; desktop: \"Replace this device's key with the newer one\"), and on the device that changed it hand it over (`/arca swap grant`; desktop: \"Hand the new key to a device on the old key\"). If you do not recognise it, do not trust it: the epoch is not authenticated, so anyone with the old key can forge one."
         ),
         other => anyhow::Error::from(other),
     }

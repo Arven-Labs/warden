@@ -58,6 +58,16 @@ pub fn anchor_path_for(manifest_path: &Path) -> PathBuf {
     manifest_path.with_file_name("arca_anchor.json")
 }
 
+/// P215 PR 3: the mark of a re-pairing over a damaged pairing record. While it exists the device still needs the pairing (or a
+/// retry of it), even if the old anchor was already removed; the cycle and the other engines refuse.
+pub fn repair_mark_path_for(manifest_path: &Path) -> PathBuf {
+    manifest_path.with_file_name("arca_repair_pending")
+}
+
+pub(crate) fn repair_mark_exists(manifest_path: &Path) -> bool {
+    std::fs::symlink_metadata(repair_mark_path_for(manifest_path)).is_ok()
+}
+
 /// Why something was refused while the pairing anchor is pending, or could not be honoured (P215).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnchorError {
@@ -150,11 +160,41 @@ pub fn load_mode(path: &Path) -> anyhow::Result<Option<ArcaMode>> {
 /// also when the switch cannot be read (see `load_mode`). Engines that take the sync lock call it right after taking it, so it
 /// cannot race with `arca_enable`, which holds the same lock while it writes the switch.
 pub fn ensure_off(manifest_path: &Path) -> anyhow::Result<()> {
+    if repair_mark_exists(manifest_path) {
+        anyhow::bail!("{}", AnchorError::BrokenRecord);
+    }
     match load_mode(&mode_path_for(manifest_path)) {
         Ok(None) => Ok(()),
         Ok(Some(_)) => anyhow::bail!("this vault is in arca mode: it is synced by the arca now, and the Arweave and git sync refuse to touch it"),
         Err(err) => anyhow::bail!("cannot tell whether this vault is in arca mode ({err}); refusing to touch it"),
     }
+}
+
+/// Where `path` really leads: the longest existing ancestor is canonicalized (links followed) and the part that does not exist
+/// yet is appended as it is. `canonicalize` alone fails on a path that is not there, and the manifest, the config or the logins
+/// folder itself may not exist yet. A `..` in the part that does not exist cannot be resolved without guessing, so it is refused.
+pub(crate) fn resolve_for_guard(path: &Path) -> anyhow::Result<PathBuf> {
+    use anyhow::Context as _;
+    let absolute = std::path::absolute(path).with_context(|| format!("making {} absolute", path.display()))?;
+    let mut missing = Vec::new();
+    let mut head = absolute.as_path();
+    let mut real = loop {
+        match head.canonicalize() {
+            Ok(real) => break real,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let (Some(parent), Some(name)) = (head.parent(), head.file_name()) else {
+                    anyhow::bail!("cannot tell where {} leads: it goes through a folder that is not there and a `..`", path.display());
+                };
+                missing.push(name);
+                head = parent;
+            }
+            Err(err) => return Err(err).with_context(|| format!("resolving {}", head.display())),
+        }
+    };
+    for name in missing.iter().rev() {
+        real.push(name);
+    }
+    Ok(real)
 }
 
 pub fn save_mode(path: &Path, mode: &ArcaMode) -> anyhow::Result<()> {

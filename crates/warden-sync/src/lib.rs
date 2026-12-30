@@ -39,7 +39,7 @@ pub mod push;
 pub mod syncignore;
 
 use std::net::Ipv4Addr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use arca_core::manifest::Hash32;
 use arca_core::object::{ObjectId, ObjectKind};
@@ -101,6 +101,26 @@ impl SyncEngine {
 
     pub fn is_initialized(&self) -> bool {
         self.secrets_path.exists()
+    }
+
+    /// P215 PR 3: the pairing record is damaged (`AnchorError::BrokenRecord`) or a repair was interrupted (the mark is there).
+    /// Unreadable (I/O) and unreadable secrets without the mark are not damaged: nothing is overwritten in those cases.
+    pub fn pairing_record_is_damaged(&self) -> bool {
+        if arca_mode::repair_mark_exists(&self.manifest_path) {
+            return true;
+        }
+        if !self.is_initialized() {
+            return false;
+        }
+        match manifest::load_secrets(&self.secrets_path) {
+            Ok(Some(secrets)) => crate::arca_pairing::pairing_record_is_broken(&arca_mode::anchor_path_for(&self.manifest_path), secrets.key_epoch),
+            _ => false,
+        }
+    }
+
+    /// P215 PR 3: this device plays the receiving side of the pairing: it has no key yet, or its pairing record is damaged.
+    pub fn can_pair_as_new_device(&self) -> bool {
+        !self.is_initialized() || self.pairing_record_is_damaged()
     }
 
     /// Whether this vault is in arca mode (see `arca_mode`). An unreadable switch is an error, never "off".
@@ -247,7 +267,8 @@ impl SyncEngine {
     }
 
     fn adopt_lan_material(&self, material: pairing::JoinedKeyMaterial) -> anyhow::Result<()> {
-        // The anchor of a device that already has a key is kept (`adopt_joined_material` refuses it before touching anything).
+        // The anchor of a device that already has a key is kept (`adopt_joined_material` refuses it before touching anything;
+        // the damaged-record repair of P215 PR 3 is only on the hub pairing path, `adopt_vault_key_anchored`).
         self.adopt_joined_material(material, 0, None)
     }
 
@@ -259,18 +280,20 @@ impl SyncEngine {
         }
     }
 
-    /// P215: an anchor left by an earlier key says nothing about the one this device is getting.
+    /// P215: an anchor left by an earlier key says nothing about the one this device is getting. P215 PR 3: also accepts a link
+    /// (the link is removed, not its target) or an empty folder; a non-empty folder is refused by `remove_dir`.
     fn drop_leftover_anchor(&self) -> anyhow::Result<()> {
-        match std::fs::remove_file(arca_mode::anchor_path_for(&self.manifest_path)) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
-        }
+        remove_file_link_or_empty_dir(&arca_mode::anchor_path_for(&self.manifest_path))?;
+        remove_file_if_there(&arca_mode::repair_mark_path_for(&self.manifest_path))
     }
 
     /// P215: while the version confirmed at pairing is not checked, this device may hold an old vault, so it neither changes the key
-    /// nor hands it over. A record that cannot be looked at counts as pending.
+    /// nor hands it over. A record that cannot be looked at counts as pending. P215 PR 3: an interrupted repair mark says
+    /// `BrokenRecord` ("Pair this device again"); the damaged-record text on the other entry points stays in the PENDING limit (I7).
     fn ensure_no_pending_anchor(&self) -> Result<(), arca_mode::AnchorError> {
+        if arca_mode::repair_mark_exists(&self.manifest_path) {
+            return Err(arca_mode::AnchorError::BrokenRecord);
+        }
         match std::fs::symlink_metadata(arca_mode::anchor_path_for(&self.manifest_path)) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             _ => Err(arca_mode::AnchorError::Pending),
@@ -303,14 +326,112 @@ impl SyncEngine {
     /// `arca_core::discover::discover_epoch`, or passes 0 for a vault that never rotated.
     pub fn adopt_vault_key(&self, vault_key: [u8; 32], key_epoch: u32) -> anyhow::Result<()> {
         // No `owner_address` and no `last_tx_id`: nothing has been fetched or applied here yet.
-        self.adopt_vault_key_anchored(vault_key, key_epoch, None)
+        self.adopt_joined_material(pairing::JoinedKeyMaterial { vault_key, owner_address: None }, key_epoch, None)
     }
 
     /// P215: like `adopt_vault_key`, with an optional anchor to replace any leftover one with, before the key is saved. `None`
     /// removes a leftover anchor (the `none` typed at the pairing, or a caller with no version to check). A device that already
-    /// has a key is refused without touching the anchor.
-    pub(crate) fn adopt_vault_key_anchored(&self, vault_key: [u8; 32], key_epoch: u32, anchor: Option<ObjectId>) -> anyhow::Result<()> {
-        self.adopt_joined_material(pairing::JoinedKeyMaterial { vault_key, owner_address: None }, key_epoch, anchor)
+    /// has a key is refused without touching the anchor, except P215 PR 3: the hub pairing path (`Received::confirm`) repairs a
+    /// damaged pairing record under the sync lock, with the repair mark and the derived state cleanup.
+    pub(crate) async fn adopt_vault_key_anchored(&self, vault_key: [u8; 32], key_epoch: u32, anchor: Option<ObjectId>) -> anyhow::Result<()> {
+        if !self.is_initialized() {
+            return self.adopt_joined_material(pairing::JoinedKeyMaterial { vault_key, owner_address: None }, key_epoch, anchor);
+        }
+        const ALREADY_SET_UP: &str = "this device already has sync set up — pairing now would overwrite the existing key";
+        if !self.pairing_record_is_damaged() {
+            anyhow::bail!("{ALREADY_SET_UP}");
+        }
+        let _one_sync_at_a_time = self.sync_lock().await?;
+        if !self.pairing_record_is_damaged() {
+            anyhow::bail!("{ALREADY_SET_UP}");
+        }
+        if let Some(id) = anchor {
+            anyhow::ensure!(id.kind == ObjectKind::Manifest, "the pairing anchor is not a manifest");
+        }
+        self.check_repair_cleanup_safety()?;
+        self.check_anchor_path_removable()?;
+        let mark = arca_mode::repair_mark_path_for(&self.manifest_path);
+        manifest::write_atomic(&mark, b"", true)?;
+        self.finish_repair(pairing::JoinedKeyMaterial { vault_key, owner_address: None }, key_epoch, anchor)?;
+        std::fs::remove_file(&mark)?;
+        Ok(())
+    }
+
+    fn repair_delete_paths(&self) -> Vec<PathBuf> {
+        let state = arca_mode::state_path_for(&self.manifest_path);
+        vec![
+            arca_mode::anchor_path_for(&self.manifest_path),
+            arca_mode::store_path_for(&self.manifest_path),
+            arca_mode::incomplete_path_for(&self.manifest_path),
+            state.clone(),
+            beside_path(&state, ".foreign"),
+            beside_path(&state, ".seen"),
+            arca_mode::folder_path_for(&self.manifest_path),
+            arca_mode::mode_path_for(&self.manifest_path),
+            arca_mode::swap_mark_path_for(&self.manifest_path),
+            arca_mode::swap_dir_for(&self.manifest_path),
+            arca_mode::verify_state_path_for(&self.manifest_path),
+        ]
+    }
+
+    /// Refuses to delete a derived path that holds any of the files the device needs to stay the vault's: a vault pointed inside
+    /// `arca-store` or `arca-incomplete` (directly or through a link/ancestor link) would lose its notes.
+    fn check_repair_cleanup_safety(&self) -> anyhow::Result<()> {
+        let mut protected = vec![self.vault.root().clone(), self.config_path.clone(), self.secrets_path.clone(), self.manifest_path.clone()];
+        protected.extend(self.oauth_dir.iter().cloned());
+        let protected: Vec<PathBuf> = protected.iter().map(|path| arca_mode::resolve_for_guard(path)).collect::<anyhow::Result<_>>()?;
+        for derived in self.repair_delete_paths() {
+            let real = arca_mode::resolve_for_guard(&derived)?;
+            for path in &protected {
+                if path.starts_with(&real) {
+                    anyhow::bail!(
+                        "the vault, config, secrets, manifest or logins folder {} is inside {}, which the pairing repair has to remove; move it out before pairing again",
+                        path.display(),
+                        derived.display()
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_anchor_path_removable(&self) -> anyhow::Result<()> {
+        let path = arca_mode::anchor_path_for(&self.manifest_path);
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        if meta.is_dir() && std::fs::read_dir(&path)?.next().is_some() {
+            anyhow::bail!("the pairing record path {} is a folder that is not empty: move it out before pairing again", path.display());
+        }
+        Ok(())
+    }
+
+    fn finish_repair(&self, material: pairing::JoinedKeyMaterial, key_epoch: u32, anchor: Option<ObjectId>) -> anyhow::Result<()> {
+        // Step 3: everything derived goes while the mark protects the device; mode/folder pointers go after the new key is saved.
+        for path in self.repair_delete_paths() {
+            if path == arca_mode::folder_path_for(&self.manifest_path) || path == arca_mode::mode_path_for(&self.manifest_path) {
+                continue;
+            }
+            remove_derived_path(&path)?;
+        }
+        // Step 4: the new secrets.
+        let secrets = manifest::SyncSecrets { version: 1, device_id: manifest::generate_device_id(), vault_key: material.vault_key, key_epoch };
+        manifest::save_secrets(&self.secrets_path, &secrets)?;
+        // Step 5: the fresh warden-sync manifest, then the new anchor (or none).
+        let mut new_manifest = manifest::SyncManifest { version: 1, ..Default::default() };
+        new_manifest.owner_address = material.owner_address;
+        manifest::save_manifest(&self.manifest_path, &new_manifest)?;
+        if let Some(id) = anchor {
+            DeviceState { key_epoch, last_accepted: Hash32(id.hash) }
+                .save(&arca_mode::anchor_path_for(&self.manifest_path))
+                .map_err(|e| anyhow::Error::from(e).context("writing the pairing anchor"))?;
+        }
+        // Step 6: only now the mode switch and folder pointer leave (the owner turns the mode on again, getting a fresh snapshot).
+        remove_derived_path(&arca_mode::folder_path_for(&self.manifest_path))?;
+        remove_derived_path(&arca_mode::mode_path_for(&self.manifest_path))?;
+        Ok(())
     }
 
     fn adopt_joined_material(&self, material: pairing::JoinedKeyMaterial, key_epoch: u32, anchor: Option<ObjectId>) -> anyhow::Result<()> {
@@ -322,9 +443,11 @@ impl SyncEngine {
                 // The pairing resolved and opened the manifest before calling this; a wrong kind here would be a caller bug, not a
                 // reason to save a key without the anchor.
                 anyhow::ensure!(id.kind == ObjectKind::Manifest, "the pairing anchor is not a manifest");
+                remove_file_link_or_empty_dir(&arca_mode::anchor_path_for(&self.manifest_path))?;
                 DeviceState { key_epoch, last_accepted: Hash32(id.hash) }
                     .save(&arca_mode::anchor_path_for(&self.manifest_path))
                     .map_err(|e| anyhow::Error::from(e).context("writing the pairing anchor"))?;
+                remove_file_if_there(&arca_mode::repair_mark_path_for(&self.manifest_path))?;
             }
             None => self.drop_leftover_anchor()?,
         }
@@ -335,5 +458,39 @@ impl SyncEngine {
         new_manifest.owner_address = material.owner_address;
         manifest::save_manifest(&self.manifest_path, &new_manifest)?;
         Ok(())
+    }
+}
+
+fn beside_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn remove_file_if_there(path: &Path) -> anyhow::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Removes a file, a link (the link only, never its target) or an empty folder; a non-empty folder is refused by `remove_dir`.
+fn remove_file_link_or_empty_dir(path: &Path) -> anyhow::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir(path).map_err(Into::into),
+        Ok(_) => std::fs::remove_file(path).map_err(Into::into),
+    }
+}
+
+/// Removes a derived path that the repair list owns: a file/link (the link only) or a real folder recursively.
+fn remove_derived_path(path: &Path) -> anyhow::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path).map_err(Into::into),
+        Ok(_) => std::fs::remove_file(path).map_err(Into::into),
     }
 }

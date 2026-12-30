@@ -3,7 +3,7 @@
 **Data:** 2026-11-19
 
 ## Contexto
-O ADR 0018 da arca (rotação de chave e época desconhecida) decidiu o núcleo (`EpochKeys::next`, `Engine::begin_epoch`, `foreign_epochs`, `discover_epoch`) e deixou ao consumidor o fluxo "perdi um dispositivo" (P-49 da arca, itens 6 e 7). O Warden já tem o aviso de época mais nova (A1, warden#185), mas fixa a época em 0 (`FIRST_KEY_EPOCH`, `warden-sync/src/arca_sync.rs`), não tem onde guardar outra, não gera nem confirma frase BIP-39, não tem credencial S3 e recusa que um dispositivo que já tem chave receba outra (`AlreadyHasKey` em `run_offer`; `adopt_joined_material` não sobrescreve). Quatro escolhas de estrutura precisavam de decisão antes da fatia C do P-49.
+O ADR 0018 da arca (rotação de chave e época desconhecida) decidiu o núcleo (`EpochKeys::next`, `Engine::begin_epoch`, `foreign_epochs`, `discover_epoch`) e deixou ao consumidor o fluxo "perdi um dispositivo" (P-49 da arca, itens 6 e 7). O Warden já tem o aviso de época mais nova (A1, warden#185), mas fixa a época em 0 (`FIRST_KEY_EPOCH`, `warden-sync/src/arca_sync.rs`), não tem onde guardar outra, não gera nem confirma frase BIP-39, não tem credencial S3 e recusa que um dispositivo que já tem chave receba outra (`AlreadyHasKey` em `run_offer`; `adopt_joined_material` não sobrescreve; exceção desde o P215 PR 3: aparelho com registro de pareamento estragado re-pareia pelo hub por `adopt_vault_key_anchored`, com o marcador de reparo e a limpeza do estado derivado). Quatro escolhas de estrutura precisavam de decisão antes da fatia C do P-49.
 
 Área de chaves (AGENTS.md §4). Decisões do dono em 2026-11-19. Este ADR **só decide**: o código vira PRs próprios, cada um com confirmação.
 

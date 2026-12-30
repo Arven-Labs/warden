@@ -22,18 +22,18 @@ use crate::AppState;
 #[derive(Serialize, Debug, PartialEq, Clone, Copy)]
 #[serde(rename_all = "camelCase")]
 pub enum Role {
-    /// Has the key: hands it to a new device.
+    /// Has a healthy key: hands it to a new device.
     Grant,
-    /// Has no key: waits for one.
+    /// Has no key, or its pairing record is damaged (P215 PR 3): waits for one.
     Offer,
 }
 
-/// A computer that has a key can only give it; one that has none can only receive it.
-pub fn role_for(has_key: bool) -> Role {
-    if has_key {
-        Role::Grant
-    } else {
+/// A computer that can pair as a new device receives the key (`Offer`); a healthy one with a key gives it.
+pub fn role_for(can_pair_as_new_device: bool) -> Role {
+    if can_pair_as_new_device {
         Role::Offer
+    } else {
+        Role::Grant
     }
 }
 
@@ -140,7 +140,7 @@ const OFFER_POLL: Duration = Duration::from_secs(2);
 /// Which side this computer plays, for the screen to draw before anything starts.
 #[tauri::command]
 pub fn arca_pair_role(state: State<'_, AppState>) -> Role {
-    role_for(state.sync.is_initialized())
+    role_for(state.sync.can_pair_as_new_device())
 }
 
 /// Which side of the key swap this computer plays (P-49, warden ADR 0002). Both have a key, so `role_for` cannot tell them apart:
@@ -203,7 +203,7 @@ pub async fn arca_pair_run(app: AppHandle, state: State<'_, AppState>, hub_id: S
         }
     });
 
-    let result = match role_for(state.sync.is_initialized()) {
+    let result = match role_for(state.sync.can_pair_as_new_device()) {
         Role::Grant => run_grant(&access, &state.sync, &mut prompts).await,
         Role::Offer => run_offer(&access, &identity.device_id, &state.sync, &mut prompts, OFFER_POLL, OFFER_TIMEOUT).await,
     };

@@ -123,8 +123,9 @@ pub async fn run_grant<P: PairingPrompts>(access: &HubAccess, engine: &SyncEngin
 /// B's side: publishes an offer and shows its code, waits (polling every `poll`, up to `timeout`) for the grant, asks for the
 /// fingerprint A shows, and stores the key only if it matches.
 pub async fn run_offer<P: PairingPrompts>(access: &HubAccess, device_id: &str, engine: &SyncEngine, prompts: &mut P, poll: Duration, timeout: Duration) -> Result<(), FlowError> {
-    // Before any offer: a device that has a key would refuse the one that arrives, after the grant was used up and the person typed.
-    if engine.is_initialized() {
+    // Before any offer: a healthy device that has a key would refuse the one that arrives, after the grant was used up and the
+    // person typed. P215 PR 3: a damaged pairing record (or an interrupted repair mark) needs to pair again.
+    if !engine.can_pair_as_new_device() {
         return Err(FlowError::AlreadyHasKey);
     }
     let received = publish_and_await_grant(access, device_id, prompts, poll, timeout).await?;

@@ -123,7 +123,7 @@ pub enum ArcaPairEvent {
     Failed(ArcaPairFailure),
 }
 
-/// Which side this phone plays: the new device has no key yet, the one that grants has.
+/// Which side this phone plays: the new device has no key yet (or a damaged pairing record, P215 PR 3), the one that grants has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArcaPairRole {
     Offer,
@@ -132,11 +132,11 @@ pub enum ArcaPairRole {
 
 /// Which side this phone plays, for the screen to draw before anything starts.
 pub fn arca_pair_role(vault_root: String, config_path: String, secrets_path: String, manifest_path: String) -> ArcaPairRole {
-    // Having the vault key is what makes a device the one that grants (not being paired over Arweave, a different thing).
-    if SyncEngine::new(vault_root.into(), config_path.into(), secrets_path.into(), manifest_path.into()).is_initialized() {
-        ArcaPairRole::Grant
-    } else {
+    // Having a healthy vault key is what makes a device the one that grants (not being paired over Arweave, a different thing).
+    if SyncEngine::new(vault_root.into(), config_path.into(), secrets_path.into(), manifest_path.into()).can_pair_as_new_device() {
         ArcaPairRole::Offer
+    } else {
+        ArcaPairRole::Grant
     }
 }
 

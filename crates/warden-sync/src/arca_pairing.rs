@@ -45,6 +45,34 @@ pub fn head_code(id: &ObjectId) -> String {
     hex.as_bytes().chunks(4).map(|group| std::str::from_utf8(group).unwrap_or_default()).collect::<Vec<_>>().join("-")
 }
 
+/// P215 PR 3: the one reading of the pairing record shared by the cycle and the pairing role/repair predicate.
+pub(crate) enum AnchorRecordStatus {
+    Missing,
+    Whole(DeviceState),
+    Broken,
+    Unreadable(arca_core::engine::EngineError),
+}
+
+pub(crate) fn anchor_record_status(path: &std::path::Path) -> AnchorRecordStatus {
+    match DeviceState::load(path) {
+        Ok(None) => AnchorRecordStatus::Missing,
+        Ok(Some(state)) => AnchorRecordStatus::Whole(state),
+        Err(arca_core::engine::EngineError::CorruptState) => AnchorRecordStatus::Broken,
+        Err(error) => AnchorRecordStatus::Unreadable(error),
+    }
+}
+
+/// P215 PR 3: whether the pairing record is the damaged one of `AnchorError::BrokenRecord` (the rule of `pairing_anchor`):
+/// `DeviceState::load` says `CorruptState` (bad JSON, a folder or a link in its place) or the anchor is of a later key epoch.
+/// Unreadable (I/O), absent or an anchor of an older/current epoch is not damaged.
+pub(crate) fn pairing_record_is_broken(path: &std::path::Path, key_epoch: u32) -> bool {
+    match anchor_record_status(path) {
+        AnchorRecordStatus::Whole(anchor) => anchor.key_epoch > key_epoch,
+        AnchorRecordStatus::Broken => true,
+        _ => false,
+    }
+}
+
 /// What can be reached from one manifest in the store (P215).
 pub(crate) struct History {
     pub(crate) reached: HashSet<[u8; 32]>,
@@ -555,7 +583,7 @@ impl Received {
             };
             (epoch, Some(find_head(store, &key, epoch, typed_head).await?))
         };
-        engine.adopt_vault_key_anchored(self.key, epoch, anchor).map_err(|e| PairingError::Adopt(e.to_string()))
+        engine.adopt_vault_key_anchored(self.key, epoch, anchor).await.map_err(|e| PairingError::Adopt(e.to_string()))
     }
 
     /// The key, if `typed_fingerprint` is its `key_fingerprint` (same check as `confirm`, same normalization); otherwise
