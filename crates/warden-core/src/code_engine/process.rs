@@ -72,9 +72,7 @@ impl OpencodeProcesses {
 
     /// The installed opencode's version, which is also the check that it is installed at all.
     pub async fn version(&self) -> anyhow::Result<String> {
-        let mut command = Command::new(&self.inner.binary);
-        command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let output = spawn_with_retry(&mut command).await.map_err(not_installed)?.wait_with_output().await.map_err(not_installed)?;
+        let output = Command::new(&self.inner.binary).arg("--version").stdin(Stdio::null()).output().await.map_err(not_installed)?;
         if !output.status.success() {
             bail!("`{} --version` failed", self.inner.binary);
         }
