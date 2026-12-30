@@ -3665,7 +3665,7 @@ abstract class AppLocalizations {
   /// No description provided for @arcaPairErrNoneWithHistory.
   ///
   /// In en, this message translates to:
-  /// **'The other device showed none, but the hub already holds versions of this vault. Sync the other device first, then pair this one again.'**
+  /// **'The other device showed none, but the hub already holds manifests. Sync the other device first, then pair this one again.'**
   String get arcaPairErrNoneWithHistory;
 
   /// No description provided for @arcaSwapErrNoOffers.

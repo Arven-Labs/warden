@@ -175,7 +175,7 @@ impl std::fmt::Display for PairingError {
             PairingError::CodeMismatch => write!(f, "that is not the code of this offer"),
             PairingError::FingerprintMismatch => write!(f, "that is not the fingerprint of the key that arrived; nothing was stored"),
             PairingError::HeadMismatch => write!(f, "that is not the head code of a version of this vault on the hub; nothing was stored. Check the text on the old device, and whether it has synced; if both are right, do not trust this hub"),
-            PairingError::NoneWithHistory => write!(f, "the old device showed none, but the hub already holds versions of this vault: sync the old device first, then pair again"),
+            PairingError::NoneWithHistory => write!(f, "the old device showed none, but the hub already holds manifests: sync the old device first, then pair again"),
             PairingError::Adopt(why) => write!(f, "could not store the key on this device: {why}"),
             PairingError::Hub(why) => write!(f, "the hub call failed: {why}"),
         }

@@ -2229,7 +2229,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get arcaPairErrNoneWithHistory =>
-      'The other device showed none, but the hub already holds versions of this vault. Sync the other device first, then pair this one again.';
+      'The other device showed none, but the hub already holds manifests. Sync the other device first, then pair this one again.';
 
   @override
   String get arcaSwapErrNoOffers =>

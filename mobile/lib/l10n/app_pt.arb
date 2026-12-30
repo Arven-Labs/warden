@@ -614,7 +614,7 @@
   "arcaPairErrAnchorPending": "Este dispositivo ainda não conferiu a versão do pareamento dele. Sincronize este dispositivo primeiro (Modo arca, Sincronizar agora) e depois entregue a chave.",
   "arcaPairErrHistoryIncomplete": "O histórico do cofre deste dispositivo não está inteiro, então ele não pode mostrar a versão a conferir. Sincronize este dispositivo com o hub primeiro; se continuar acontecendo, não entregue a chave por este dispositivo.",
   "arcaPairErrHeadMismatch": "O código do head não bate com nenhuma versão deste cofre que o hub guarda. Nada foi guardado. Confira o texto no outro dispositivo e se ele já sincronizou; se os dois estiverem certos, não confie neste hub.",
-  "arcaPairErrNoneWithHistory": "O outro dispositivo mostrou none, mas o hub já guarda versões deste cofre. Sincronize o outro dispositivo primeiro e pareie este de novo.",
+  "arcaPairErrNoneWithHistory": "O outro dispositivo mostrou none, mas o hub já guarda manifests. Sincronize o outro dispositivo primeiro e pareie este de novo.",
   "arcaSwapErrNoOffers": "Nenhum dispositivo está esperando uma chave. Comece a troca primeiro no dispositivo que vai trocar a chave e tente de novo.",
   "arcaSwapBack": "Voltar ao modo arca",
 

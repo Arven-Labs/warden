@@ -2237,7 +2237,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get arcaPairErrNoneWithHistory =>
-      'O outro dispositivo mostrou none, mas o hub já guarda versões deste cofre. Sincronize o outro dispositivo primeiro e pareie este de novo.';
+      'O outro dispositivo mostrou none, mas o hub já guarda manifests. Sincronize o outro dispositivo primeiro e pareie este de novo.';
   @override
   String get arcaSwapErrNoOffers =>
       'Nenhum dispositivo está esperando uma chave. Comece a troca primeiro no dispositivo que vai trocar a chave e tente de novo.';

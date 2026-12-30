@@ -753,7 +753,7 @@
   "arcaPairErrAnchorPending": "This device has not checked the version from its pairing yet. Sync this device first (Arca mode, Sync now), then hand the key over.",
   "arcaPairErrHistoryIncomplete": "This device's vault history is not whole, so it cannot show the version to check. Sync this device with the hub first; if it keeps happening, do not hand the key over from this device.",
   "arcaPairErrHeadMismatch": "The head code does not match any version of this vault the hub holds. Nothing was saved. Check the text on the other device, and that it has synced; if both are right, do not trust this hub.",
-  "arcaPairErrNoneWithHistory": "The other device showed none, but the hub already holds versions of this vault. Sync the other device first, then pair this one again.",
+  "arcaPairErrNoneWithHistory": "The other device showed none, but the hub already holds manifests. Sync the other device first, then pair this one again.",
   "arcaSwapErrNoOffers": "No device is waiting for a key. Start the swap on the device that is replacing its key first, then try again.",
   "arcaSwapBack": "Back to Arca mode",
 
