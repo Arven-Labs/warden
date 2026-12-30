@@ -12,10 +12,10 @@ use warden_core::memory::Vault;
 use warden_core::orchestrator::Orchestrator;
 use warden_server::arca_api::ArcaLimits;
 use warden_server::{PairingProof, PairingStore, Server};
-use warden_sync::arca_mode::anchor_path_for;
-use warden_sync::arca_pairing::{key_fingerprint, list_offers, HubAccess, Offer, PairingError, PendingOffer};
+use warden_sync::arca_mode::{anchor_path_for, store_path_for};
+use warden_sync::arca_pairing::{head_code, key_fingerprint, list_offers, HubAccess, Offer, PairingError, PendingOffer};
 use warden_sync::arca_pairing_flow::{channel_prompts, run_grant, run_offer, Ask, FlowError, PairEvent, PairReply, PairingPrompts, PairingSide, Shown, Wait};
-use warden_sync::arca_sync::HubStore;
+use warden_sync::arca_sync::{BlobStore, HubStore};
 use warden_sync::SyncEngine;
 
 struct Hub {
@@ -758,4 +758,44 @@ async fn none_is_refused_when_the_hub_holds_versions_its_key_cannot_open() {
     assert!(matches!(error, PairingError::NoneWithHistory), "{error:?}");
     assert!(!b_engine.is_initialized());
     assert!(!b_anchor.exists());
+}
+
+#[tokio::test]
+async fn a_typed_head_code_that_points_to_a_manifest_the_key_cannot_open_is_refused() {
+    let hub = hub().await;
+    let (a, b) = (hub.approved("dev-a-grant"), hub.approved("dev-b"));
+    let (a_engine, a_base) = device_paths("a-foreign-manifest");
+    a_engine.init_fresh().unwrap();
+    let key_a = a_engine.export_vault_key().unwrap();
+    std::fs::create_dir_all(a_base.join("vault")).unwrap();
+    std::fs::write(a_base.join("vault").join("note.md"), "from a").unwrap();
+    a_engine.arca_enable(false, 1).await.unwrap();
+    let hub_a = hub.store("dev-a-push");
+    a_engine.arca_sync(&hub_a, 2).await.unwrap();
+
+    // A manifest of another vault with its own key, put in the same hub store: it has a valid id/bytes but no key of this vault opens it.
+    let (foreign, foreign_base) = device_paths("foreign-manifest");
+    foreign.init_fresh().unwrap();
+    std::fs::create_dir_all(foreign_base.join("vault")).unwrap();
+    std::fs::write(foreign_base.join("vault").join("note.md"), "from another vault").unwrap();
+    foreign.arca_enable(false, 3).await.unwrap();
+    let local = arca_core::disk::DiskStore::open(store_path_for(&foreign_base.join("sync_manifest.json"))).unwrap();
+    let ids = local.list(arca_core::object::ObjectKind::Manifest).await.unwrap();
+    let foreign_id = ids[0];
+    let foreign_bytes = local.get(&foreign_id).await.unwrap().unwrap();
+    hub_a.put(&foreign_id, &foreign_bytes).await.unwrap();
+
+    let (b_engine, b_base) = device_paths("b-foreign-manifest");
+    let typed = format!("{} {}", key_fingerprint(&key_a), head_code(&foreign_id));
+    let b_task = tokio::spawn({
+        let b_engine = b_engine.clone();
+        async move { run_offer(&b, "dev-b", &b_engine, &mut Script { typed: Some(typed), ..Script::default() }, POLL, WAIT).await }
+    });
+    let offer = wait_for_offer(&a).await;
+    run_grant(&a, &a_engine, &mut Script { pick: Some(0), typed: Some(offer.code()), ..Script::default() }).await.unwrap();
+
+    let error = pairing_error(b_task.await.unwrap());
+    assert!(matches!(error, PairingError::HeadMismatch), "{error:?}");
+    assert!(!b_engine.is_initialized());
+    assert!(!anchor_path_for(&b_base.join("sync_manifest.json")).exists());
 }
