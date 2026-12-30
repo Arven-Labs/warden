@@ -1165,7 +1165,7 @@ mod tests {
         vault.write_file(&index_path, &index.to_bytes().unwrap()).unwrap();
 
         let found = vault.recall_semantic("dentist", 8).expect("the note is skipped and named");
-        assert!(found.hits.is_empty(), "nothing readable to rank: {:?}", found.hits);
+        assert!(found.hits.is_empty(), "nothing readable to rank: {} hits", found.hits.len());
         assert_eq!(found.unread, ["bad.md"]);
         assert!(!embed::vault_model_loaded(), "nothing readable to rank, so the model was not needed");
 
