@@ -69,7 +69,8 @@ pub(crate) fn pairing_record_is_broken(path: &std::path::Path, key_epoch: u32) -
     match anchor_record_status(path) {
         AnchorRecordStatus::Whole(anchor) => anchor.key_epoch > key_epoch,
         AnchorRecordStatus::Broken => true,
-        _ => false,
+        AnchorRecordStatus::Missing => false,
+        AnchorRecordStatus::Unreadable(_) => true,
     }
 }
 
