@@ -63,8 +63,8 @@ describe("\"nothing newer to swap to\" in the CLI and the desktop", () => {
 });
 
 describe("the errors of the Rust core name the desktop buttons as they are written", () => {
-  // `arca_sync.rs` has two (the cycle's and `heads`'), `arca_rotation.rs` one.
-  for (const [file, count] of [["arca_sync.rs", 2], ["arca_rotation.rs", 1]]) {
+  // `arca_sync.rs` has three (the cycle's, `heads`', and the first cycle with an anchor, P215 PR 3), `arca_rotation.rs` one.
+  for (const [file, count] of [["arca_sync.rs", 3], ["arca_rotation.rs", 1]]) {
     test(file, () => {
       const source = rust(file);
       for (const key of ["arcaPair.swapReplaceStart", "arcaPair.swapGrantStart"]) {

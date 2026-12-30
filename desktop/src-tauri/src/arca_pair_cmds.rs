@@ -22,19 +22,24 @@ use crate::AppState;
 #[derive(Serialize, Debug, PartialEq, Clone, Copy)]
 #[serde(rename_all = "camelCase")]
 pub enum Role {
-    /// Has the key: hands it to a new device.
+    /// Has a healthy key: hands it to a new device.
     Grant,
-    /// Has no key: waits for one.
+    /// Has no key, or its pairing record is damaged (P215 PR 3): waits for one.
     Offer,
 }
 
-/// A computer that has a key can only give it; one that has none can only receive it.
-pub fn role_for(has_key: bool) -> Role {
-    if has_key {
-        Role::Grant
-    } else {
+/// A computer that can pair as a new device receives the key (`Offer`); a healthy one with a key gives it.
+pub fn role_for(can_pair_as_new_device: bool) -> Role {
+    if can_pair_as_new_device {
         Role::Offer
+    } else {
+        Role::Grant
     }
+}
+
+/// The one place the two commands ask which role this engine plays (P215 PR 3: a damaged pairing record receives again).
+pub(crate) fn role_for_engine(sync: &warden_sync::SyncEngine) -> Role {
+    role_for(sync.can_pair_as_new_device())
 }
 
 /// Where the hub is and the token this computer was issued for it. Never asks the person for either.
@@ -140,7 +145,7 @@ const OFFER_POLL: Duration = Duration::from_secs(2);
 /// Which side this computer plays, for the screen to draw before anything starts.
 #[tauri::command]
 pub fn arca_pair_role(state: State<'_, AppState>) -> Role {
-    role_for(state.sync.is_initialized())
+    role_for_engine(&state.sync)
 }
 
 /// Which side of the key swap this computer plays (P-49, warden ADR 0002). Both have a key, so `role_for` cannot tell them apart:
@@ -203,7 +208,7 @@ pub async fn arca_pair_run(app: AppHandle, state: State<'_, AppState>, hub_id: S
         }
     });
 
-    let result = match role_for(state.sync.is_initialized()) {
+    let result = match role_for_engine(&state.sync) {
         Role::Grant => run_grant(&access, &state.sync, &mut prompts).await,
         Role::Offer => run_offer(&access, &identity.device_id, &state.sync, &mut prompts, OFFER_POLL, OFFER_TIMEOUT).await,
     };
@@ -282,9 +287,30 @@ mod tests {
     }
 
     #[test]
-    fn a_computer_with_a_key_gives_and_one_without_receives() {
-        assert_eq!(role_for(true), Role::Grant);
-        assert_eq!(role_for(false), Role::Offer);
+    fn a_computer_that_can_pair_as_a_new_device_receives_and_the_other_gives() {
+        assert_eq!(role_for(true), Role::Offer);
+        assert_eq!(role_for(false), Role::Grant);
+    }
+
+    #[test]
+    fn the_role_follows_a_damaged_pairing_record_not_just_the_key_file() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use warden_sync::arca_mode::{anchor_path_for, repair_mark_path_for};
+        use warden_sync::SyncEngine;
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let base = std::env::temp_dir().join(format!("warden-desktop-role-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&base).unwrap();
+        let manifest = base.join("sync_manifest.json");
+        let engine = SyncEngine::new(base.join("vault"), base.join("config.toml"), base.join("sync_secrets.json"), manifest.clone());
+        engine.init_fresh().unwrap();
+        assert_eq!(role_for_engine(&engine), Role::Grant);
+        std::fs::write(anchor_path_for(&manifest), b"{").unwrap();
+        assert_eq!(role_for_engine(&engine), Role::Offer);
+        std::fs::write(base.join("sync_secrets.json"), b"{").unwrap();
+        assert_eq!(role_for_engine(&engine), Role::Grant, "unreadable secrets are not overwritten as damaged");
+        std::fs::write(repair_mark_path_for(&manifest), b"").unwrap();
+        assert_eq!(role_for_engine(&engine), Role::Offer);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

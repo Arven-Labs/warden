@@ -58,7 +58,7 @@ export const syncPt: Record<keyof typeof sync, string> = {
 
   "arcaPair.title": "Parear um dispositivo com a arca",
   "arcaPair.hintGrant": "Este computador tem a chave do cofre. Comece e digite aqui o código que o dispositivo novo mostra. O dispositivo novo precisa fazer o mesmo do lado dele.",
-  "arcaPair.hintOffer": "Este computador ainda não tem a chave do cofre. Comece: ele mostra um código para digitar no dispositivo que tem a chave.",
+  "arcaPair.hintOffer": "Este computador vai receber a chave do cofre de outro dispositivo. Inicie: ele mostra um código para digitar no dispositivo que tem a chave.",
   "arcaPair.hub": "Hub",
   "arcaPair.noHubs": "Salve um hub e entre nele antes (seção Hubs).",
   "arcaPair.start": "Começar",
