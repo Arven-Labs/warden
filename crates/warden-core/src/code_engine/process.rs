@@ -32,6 +32,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// `ETXTBSY` (P159): a program whose file was just written can be briefly unexecutable while a forked
 /// sibling of this process still holds the inherited write descriptor until its own `exec`.
+/// 20 attempts × 25 ms ≈ 475 ms total; the regression test holds the descriptor for 200 ms, so keep the
+/// budget above that.
 const SPAWN_ATTEMPTS: usize = 20;
 const SPAWN_RETRY: Duration = Duration::from_millis(25);
 
@@ -70,7 +72,9 @@ impl OpencodeProcesses {
 
     /// The installed opencode's version, which is also the check that it is installed at all.
     pub async fn version(&self) -> anyhow::Result<String> {
-        let output = Command::new(&self.inner.binary).arg("--version").stdin(Stdio::null()).output().await.map_err(not_installed)?;
+        let mut command = Command::new(&self.inner.binary);
+        command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let output = spawn_with_retry(&mut command).await.map_err(not_installed)?.wait_with_output().await.map_err(not_installed)?;
         if !output.status.success() {
             bail!("`{} --version` failed", self.inner.binary);
         }
@@ -109,6 +113,21 @@ fn not_installed(err: std::io::Error) -> anyhow::Error {
     }
 }
 
+/// Spawns `command`, briefly retrying only while its file is `ExecutableFileBusy` (P159).
+async fn spawn_with_retry(command: &mut Command) -> std::io::Result<Child> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < SPAWN_ATTEMPTS => {
+                tokio::time::sleep(SPAWN_RETRY).await;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
 async fn start(binary: &str, workdir: &str, config: Option<&str>) -> anyhow::Result<Running> {
     if !Path::new(workdir).is_dir() {
         bail!("the project's working folder {workdir} doesn't exist on the machine running the hub");
@@ -131,17 +150,7 @@ async fn start(binary: &str, workdir: &str, config: Option<&str>) -> anyhow::Res
     if let Some(config) = config {
         command.env("OPENCODE_CONFIG_CONTENT", config);
     }
-    let mut attempt = 0;
-    let mut child = loop {
-        attempt += 1;
-        match command.spawn() {
-            Ok(child) => break child,
-            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < SPAWN_ATTEMPTS => {
-                tokio::time::sleep(SPAWN_RETRY).await;
-            }
-            Err(err) => return Err(not_installed(err)),
-        }
-    };
+    let mut child = spawn_with_retry(&mut command).await.map_err(not_installed)?;
 
     // Both streams are read for as long as the process lives: a pipe nobody empties ends up blocking it.
     let (lines, mut heard) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -283,20 +292,40 @@ exec sleep 300
         assert_ne!(again.base_url, first.base_url);
     }
 
+    /// Opens the fake binary for writing in another thread and only returns after that thread has started its sleep, so
+    /// the descriptor is open when the first spawn happens.
+    fn hold_binary_open(binary: &str) -> std::thread::JoinHandle<()> {
+        let writer = std::fs::OpenOptions::new().append(true).open(binary).unwrap();
+        let (started, ready) = std::sync::mpsc::channel();
+        let closer = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+            drop(writer);
+        });
+        ready.recv().unwrap();
+        closer
+    }
+
     #[tokio::test]
     async fn a_binary_still_open_for_writing_starts_once_the_writer_is_gone() {
         let home = dir("busy");
         let repo = dir("busy-repo");
         let binary = fake_binary(&home, LISTENS);
-        let writer = std::fs::OpenOptions::new().append(true).open(&binary).unwrap();
-        let closer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(200));
-            drop(writer);
-        });
+        let closer = hold_binary_open(&binary);
         let processes = OpencodeProcesses::new(binary, None, Duration::from_secs(600));
         let endpoint = processes.endpoint(repo.to_str().unwrap()).await.expect("the start waits for the busy file to be free");
         assert!(endpoint.base_url.starts_with("http://127.0.0.1:"));
         processes.shutdown().await;
+        closer.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_version_call_waits_for_a_busy_binary_like_the_start_does() {
+        let home = dir("busy-version");
+        let binary = fake_binary(&home, LISTENS);
+        let closer = hold_binary_open(&binary);
+        let processes = OpencodeProcesses::new(binary, None, Duration::from_secs(600));
+        assert_eq!(processes.version().await.unwrap(), "1.18.34");
         closer.join().unwrap();
     }
 
