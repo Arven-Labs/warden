@@ -1142,4 +1142,35 @@ mod tests {
         assert!(std::fs::read(&index).unwrap().starts_with(b"WRD1"));
         assert!(!everything_on_disk(&dir).contains("model_id"));
     }
+
+    /// P234 (c): a note that cannot be read this turn must not erase its chunks from the saved index, or a
+    /// general read failure rewrites the index empty and the next turn re-embeds the whole vault.
+    #[cfg(feature = "semantic-search")]
+    #[test]
+    fn searching_by_meaning_keeps_the_index_of_a_note_it_could_not_read() {
+        let (vault, _dir) = encrypted_vault();
+        vault.write("bad.md", "dentist secrets").unwrap();
+        std::fs::write(vault.path_of("bad.md").unwrap(), b"not what the cipher wrote").unwrap();
+        assert!(vault.read("bad.md").is_err(), "premise: bad.md cannot be opened");
+
+        let index_path = vault.physical(&Path::new(semantic::INDEX_DIR).join(semantic::INDEX_FILE)).unwrap();
+        let mut index = semantic::SemanticIndex::new();
+        index.chunks.push(semantic::IndexedChunk {
+            path: "bad.md".to_string(),
+            start_line: 1,
+            hash: semantic::hash_chunk("dentist secrets"),
+            preview: "dentist secrets".to_string(),
+            embedding: vec![1.0, 0.0],
+        });
+        vault.write_file(&index_path, &index.to_bytes().unwrap()).unwrap();
+
+        let found = vault.recall_semantic("dentist", 8).expect("the note is skipped and named");
+        assert!(found.hits.is_empty(), "nothing readable to rank: {:?}", found.hits);
+        assert_eq!(found.unread, ["bad.md"]);
+        assert!(!embed::vault_model_loaded(), "nothing readable to rank, so the model was not needed");
+
+        let kept = semantic::SemanticIndex::from_bytes(vault.read_file(&index_path).ok().as_deref());
+        assert_eq!(kept.chunks.len(), 1, "the skipped note's chunks were dropped from the saved index");
+        assert_eq!((kept.chunks[0].path.as_str(), kept.chunks[0].embedding.as_slice()), ("bad.md", &[1.0_f32, 0.0][..]));
+    }
 }
