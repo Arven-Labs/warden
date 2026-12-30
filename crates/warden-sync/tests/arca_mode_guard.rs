@@ -15,9 +15,11 @@ struct Device {
 }
 
 fn device(name: &str) -> Device {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let base = std::env::temp_dir().join(format!(
-        "warden-sync-arca-mode-guard-{name}-{}",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        "warden-sync-arca-mode-guard-{name}-{}-{}",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     std::fs::create_dir_all(base.join("vault")).unwrap();
     let (config, secrets, manifest) = (base.join("config.toml"), base.join("sync_secrets.json"), base.join("sync_manifest.json"));

@@ -110,7 +110,12 @@ mod tests {
     use crate::set_conversation_project;
 
     fn dir(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("warden-code-turn-{name}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()))
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        std::env::temp_dir().join(format!(
+            "warden-code-turn-{name}-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))
     }
 
     fn projects(name: &str) -> ProjectStore {

@@ -467,7 +467,12 @@ mod tests {
     use crate::tool::ApprovalRequest;
 
     fn vault(name: &str) -> Arc<Vault> {
-        Arc::new(Vault::new(std::env::temp_dir().join(format!("warden-code-task-{name}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()))))
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Arc::new(Vault::new(std::env::temp_dir().join(format!(
+            "warden-code-task-{name}-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))))
     }
 
     fn with_projects(name: &str) -> Arc<Vault> {
@@ -801,7 +806,12 @@ mod tests {
 
     /// A project whose folder is a real git repository with one commit (the worktrees are git's), inside a folder of its own.
     fn git_project(name: &str) -> (std::path::PathBuf, Arc<Vault>) {
-        let outer = std::env::temp_dir().join(format!("warden-code-task-wt-{name}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let outer = std::env::temp_dir().join(format!(
+            "warden-code-task-wt-{name}-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let repo = outer.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&repo).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).status().unwrap().success());

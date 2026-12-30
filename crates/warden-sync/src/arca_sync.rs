@@ -3167,8 +3167,12 @@ mod tests {
     }
 
     fn scratch_dir(label: &str) -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("warden-sync-p207-{label}-{nanos}"));
+        let dir = std::env::temp_dir().join(format!(
+            "warden-sync-p207-{label}-{nanos}-{}",
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -4716,7 +4720,12 @@ mod tests {
         use arca_core::object::ObjectKind;
         use arca_core::store::BlobStore;
         fn fresh_store(name: &str) -> (PathBuf, DiskStore) {
-            let dir = std::env::temp_dir().join(format!("warden-sync-first-attempt-{name}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "warden-sync-first-attempt-{name}-{}-{}",
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
             let store = DiskStore::open(&dir).unwrap();
             (dir, store)
         }
@@ -4911,9 +4920,11 @@ mod tests {
     }
 
     fn device(name: &str) -> Device {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let base = std::env::temp_dir().join(format!(
-            "warden-sync-enable-after-pull-{name}-{}",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            "warden-sync-enable-after-pull-{name}-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(base.join("vault")).unwrap();
         // A gateway nobody listens on: a Pull that reaches for it fails at once instead of going to the real network.

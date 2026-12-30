@@ -168,7 +168,12 @@ mod tests {
     const KEY: &str = "pairing-key-0123456789-0123456789";
 
     fn store(name: &str) -> (PairingStore, std::path::PathBuf) {
-        let path = std::env::temp_dir().join(format!("warden-hub-devices-{name}-{}.json", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "warden-hub-devices-{name}-{}-{}.json",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let _ = std::fs::remove_file(&path);
         let store = PairingStore::new(&path);
         store.authenticate("phone", "Phone", None, true).unwrap().unwrap();

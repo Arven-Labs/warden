@@ -1012,9 +1012,11 @@ mod tests {
 
     /// P84 slice 4: a member's vault, encrypted on disk.
     fn encrypted_vault() -> (Vault, PathBuf) {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "warden-vault-enc-{}",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            "warden-vault-enc-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         (Vault::new_encrypted(&dir, Arc::new(VaultCipher::new(&[7; 32]))), dir)
     }

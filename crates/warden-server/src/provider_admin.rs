@@ -137,7 +137,12 @@ mod tests {
 
     /// A hub whose config saves one `openai_compatible` provider, `local`, at `base_url`, with the key `sk-saved`.
     fn hub_with_local_provider(name: &str, base_url: &str) -> Host {
-        let dir = std::env::temp_dir().join(format!("warden-provider-admin-{name}-{}", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "warden-provider-admin-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         let config = FileConfig {

@@ -207,9 +207,11 @@ mod tests {
     use super::*;
 
     fn temp_vault() -> Arc<Vault> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Arc::new(Vault::new(std::env::temp_dir().join(format!(
-            "warden-shell-tool-test-{}",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            "warden-shell-tool-test-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ))))
     }
 

@@ -445,9 +445,11 @@ mod tests {
     }
 
     fn temp_orchestrator() -> Orchestrator {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let vault = std::sync::Arc::new(warden_core::memory::Vault::new(std::env::temp_dir().join(format!(
-            "warden-whatsapp-test-vault-{}",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            "warden-whatsapp-test-vault-{}-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ))));
         Orchestrator::new(std::sync::Arc::new(EchoModel), vault)
     }
