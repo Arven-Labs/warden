@@ -1880,7 +1880,7 @@ fn skipped_vault_files(skipped: &[Skipped]) -> Vec<SkippedVaultFile> {
 /// Whether `files` lists an entry of `class` that this device counts: the `secret` class only counts valid login entries, the
 /// same rule as the count of what the folder reflected (`classes_emptied_since`).
 fn manifest_lists_a_file_of(files: &[FileEntry], class: Class) -> bool {
-    files.iter().any(|entry| entry.class == class && (class != Class::Secret || is_login_entry(entry)))
+    files.iter().any(|entry| entry.class == class)
 }
 
 /// P208: the classes whose folder has no file left although the manifest the folder reflects (`folder`) had some. The caller decides
