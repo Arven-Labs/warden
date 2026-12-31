@@ -17,6 +17,7 @@ use std::time::Duration;
 use anyhow::Context;
 use arca_core::crypto::{EpochKeys, VaultKey};
 use arca_core::engine::{Engine, EngineError, MergeOutcome, Roots, Snapshot, VerifyMode};
+use arca_core::heads::Head;
 use arca_core::kept::KeptOriginal;
 use arca_core::losers::{ClearReport, LoserCopy, Skip};
 use arca_core::manifest::{FileEntry, Hash32, Manifest};
@@ -682,7 +683,7 @@ impl SyncEngine {
     async fn refuse_if_the_vault_was_emptied(&self, engine: &Engine<DiskStore>) -> Result<(), crate::arca_rotation::RotationFailure> {
         use crate::arca_rotation::RotationError;
         let Ok(heads) = engine.heads().await else { return Ok(()) };
-        let head_lists_files = heads.tips.iter().any(|tip| tip.manifest.files.iter().any(|file| file.class == Class::Vault));
+        let head_lists_files = heads.tips.iter().any(|tip| manifest_lists_a_file_of(&tip.manifest.files, Class::Vault));
         if !head_lists_files {
             return Ok(());
         }
@@ -1435,7 +1436,7 @@ impl SyncEngine {
             // them here, against what the folder reflected, before anything moves. (No tip at all: nothing was ever stored, nothing to check.)
             let store = DiskStore::open(store_path_for(&self.manifest_path))?;
             let keys = epoch_keys(&self.load_secrets()?);
-            for class in classes_emptied_since(&store, &keys, &folder, &roots).await? {
+            for class in classes_emptied_since(&store, &keys, &folder, &roots, &heads.tips).await? {
                 // The person confirmed this class: the cycle goes on with its root, and takes the snapshot after the apply (P213).
                 if allow_empty.contains(&class) {
                     confirmed_emptied = true;
@@ -1876,17 +1877,25 @@ fn skipped_vault_files(skipped: &[Skipped]) -> Vec<SkippedVaultFile> {
         .collect()
 }
 
+/// Whether `files` lists an entry of `class` that this device counts: the `secret` class only counts valid login entries, the
+/// same rule as the count of what the folder reflected (`classes_emptied_since`).
+fn manifest_lists_a_file_of(files: &[FileEntry], class: Class) -> bool {
+    files.iter().any(|entry| entry.class == class && (class != Class::Secret || is_login_entry(entry)))
+}
+
 /// P208: the classes whose folder has no file left although the manifest the folder reflects (`folder`) had some. The caller decides
 /// which of them the person confirmed (`allow_empty`, P213): the ones that were not hold the cycle back. The arca's floor
 /// (`ClassEmptied`) only runs inside a snapshot, and a cycle whose tip is ahead of the folder takes none, so this repeats its test
 /// for that cycle. It reads the manifest of the FOLDER, not the tip: a vault
-/// that was empty in the folder is not emptied by anyone, and the new files of another device must still be applied to it.
+/// that was empty in the folder is not emptied by anyone, and the new files of another device must still be applied to it. P214 (1):
+/// a class that no tip lists any more was already emptied in the group (another device confirmed the removal), and the folder pointer
+/// is only behind an apply that finished; it is not reported here, so the cycle finishes the apply and converges.
 ///
 /// Fail-closed: a manifest that is not in the local storage or does not open with this device's keys (the apply that follows needs
 /// it too), or a folder the scan cannot read, is an error of the cycle, never "nothing emptied". The count is wider than the arca's
 /// (it does not leave out the old names with a misleading character that the arca skips), so it can refuse where the arca would not,
 /// never the contrary.
-async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &ObjectId, roots: &Roots) -> anyhow::Result<Vec<Class>> {
+async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &ObjectId, roots: &Roots, tips: &[Head]) -> anyhow::Result<Vec<Class>> {
     let bytes = verified_get(store, folder)
         .await
         .context("reading the manifest the vault folder reflects")?
@@ -1897,8 +1906,10 @@ async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &Obj
         [(Class::Vault, roots.vault.as_ref(), None), (Class::Secret, roots.secret.as_ref(), Some(is_login_file_name))];
     for (class, root, filter) in classes {
         let Some(root) = root else { continue };
-        let had = manifest.files.iter().filter(|f| f.class == class && (class != Class::Secret || is_login_entry(f))).count();
-        if had == 0 {
+        if !manifest_lists_a_file_of(&manifest.files, class) {
+            continue;
+        }
+        if !tips.iter().any(|tip| manifest_lists_a_file_of(&tip.manifest.files, class)) {
             continue;
         }
         let scan_root = root.clone();
@@ -2774,6 +2785,21 @@ mod tests {
 
     fn said(error: EngineError, what: &str) -> String {
         format!("{:#}", engine_failure(error, what))
+    }
+
+    #[test]
+    fn a_secret_entry_that_is_not_a_login_does_not_count_as_a_file_of_the_secret_class() {
+        let entry = |class: Class, path: &str| FileEntry {
+            path: path.to_string(),
+            class,
+            blob: Hash32([0xAA; 32]),
+            size: 1,
+            sha256: Hash32([0xBB; 32]),
+        };
+        let files = vec![entry(Class::Vault, "note.md"), entry(Class::Secret, "notes.txt")];
+        assert!(manifest_lists_a_file_of(&files, Class::Vault));
+        assert!(!manifest_lists_a_file_of(&files, Class::Secret), "a non-login in secret is ignored by the cycle");
+        assert!(manifest_lists_a_file_of(&[entry(Class::Secret, "github.json")], Class::Secret));
     }
 
     // ---------- `anchor_verdict` (P215) ----------
