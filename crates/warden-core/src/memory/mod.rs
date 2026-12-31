@@ -790,6 +790,28 @@ mod tests {
         assert_eq!(hits.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(), ["a.md"]);
     }
 
+    /// P234 (d): a note that disappeared between the listing and the read is simply gone, not a note that could not be
+    /// read: it is not named in `unread`, and without `unread` it does not fail the search either. A note that cannot be
+    /// decrypted is still named, as before.
+    #[test]
+    fn a_note_that_disappeared_before_the_read_is_not_named_as_unreadable() {
+        let plain = temp_vault();
+        let mut unread = Vec::new();
+        assert!(plain.read_for_search(Path::new("gone.md"), Some(&mut unread)).unwrap().is_none(), "premise: the note is gone");
+        assert!(unread.is_empty(), "a missing note is not unreadable: {unread:?}");
+        assert!(plain.read_for_search(Path::new("gone.md"), None).unwrap().is_none(), "a missing note does not fail a search without unread");
+
+        let (encrypted, _dir) = encrypted_vault();
+        encrypted.write("bad.md", "dentist").unwrap();
+        std::fs::write(encrypted.path_of("bad.md").unwrap(), b"not what the cipher wrote").unwrap();
+        let mut unread = Vec::new();
+        assert!(encrypted.read_for_search(Path::new("bad.md"), Some(&mut unread)).unwrap().is_none());
+        assert_eq!(unread, ["bad.md"], "a note that cannot be decrypted is still unreadable");
+        assert!(encrypted.read_for_search(Path::new("gone.md"), Some(&mut unread)).unwrap().is_none());
+        assert_eq!(unread, ["bad.md"], "a missing note joins neither the named nor the unnamed failures");
+        assert!(encrypted.read_for_search(Path::new("bad.md"), None).is_err(), "premise: without unread a real read failure still fails");
+    }
+
     /// P84: a member's vault with the owner's `casa` folder read-only and `trip` writable.
     fn mounted() -> (Vault, Arc<Vault>, Arc<Vault>) {
         let owner = temp_vault();
