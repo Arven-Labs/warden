@@ -770,7 +770,7 @@ impl Orchestrator {
         if !hits.is_empty() {
             let context = hits
                 .iter()
-                .map(|h| format!("[{}:{}] {}", h.path, h.line_number, h.line.trim()))
+                .map(|h| format!("[{}:{}] {}", without_notice_hazards(&h.path), h.line_number, h.line.trim()))
                 .collect::<Vec<_>>()
                 .join("\n");
             messages.push(Message::system(format!(
@@ -1054,11 +1054,18 @@ fn unread_notice(mut unread: Vec<String>) -> String {
     format!("Some notes in the user's memory vault could not be read, so nothing from them is included: {names}{rest}.")
 }
 
-/// A note name safe to put in the system message (P234 (e)): control characters, Unicode line/paragraph separators and
-/// invisible direction/format characters would break the line or reorder it, and a double quote would close its quotation;
-/// all become `?`. A name longer than `MAX_UNREAD_NAME_CHARS` is cut and marked with `…`.
+/// Replaces the characters that would break, reorder or close a line of the system message (P234 (e), P242): control
+/// characters, Unicode line/paragraph separators, invisible direction/format characters and a double quote all become
+/// `?`.
+fn without_notice_hazards(text: &str) -> String {
+    text.chars().map(|c| if is_hidden_in_notice(c) || c == '"' { '?' } else { c }).collect()
+}
+
+/// A note name safe to put in the system message (P234 (e)): `without_notice_hazards`, cut at `MAX_UNREAD_NAME_CHARS`
+/// and marked with `…`. A note path in the context block uses the same replacement without the cut (P242): the model
+/// may use it to read the note.
 fn notice_name(name: &str) -> String {
-    let clean: String = name.chars().map(|c| if is_hidden_in_notice(c) || c == '"' { '?' } else { c }).collect();
+    let clean = without_notice_hazards(name);
     let mut chars = clean.chars();
     let kept: String = chars.by_ref().take(MAX_UNREAD_NAME_CHARS).collect();
     if chars.next().is_some() { format!("{kept}…") } else { kept }
@@ -1066,7 +1073,8 @@ fn notice_name(name: &str) -> String {
 
 /// Characters that are invisible or change how the rest of the line is displayed: C0/C1 controls, Unicode line/paragraph
 /// separators, and the format characters that hide text, alter its direction or tag it (soft hyphen, BOM, zero-width
-/// and bidi controls/isolates, interlinear annotations and tag characters).
+/// and bidi controls/isolates, interlinear annotations and tag characters). Used by both the unreadable-notes notice and
+/// the note path in the context block.
 fn is_hidden_in_notice(c: char) -> bool {
     c.is_control()
         || matches!(
