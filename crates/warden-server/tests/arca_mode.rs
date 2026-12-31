@@ -1492,6 +1492,46 @@ async fn a_tip_that_already_emptied_the_logins_on_purpose_does_not_warn_again_af
     assert_eq!(files(&b.vault), map(&[("a.md", "old a"), ("nova.md", "new by b")]));
 }
 
+/// P214 (1) with two divergent tips: only one of them lists a vault entry. The cycle must still hold the emptied vault back (the
+/// P208 condition is "no tip lists the class", not "some tip does not"). The tips have different counters, so the one WITHOUT the
+/// vault is the first in `heads.tips`: checking only `tips[0]` skips the class by mistake.
+#[tokio::test]
+async fn two_tips_with_only_one_listing_the_vault_still_hold_an_emptied_vault_back() {
+    let (_hub, a, key, b, store_a, store_b) = two_synced_with_key("two-tips-mixed", &[("a.md", "old a")], &[("github.json", "g")]).await;
+    a.engine.arca_sync(&store_a, 5).await.unwrap();
+    assert_eq!(folder_id(&a), folder_id(&b), "premise: both devices reflect the same merged tip");
+    let base = folder_id(&a);
+
+    // A makes its own tip on top of the base, with three snapshots (counter base + 3), all listing the vault.
+    let roots = Roots { vault: Some(a.vault.clone()), config: None, secret: Some(a.oauth.clone()) };
+    let view = arca_view(&a, key);
+    for (i, name) in ["c.md", "d.md", "e.md"].into_iter().enumerate() {
+        write(&a, name, "only on a");
+        let created = view.snapshot(&roots, 6 + i as u64).await.unwrap();
+        assert!(matches!(created, Snapshot::Created { .. }), "premise: snapshot {i} created a tip");
+    }
+    let a_tip = arca_view(&a, key).heads().await.unwrap().tips.remove(0).id;
+
+    // B, without seeing A's tip, removes the vault on purpose; its tip is a sibling on top of the base (counter base + 1).
+    std::fs::remove_file(b.vault.join("a.md")).unwrap();
+    let confirmed = b.engine.arca_sync_allowing_empty(&store_b, 9, &[Class::Vault]).await.unwrap();
+    assert!(!confirmed.vault_emptied && confirmed.snapshot_created, "premise: B published the confirmed removal: {confirmed:?}");
+
+    let view = arca_view(&a, key);
+    view.pull(&store_a).await.unwrap();
+    let heads = view.heads().await.unwrap();
+    assert_eq!(heads.tips.len(), 2, "premise: A's store has two divergent tips");
+    assert!(heads.tips[0].manifest.files.iter().all(|f| f.class != Class::Vault), "premise: the first tip (lower counter) lists no vault");
+    assert!(heads.tips[1].manifest.files.iter().any(|f| f.class == Class::Vault), "premise: the second tip lists the vault");
+    assert_eq!(heads.tips[1].id, a_tip, "premise: the second tip is A's local one");
+    assert_eq!(folder_id(&a), base, "premise: the folder pointer is still the base manifest");
+
+    remove_every_file(&a.vault);
+    let held = a.engine.arca_sync(&store_a, 10).await.unwrap();
+    assert_eq!((held.vault_emptied, held.secret_emptied, held.cycle_skipped), (true, false, true), "one tip lists the vault, so the emptied vault is held back: {held:?}");
+    assert_eq!((held.pulled, held.merges, held.pushed, held.files_changed), (0, 0, 0, 0), "nothing moved");
+}
+
 /// Two devices that start with `vault_files` and the same notes (P213). Returns the key so a test can open the arca's view of A's storage.
 async fn pair_with(tag: &str, vault_files: &[(&str, &str)]) -> (Hub, Device, [u8; 32], Device, HubStore, HubStore) {
     let hub = hub().await;

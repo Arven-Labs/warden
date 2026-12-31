@@ -1891,10 +1891,12 @@ fn manifest_lists_a_file_of(files: &[FileEntry], class: Class) -> bool {
 /// a class that no tip lists any more was already emptied in the group (another device confirmed the removal), and the folder pointer
 /// is only behind an apply that finished; it is not reported here, so the cycle finishes the apply and converges.
 ///
-/// Fail-closed: a manifest that is not in the local storage or does not open with this device's keys (the apply that follows needs
-/// it too), or a folder the scan cannot read, is an error of the cycle, never "nothing emptied". The count is wider than the arca's
-/// (it does not leave out the old names with a misleading character that the arca skips), so it can refuse where the arca would not,
-/// never the contrary.
+/// Fail-closed for the classes some tip lists: a manifest that is not in the local storage or does not open with this device's keys
+/// (the apply that follows needs it too), or a folder the scan cannot read, is an error of the cycle, never "nothing emptied". A
+/// class no tip lists is skipped before the scan (P214 (1)), so an unreadable folder of such a class is not seen here, and a file
+/// the scan would leave out (a link) is not listed in `vault_skipped`; the apply that follows meets it as `LocalChanges` (limit
+/// registered in P214). The count is wider than the arca's (it does not leave out the old names with a misleading character that the
+/// arca skips), so it can refuse where the arca would not, never the contrary.
 async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &ObjectId, roots: &Roots, tips: &[Head]) -> anyhow::Result<Vec<Class>> {
     let bytes = verified_get(store, folder)
         .await
@@ -1909,6 +1911,9 @@ async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &Obj
         if !manifest_lists_a_file_of(&manifest.files, class) {
             continue;
         }
+        // P214 (1): when no tip lists the class any more, the group already removed it (another device confirmed the empty class);
+        // the folder pointer is only behind an apply that finished. There is nothing to warn about or ask the person: finish the
+        // apply and converge.
         if !tips.iter().any(|tip| manifest_lists_a_file_of(&tip.manifest.files, class)) {
             continue;
         }
