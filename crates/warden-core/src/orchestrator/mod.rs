@@ -1068,8 +1068,7 @@ fn notice_name(name: &str) -> String {
 /// separators, and the format characters that hide text, alter its direction or tag it (soft hyphen, BOM, zero-width
 /// and bidi controls/isolates, interlinear annotations and tag characters).
 fn is_hidden_in_notice(c: char) -> bool {
-    c.is_control()
-        || matches!(
+    matches!(
             c,
             '\u{00AD}'
                 | '\u{061C}'
