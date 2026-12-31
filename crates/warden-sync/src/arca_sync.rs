@@ -1449,7 +1449,7 @@ impl SyncEngine {
                     Class::Secret => {
                         report.secret_emptied = true;
                         if let Some(root) = roots.secret.take() {
-                            report.secret_skipped = skipped_in_secret_folder(root).await;
+                            drop(skipped_in_secret_folder(root).await);
                         }
                     }
                     // `config` has no root in this cycle, so `classes_emptied_since` never returns it: if it ever does, stop, never ignore it.
