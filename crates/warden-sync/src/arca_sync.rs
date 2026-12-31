@@ -206,8 +206,8 @@ pub enum PhraseRefusal {
     Failed(String),
 }
 
-/// A file of the logins folder that the snapshot left out, and why (the arca's own reason text). The `Debug` hides `path`
-/// (a login's file name or folder; P197) and keeps the reason.
+/// A file of the logins folder that the snapshot left out (or the separate scan, when the logins are held back as emptied,
+/// P214 (4)), and why (the arca's own reason text). The `Debug` hides `path` (a login's file name or folder; P197) and keeps the reason.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SkippedLogin {
     /// Relative to the logins folder, `/` as separator. Escaped for display (`display_name`): not a key.
@@ -279,7 +279,10 @@ pub struct ArcaSyncReport {
     /// never the names.
     pub secret_ignored: usize,
     /// Files of the logins folder this device left out of the snapshot, with the arca's reason (a stray `.bak`, a reserved or
-    /// case-colliding name). They stay on disk and are never sent. Local names, so unlike `secret_ignored` they are listed.
+    /// case-colliding name). They stay on disk and are never sent. Local names, so unlike `secret_ignored` they are listed. It is
+    /// empty when the cycle took no snapshot (the tip differs from the folder), so empty is not "nothing skipped" (P184); the one
+    /// exception is the logins held back by P208/P214 (4), which lists what a scan leaves out (not the skips of the later read, a
+    /// file that disappears or changes between the scan and the read).
     pub secret_skipped: Vec<SkippedLogin>,
     /// Files of the vault folder the snapshot of this cycle left out, with the arca's reason (a symlink, a reserved name, a file that
     /// is too big). The new manifest does not carry them, so they are not sent now; one that was synced before and is skipped

@@ -1625,6 +1625,7 @@ async fn a_click_with_the_tip_ahead_and_the_logins_emptied_publishes_the_removal
 
     let held = a.engine.arca_sync(&store_a, 6).await.unwrap();
     assert_eq!((held.vault_emptied, held.secret_emptied, held.cycle_skipped), (false, true, true), "without the click the logins hold the cycle back: {held:?}");
+    assert!(held.secret_skipped.is_empty(), "nothing skipped in the empty logins folder: {held:?}");
 
     let click = a.engine.arca_sync_allowing_empty(&store_a, 7, &[Class::Secret]).await.unwrap();
     assert!(!click.secret_emptied && !click.cycle_skipped, "the click lets the cycle go on: {click:?}");
