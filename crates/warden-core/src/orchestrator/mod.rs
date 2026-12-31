@@ -1061,7 +1061,8 @@ fn notice_name(name: &str) -> String {
     let clean: String = name.chars().map(|c| if is_hidden_in_notice(c) || c == '"' { '?' } else { c }).collect();
     let mut chars = clean.chars();
     let kept: String = chars.by_ref().take(MAX_UNREAD_NAME_CHARS).collect();
-    if chars.next().is_some() { format!("{kept}…") } else { kept }
+    let _cut = chars.next().is_some();
+    kept
 }
 
 /// Characters that are invisible or change how the rest of the line is displayed: C0/C1 controls, Unicode line/paragraph
