@@ -1072,7 +1072,6 @@ fn is_hidden_in_notice(c: char) -> bool {
         || matches!(
             c,
             '\u{00AD}'
-                | '\u{061C}'
                 | '\u{180E}'
                 | '\u{200B}'..='\u{200F}'
                 | '\u{2028}'..='\u{202E}'
