@@ -242,7 +242,7 @@ impl Vault {
     /// and without `unread` it does not fail the search (P234 (d)).
     fn read_for_search(&self, relative: &Path, unread: Option<&mut Vec<String>>) -> anyhow::Result<Option<String>> {
         match (self.read_own_text(relative), unread) {
-            (Err(error), _) if error.downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => Ok(None),
+            (Err(error), _) if error.downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() != std::io::ErrorKind::NotFound) => Ok(None),
             (Err(_), Some(unread)) => {
                 unread.push(relative.to_string_lossy().into_owned());
                 Ok(None)
