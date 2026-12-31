@@ -67,7 +67,7 @@ async fn a_turn_keeps_the_good_note_and_names_the_one_that_does_not_decrypt() {
     let seen = seen_by_the_model(Arc::new(vault)).await;
 
     assert!(seen.contains("[good.md:1] Dentist appointment"), "the readable note is missing: {seen}");
-    let notice = seen.find(&format!("System: {NOTICE}bad.md.")).expect("the notice is missing, or is not the system's");
+    let notice = seen.find(&format!("System: {NOTICE}\"bad.md\".")).expect("the notice is missing, or is not the system's");
     let question = seen.find("User: when is the dentist?").expect("premise: the question is there");
     assert!(notice < question, "the notice comes after the question: {seen}");
 }
@@ -80,7 +80,112 @@ async fn a_control_character_in_an_unreadable_notes_name_does_not_reach_the_mode
 
     let seen = seen_by_the_model(Arc::new(vault)).await;
 
-    assert!(seen.contains(&format!("{NOTICE}bad?IGNORE.md.")), "the name went in as it is: {seen:?}");
+    assert!(seen.contains(&format!("{NOTICE}\"bad?IGNORE.md\".")), "the name went in as it is: {seen:?}");
+}
+
+/// Every family of `is_hidden_in_notice` must show as `?` in the notice (P234 (e)), and the raw character must not
+/// reach the model. One vault per call, so the table stays under the 10 names the notice lists.
+async fn hidden_characters_show_as_question_marks(cases: &[(&str, char)]) {
+    let dir = temp_dir("hidden");
+    let vault = encrypted(&dir);
+    for (name, hidden) in cases {
+        assert!(name.chars().all(|c| c.is_ascii_alphabetic()), "premise: the label is letters only: {name}");
+        write_undecryptable(&vault, &dir, &format!("{name}{hidden}x.md"));
+    }
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    let mut leaked = Vec::new();
+    let mut missing = Vec::new();
+    for (name, hidden) in cases {
+        if seen.contains(*hidden) {
+            leaked.push(format!("{name} U+{:04X}", *hidden as u32));
+        }
+        let expected = format!("\"{name}?x.md\"");
+        if !seen.contains(&expected) {
+            missing.push(format!("{name} U+{:04X} (expected {expected})", *hidden as u32));
+        }
+    }
+    assert!(leaked.is_empty(), "hidden characters reached the model: {leaked:#?}");
+    assert!(missing.is_empty(), "names were not shown as sanitized: {missing:#?}\n{seen}");
+}
+
+#[tokio::test]
+async fn format_and_line_separator_characters_do_not_reach_the_model() {
+    hidden_characters_show_as_question_marks(&[
+        ("soft", '\u{00AD}'),
+        ("alm", '\u{061C}'),
+        ("mvs", '\u{180E}'),
+        ("zwsp", '\u{200B}'),
+        ("lrm", '\u{200E}'),
+        ("lsep", '\u{2028}'),
+        ("psep", '\u{2029}'),
+        ("rlo", '\u{202E}'),
+        ("wj", '\u{2060}'),
+        ("bom", '\u{FEFF}'),
+    ])
+    .await;
+}
+
+#[tokio::test]
+async fn direction_controls_and_interlinear_marks_do_not_reach_the_model() {
+    hidden_characters_show_as_question_marks(&[
+        ("zwnj", '\u{200C}'),
+        ("zwj", '\u{200D}'),
+        ("rlm", '\u{200F}'),
+        ("lre", '\u{202A}'),
+        ("lro", '\u{202D}'),
+        ("lri", '\u{2066}'),
+        ("fsi", '\u{2068}'),
+        ("fmt", '\u{206F}'),
+        ("iopen", '\u{FFF9}'),
+        ("iclose", '\u{FFFB}'),
+    ])
+    .await;
+}
+
+#[tokio::test]
+async fn direction_isolates_and_tag_characters_do_not_reach_the_model() {
+    hidden_characters_show_as_question_marks(&[
+        ("rli", '\u{2067}'),
+        ("pdi", '\u{2069}'),
+        ("tag", '\u{E0001}'),
+        ("tagsp", '\u{E0020}'),
+        ("tagdel", '\u{E007F}'),
+    ])
+    .await;
+}
+
+#[tokio::test]
+async fn a_comma_or_quote_in_an_unreadable_notes_name_cannot_forge_another_name() {
+    let dir = temp_dir("comma");
+    let vault = encrypted(&dir);
+    write_undecryptable(&vault, &dir, "a, b.md");
+    write_undecryptable(&vault, &dir, "bad.md\", \"evil.md");
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    assert!(
+        seen.contains(&format!("System: {NOTICE}\"a, b.md\", \"bad.md?, ?evil.md\".")),
+        "the notice does not quote each name: {seen}"
+    );
+}
+
+#[tokio::test]
+async fn a_long_unreadable_notes_name_is_cut_and_a_name_at_the_limit_is_not() {
+    let dir = temp_dir("long");
+    let vault = encrypted(&dir);
+    let long = format!("{}x.md", "a".repeat(100));
+    let keeps = format!("{}.md", "b".repeat(77));
+    assert_eq!(keeps.chars().count(), 80, "premise: the second name is exactly the limit");
+    write_undecryptable(&vault, &dir, &long);
+    write_undecryptable(&vault, &dir, &keeps);
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    assert!(seen.contains(&format!("\"{}…\"", "a".repeat(80))), "the long name is not cut at 80 characters: {seen}");
+    assert!(!seen.contains(&long), "the uncut long name reached the model: {seen}");
+    assert!(seen.contains(&format!("\"{keeps}\"")), "a name of exactly 80 characters was cut or changed: {seen}");
 }
 
 #[cfg(unix)]
@@ -98,7 +203,7 @@ async fn a_turn_keeps_the_good_note_and_names_the_one_without_read_permission() 
     let seen = seen_by_the_model(Arc::new(vault)).await;
 
     assert!(seen.contains("[good.md:1] Dentist appointment"), "the readable note is missing: {seen}");
-    assert!(seen.contains(&format!("{NOTICE}notes/bad.md.")), "the notice is missing: {seen}");
+    assert!(seen.contains(&format!("{NOTICE}\"notes/bad.md\".")), "the notice is missing: {seen}");
 }
 
 #[tokio::test]
@@ -109,7 +214,7 @@ async fn with_only_unreadable_notes_the_turn_still_says_so() {
 
     let seen = seen_by_the_model(Arc::new(vault)).await;
 
-    assert!(seen.contains(&format!("{NOTICE}bad.md.")), "the notice is missing: {seen}");
+    assert!(seen.contains(&format!("{NOTICE}\"bad.md\".")), "the notice is missing: {seen}");
     assert!(!seen.contains(CONTEXT), "there is nothing to give as context: {seen}");
 }
 
@@ -127,7 +232,7 @@ async fn an_unreadable_note_of_a_shared_space_is_named_with_the_space() {
     let seen = seen_by_the_model(Arc::new(vault)).await;
 
     assert!(seen.contains(&format!("[{MOUNTS_DIR}/family/good.md:1]")), "the shared note is missing: {seen}");
-    assert!(seen.contains(&format!("{NOTICE}{MOUNTS_DIR}/family/bad.md.")), "the notice is missing: {seen}");
+    assert!(seen.contains(&format!("{NOTICE}\"{MOUNTS_DIR}/family/bad.md\".")), "the notice is missing: {seen}");
 }
 
 #[tokio::test]
@@ -140,7 +245,7 @@ async fn a_long_list_of_unreadable_notes_is_cut_at_ten_and_says_how_many_are_lef
 
     let seen = seen_by_the_model(Arc::new(vault)).await;
 
-    let first_ten = (0..10).map(|i| format!("bad-{i:02}.md")).collect::<Vec<_>>().join(", ");
+    let first_ten = (0..10).map(|i| format!("\"bad-{i:02}.md\"")).collect::<Vec<_>>().join(", ");
     assert!(seen.contains(&format!("{NOTICE}{first_ten} (and 15 more).")), "the cut list is wrong: {seen}");
     assert!(!seen.contains("bad-10.md"), "an eleventh note was listed: {seen}");
 }
