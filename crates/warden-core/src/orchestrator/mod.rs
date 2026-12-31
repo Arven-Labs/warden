@@ -1040,6 +1040,9 @@ const MAX_INLINE_MEDIA_BYTES: usize = 8 * 1024 * 1024;
 /// How many unreadable notes the model is told by name; the rest are only counted.
 const MAX_UNREAD_NAMED: usize = 10;
 
+/// How many characters of an unreadable note's name the model sees; longer names are cut.
+const MAX_UNREAD_NAME_CHARS: usize = 80;
+
 /// What the model is told about the notes the search left out (P231). It does not claim to be all of them: the word search
 /// stops at its limit of matches.
 fn unread_notice(mut unread: Vec<String>) -> String {
@@ -1047,9 +1050,38 @@ fn unread_notice(mut unread: Vec<String>) -> String {
     let more = unread.len().saturating_sub(MAX_UNREAD_NAMED);
     unread.truncate(MAX_UNREAD_NAMED);
     let rest = if more > 0 { format!(" (and {more} more)") } else { String::new() };
-    // A file name may hold a line break, which would put text of its own in a system message.
-    let names = unread.iter().map(|name| name.replace(char::is_control, "?")).collect::<Vec<_>>().join(", ");
+    let names = unread.iter().map(|name| format!("\"{}\"", notice_name(name))).collect::<Vec<_>>().join(", ");
     format!("Some notes in the user's memory vault could not be read, so nothing from them is included: {names}{rest}.")
+}
+
+/// A note name safe to put in the system message (P234 (e)): control characters, Unicode line/paragraph separators and
+/// invisible direction/format characters would break the line or reorder it, and a double quote would close its quotation;
+/// all become `?`. A name longer than `MAX_UNREAD_NAME_CHARS` is cut and marked with `…`.
+fn notice_name(name: &str) -> String {
+    let clean: String = name.chars().map(|c| if is_hidden_in_notice(c) || c == '"' { '?' } else { c }).collect();
+    let mut chars = clean.chars();
+    let kept: String = chars.by_ref().take(MAX_UNREAD_NAME_CHARS).collect();
+    if chars.next().is_some() { format!("{kept}…") } else { kept }
+}
+
+/// Characters that are invisible or change how the rest of the line is displayed: C0/C1 controls, Unicode line/paragraph
+/// separators, and the format characters that hide text, alter its direction or tag it (soft hyphen, BOM, zero-width
+/// and bidi controls/isolates, interlinear annotations and tag characters).
+fn is_hidden_in_notice(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{00AD}'
+                | '\u{061C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{E0001}'
+                | '\u{E0020}'..='\u{E007F}'
+        )
 }
 
 fn within_media_size_cap(base64_data: &str) -> bool {
