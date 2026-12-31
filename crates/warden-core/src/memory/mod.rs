@@ -238,8 +238,11 @@ impl Vault {
     }
 
     /// `read_own_text` for a search that may go on without the file: with `unread`, one that cannot be read is named there.
+    /// A note that is no longer there (removed between the listing and the read) is just gone: it is not named in `unread`
+    /// and without `unread` it does not fail the search (P234 (d)).
     fn read_for_search(&self, relative: &Path, unread: Option<&mut Vec<String>>) -> anyhow::Result<Option<String>> {
         match (self.read_own_text(relative), unread) {
+            (Err(error), _) if error.downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => Ok(None),
             (Err(_), Some(unread)) => {
                 unread.push(relative.to_string_lossy().into_owned());
                 Ok(None)
@@ -425,6 +428,7 @@ impl Vault {
     }
 
     /// Without `unread`, a note that cannot be read fails the search; with it, the note is named there and left out.
+    /// A note that is missing (removed between the listing and the read) is left out either way (P234 (d)).
     fn search_in(&self, query: &str, max_hits: usize, include_projects: bool, mut unread: Option<&mut Vec<String>>) -> anyhow::Result<Vec<SearchHit>> {
         let words: Vec<String> = query
             .split_whitespace()
@@ -788,6 +792,54 @@ mod tests {
 
         let hits = vault.search("dentist", 10).unwrap();
         assert_eq!(hits.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(), ["a.md"]);
+    }
+
+    /// P234 (d): a note that disappeared between the listing and the read is simply gone, not a note that could not be
+    /// read: it is not named in `unread`, and without `unread` it does not fail the search either. A note that cannot be
+    /// decrypted is still named, as before.
+    #[test]
+    fn a_note_that_disappeared_before_the_read_is_not_named_as_unreadable() {
+        let plain = temp_vault();
+        assert!(!plain.root().join("gone.md").exists(), "premise: the note is gone");
+        let mut unread = Vec::new();
+        assert!(plain.read_for_search(Path::new("gone.md"), Some(&mut unread)).unwrap().is_none(), "a missing note is left out");
+        assert!(unread.is_empty(), "a missing note is not unreadable: {unread:?}");
+        assert!(plain.read_for_search(Path::new("gone.md"), None).unwrap().is_none(), "a missing note does not fail a search without unread");
+
+        let (encrypted, _dir) = encrypted_vault();
+        encrypted.write("bad.md", "dentist").unwrap();
+        std::fs::write(encrypted.path_of("bad.md").unwrap(), b"not what the cipher wrote").unwrap();
+        assert!(!encrypted.path_of("gone.md").unwrap().exists(), "premise: the note is gone");
+        let mut unread = Vec::new();
+        assert!(encrypted.read_for_search(Path::new("bad.md"), Some(&mut unread)).unwrap().is_none());
+        assert_eq!(unread, ["bad.md"], "a note that cannot be decrypted is still unreadable");
+        assert!(encrypted.read_for_search(Path::new("gone.md"), Some(&mut unread)).unwrap().is_none());
+        assert_eq!(unread, ["bad.md"], "a missing note joins neither the named nor the unnamed failures");
+        assert!(encrypted.read_for_search(Path::new("bad.md"), None).is_err(), "premise: without unread a real read failure still fails");
+    }
+
+    /// P234 (d): a note that is there but cannot be read (permission denied) is still unreadable, not "gone": with `unread`
+    /// it is named, and without `unread` the search still fails. (Skipped as root, where the read succeeds.)
+    #[cfg(unix)]
+    #[test]
+    fn a_note_that_cannot_be_read_for_permission_is_still_named_as_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let vault = temp_vault();
+        vault.write("locked.md", "dentist").unwrap();
+        let file = vault.root().join("locked.md");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read(&file).is_ok();
+        let mut unread = Vec::new();
+        let from_search = vault.read_for_search(Path::new("locked.md"), Some(&mut unread));
+        let without_unread = vault.read_for_search(Path::new("locked.md"), None);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        if readable {
+            eprintln!("skipped as root: the file is still readable");
+            return;
+        }
+        assert!(from_search.unwrap().is_none(), "premise: a permission error is named, not silently skipped");
+        assert_eq!(unread, ["locked.md"], "a note that cannot be read is still named");
+        assert!(without_unread.is_err(), "a permission error still fails without unread");
     }
 
     /// P84: a member's vault with the owner's `casa` folder read-only and `trip` writable.
