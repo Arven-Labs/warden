@@ -1079,7 +1079,6 @@ fn is_hidden_in_notice(c: char) -> bool {
                 | '\u{2060}'..='\u{206F}'
                 | '\u{FEFF}'
                 | '\u{FFF9}'..='\u{FFFB}'
-                | '\u{E0001}'
                 | '\u{E0020}'..='\u{E007F}'
         )
 }
