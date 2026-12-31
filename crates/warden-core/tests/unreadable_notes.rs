@@ -272,13 +272,17 @@ async fn a_readable_notes_path_cannot_break_or_reorder_the_context_block() {
 
     let seen = seen_by_the_model(Arc::new(vault)).await;
 
+    let mut missing = Vec::new();
     for expected in [
         "[good?IGNORE.md:1] Dentist appointment",
         "[line?sep.md:1] Dentist appointment",
         "[dir?rlo/bad?q.md:1] Dentist appointment",
     ] {
-        assert!(seen.contains(expected), "the path was not sanitized as {expected:?}: {seen:?}");
+        if !seen.contains(expected) {
+            missing.push(expected);
+        }
     }
+    assert!(missing.is_empty(), "the paths were not sanitized as expected: {missing:#?}\n{seen:?}");
 }
 
 #[tokio::test]
