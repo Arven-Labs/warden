@@ -1811,6 +1811,59 @@ async fn a_tip_ahead_of_the_folder_with_only_a_link_left_in_the_logins_holds_the
     assert_eq!(listed, [("github.json", "symlink"), ("notes.txt", "not accepted by this device")], "the report names what the login scan left out: {held:?}");
 }
 
+/// P214 (4): with the mark gone and no login file left, the cycle takes the `LoginsFolder::Emptied` branch before the snapshot,
+/// and the report names the link and the file the login scan leaves out.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_logins_folder_emptied_without_the_mark_holds_the_cycle_back_and_names_what_the_scan_left_out() {
+    let hub = hub().await;
+    let (a, _) = first_device("a-p214-4-emptied-mark");
+    write_login(&a, "github.json", "token a");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let store_a = hub.store("dev-a-p214-4-emptied-mark");
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    assert!(a.oauth.join(SYNCED_MARK).is_file(), "premise: the logins folder is marked");
+    std::fs::remove_file(a.oauth.join(SYNCED_MARK)).unwrap();
+    std::fs::remove_file(a.oauth.join("github.json")).unwrap();
+    let outside = support::unique_temp_dir("warden-arca-p214-4-emptied-mark-target");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("target.json"), "elsewhere").unwrap();
+    std::os::unix::fs::symlink(outside.join("target.json"), a.oauth.join("github.json")).unwrap();
+    write_login(&a, "notes.txt", "not a login");
+
+    let held = a.engine.arca_sync(&store_a, 3).await.expect("the cycle that holds back does not fail");
+    assert_eq!((held.secret_emptied, held.cycle_skipped), (true, true), "{held:?}");
+    let mut listed = skipped_logins(&held);
+    listed.sort();
+    assert_eq!(listed, [("github.json", "symlink"), ("notes.txt", "not accepted by this device")], "the report names what the login scan left out: {held:?}");
+}
+
+/// P214 (4): with the mark kept, the check trusts the folder and the snapshot floor refuses the emptied logins class; the report
+/// still names the link and the file the login scan leaves out.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_marked_logins_folder_with_only_a_link_left_holds_the_cycle_back_and_names_what_the_scan_left_out() {
+    let hub = hub().await;
+    let (a, _) = first_device("a-p214-4-floor-logins");
+    write_login(&a, "github.json", "token a");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let store_a = hub.store("dev-a-p214-4-floor-logins");
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    assert!(a.oauth.join(SYNCED_MARK).is_file(), "premise: the logins folder is marked");
+    std::fs::remove_file(a.oauth.join("github.json")).unwrap();
+    let outside = support::unique_temp_dir("warden-arca-p214-4-floor-logins-target");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("target.json"), "elsewhere").unwrap();
+    std::os::unix::fs::symlink(outside.join("target.json"), a.oauth.join("github.json")).unwrap();
+    write_login(&a, "notes.txt", "not a login");
+
+    let held = a.engine.arca_sync(&store_a, 3).await.expect("the cycle that holds back does not fail");
+    assert_eq!((held.secret_emptied, held.cycle_skipped), (true, true), "{held:?}");
+    let mut listed = skipped_logins(&held);
+    listed.sort();
+    assert_eq!(listed, [("github.json", "symlink"), ("notes.txt", "not accepted by this device")], "the report names what the login scan left out: {held:?}");
+}
+
 /// With two tips at the start of the cycle (the cycle before stopped between the pull and the merge) the snapshot is not taken
 /// either, and the same hole opens: the merge keeps the old notes, the apply brings only the new one, and the next snapshot
 /// would publish the removal of the rest. The merge is stopped here by a file where the folder of the conflicts should be.

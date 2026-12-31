@@ -1379,6 +1379,7 @@ impl SyncEngine {
         // P216: after the recovery above, which may be what puts a login back, and after `heads`, so that a newer key epoch is what
         // the cycle stops on. With no tip at all there is nothing to check against, and the folder is not marked either.
         let logins_checked = !heads.tips.is_empty();
+        let mut left_out_with_the_logins = Vec::new();
         if let (true, Some(logins)) = (logins_checked, roots.secret.clone()) {
             let store = DiskStore::open(store_path_for(&self.manifest_path))?;
             match check_logins_folder(&store, &[epoch_keys(&self.load_secrets()?)], &folder, &logins).await? {
@@ -1392,7 +1393,9 @@ impl SyncEngine {
                 // others are gone.
                 LoginsFolder::Emptied if !allow_empty.contains(&Class::Secret) => {
                     report.secret_emptied = true;
-                    roots.secret = None;
+                    if let Some(root) = roots.secret.take() {
+                        left_out_with_the_logins = skipped_in_secret_folder(root).await;
+                    }
                 }
                 LoginsFolder::Emptied => {}
             }
@@ -1416,7 +1419,9 @@ impl SyncEngine {
                     }
                     Err(EngineError::ClassEmptied { class: Class::Secret, .. }) if roots.secret.is_some() => {
                         report.secret_emptied = true;
-                        roots.secret = None;
+                        if let Some(root) = roots.secret.take() {
+                            left_out_with_the_logins = skipped_in_secret_folder(root).await;
+                        }
                     }
                     Err(error) => return Err(engine_failure(error, "taking a snapshot of the vault")),
                 }
@@ -1449,7 +1454,7 @@ impl SyncEngine {
                     Class::Secret => {
                         report.secret_emptied = true;
                         if let Some(root) = roots.secret.take() {
-                            report.secret_skipped = skipped_in_secret_folder(root).await;
+                            left_out_with_the_logins = skipped_in_secret_folder(root).await;
                         }
                     }
                     // `config` has no root in this cycle, so `classes_emptied_since` never returns it: if it ever does, stop, never ignore it.
@@ -1463,6 +1468,9 @@ impl SyncEngine {
                 }
             }
         }
+
+        // P214 (4): the snapshot assignment above does not erase the scan of a logins class that left the cycle as emptied.
+        report.secret_skipped.extend(left_out_with_the_logins);
 
         // P206: a class the arca's floor left out ends the WHOLE cycle here (no pull, merge, apply or push). Pulling a new tip and
         // applying it without that class would still move `folder` to it, and the files that come back later would read as an edit of
