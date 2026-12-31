@@ -1445,7 +1445,9 @@ impl SyncEngine {
                 match class {
                     Class::Secret => {
                         report.secret_emptied = true;
-                        roots.secret = None;
+                        if let Some(root) = roots.secret.take() {
+                            report.secret_skipped = skipped_in_secret_folder(root).await;
+                        }
                     }
                     // `config` has no root in this cycle, so `classes_emptied_since` never returns it: if it ever does, stop, never ignore it.
                     Class::Config => anyhow::bail!("the check of the emptied classes reported the config class, which this cycle does not sync"),
@@ -1929,14 +1931,25 @@ async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &Obj
     Ok(emptied)
 }
 
-/// What the arca's scan leaves out of the vault folder, for the report when the vault left the cycle as "emptied". Best effort: a
-/// folder that cannot be read lists nothing (the cycle already says the vault is out). Blocking walk, so off the async thread.
-async fn skipped_in_vault_folder(root: std::path::PathBuf) -> Vec<SkippedVaultFile> {
-    let scanned = tokio::task::spawn_blocking(move || arca_core::scan::scan_class_with(Class::Vault, &root, None)).await;
+/// What the arca's scan leaves out of a folder the cycle left out as "emptied". Best effort: a folder that cannot be read lists
+/// nothing (the cycle already says the class is out). Blocking walk, so off the async thread.
+async fn scan_skipped(class: Class, root: std::path::PathBuf, filter: Option<arca_core::scan::ScanFilter>) -> Vec<Skipped> {
+    let scanned = tokio::task::spawn_blocking(move || arca_core::scan::scan_class_with(class, &root, filter)).await;
     match scanned {
-        Ok(Ok(scan)) => skipped_vault_files(&scan.skipped),
+        Ok(Ok(scan)) => scan.skipped,
         _ => Vec::new(),
     }
+}
+
+/// What the arca's scan leaves out of the vault folder, for the report when the vault left the cycle as "emptied".
+async fn skipped_in_vault_folder(root: std::path::PathBuf) -> Vec<SkippedVaultFile> {
+    skipped_vault_files(&scan_skipped(Class::Vault, root, None).await)
+}
+
+/// What the arca's scan leaves out of the logins folder, for the report when the logins left the cycle as "emptied" (P214 (4)):
+/// the same `is_login_file_name` filter the snapshot scan uses, so a link and a file outside the format are both named.
+async fn skipped_in_secret_folder(root: std::path::PathBuf) -> Vec<SkippedLogin> {
+    skipped_logins(scan_skipped(Class::Secret, root, Some(is_login_file_name)).await)
 }
 
 // The mark (`swap_mark_path_for`) holds the id of the manifest the person confirmed by the head code, a newline, and its sealed
