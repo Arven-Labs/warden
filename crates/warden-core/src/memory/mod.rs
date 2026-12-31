@@ -527,12 +527,21 @@ impl Vault {
 
         let _guard = self.index_lock.lock().unwrap();
         let index_path = self.physical(&Path::new(semantic::INDEX_DIR).join(semantic::INDEX_FILE))?;
-        let index = semantic::SemanticIndex::from_bytes(self.read_file(&index_path).ok().as_deref());
+        let mut index = semantic::SemanticIndex::from_bytes(self.read_file(&index_path).ok().as_deref());
 
+        let mut skipped: Vec<String> = Vec::new();
         let mut wanted: Vec<(String, usize, String, String)> = Vec::new();
         for relative in self.own_markdown_files(false)? {
             let path = relative.to_string_lossy().to_string();
-            let Some(content) = self.read_for_search(&relative, unread.as_deref_mut())? else { continue };
+            let unread_len = unread.as_deref().map_or(0, Vec::len);
+            let Some(content) = self.read_for_search(&relative, unread.as_deref_mut())? else {
+                // Only a note that could not be read (named in `unread`) keeps its old chunks; a markdown
+                // file that is simply not UTF-8 is left out of the index as before.
+                if unread.as_deref().is_some_and(|names| names.len() > unread_len) {
+                    skipped.push(path);
+                }
+                continue;
+            };
             for (start_line, text) in semantic::chunk_file(&content, semantic::CHUNK_WINDOW_LINES) {
                 let hash = semantic::hash_chunk(&text);
                 wanted.push((path.clone(), start_line, hash, text));
@@ -576,15 +585,26 @@ impl Vault {
             }
         }
 
-        let mut index = index;
-        index.chunks = rebuilt;
+        drop(existing);
+
+        // P234 (c): a note skipped this turn must not erase its saved chunks (or a general read failure
+        // leaves the index empty and the next turn re-embeds the whole vault). Keep the old chunks of the
+        // skipped paths on disk; this call ranks only what it could read.
+        let readable = rebuilt.len();
+        let mut persisted = rebuilt;
+        if !skipped.is_empty() {
+            persisted.extend(
+                index.chunks.iter().filter(|chunk| skipped.iter().any(|path| path == &chunk.path)).cloned(),
+            );
+        }
+        index.chunks = persisted;
         if let Ok(bytes) = index.to_bytes() {
             let _ = self.write_file(&index_path, &bytes);
         }
 
         // P127: nothing to rank, so nothing to embed the question against — and loading the model (a download, the first time)
         // is the one expensive part. The code engine's route searches an empty vault on every turn.
-        if index.chunks.is_empty() {
+        if readable == 0 {
             return Ok(Vec::new());
         }
 
@@ -592,8 +612,8 @@ impl Vault {
             Ok(model.embed(vec![query], None)?.into_iter().next().unwrap_or_default())
         })?;
 
-        let mut scored: Vec<(f32, &semantic::IndexedChunk)> = index
-            .chunks
+        // `persisted` starts with the readable chunks (`readable` of them) and only then the preserved ones.
+        let mut scored: Vec<(f32, &semantic::IndexedChunk)> = index.chunks[..readable]
             .iter()
             .filter(|c| !c.embedding.is_empty())
             .map(|c| (semantic::cosine_similarity(&query_embedding, &c.embedding), c))
@@ -1141,5 +1161,74 @@ mod tests {
         assert_eq!(loaded.model_id, semantic::MODEL_ID);
         assert!(std::fs::read(&index).unwrap().starts_with(b"WRD1"));
         assert!(!everything_on_disk(&dir).contains("model_id"));
+    }
+
+    /// P234 (c): a note that cannot be read this turn must not erase its chunks from the saved index, or a
+    /// general read failure rewrites the index empty and the next turn re-embeds the whole vault.
+    #[cfg(feature = "semantic-search")]
+    #[test]
+    fn searching_by_meaning_keeps_the_index_of_a_note_it_could_not_read() {
+        let (vault, _dir) = encrypted_vault();
+        vault.write("bad.md", "dentist secrets").unwrap();
+        std::fs::write(vault.path_of("bad.md").unwrap(), b"not what the cipher wrote").unwrap();
+        assert!(vault.read("bad.md").is_err(), "premise: bad.md cannot be opened");
+
+        let index_path = vault.physical(&Path::new(semantic::INDEX_DIR).join(semantic::INDEX_FILE)).unwrap();
+        let mut index = semantic::SemanticIndex::new();
+        index.chunks.push(semantic::IndexedChunk {
+            path: "bad.md".to_string(),
+            start_line: 1,
+            hash: semantic::hash_chunk("dentist secrets"),
+            preview: "dentist secrets".to_string(),
+            embedding: vec![1.0, 0.0],
+        });
+        // A note no longer listed is not kept: only the skipped path's old chunks survive.
+        index.chunks.push(semantic::IndexedChunk {
+            path: "gone.md".to_string(),
+            start_line: 1,
+            hash: semantic::hash_chunk("left the vault"),
+            preview: "left the vault".to_string(),
+            embedding: vec![0.0, 1.0],
+        });
+        vault.write_file(&index_path, &index.to_bytes().unwrap()).unwrap();
+
+        let found = vault.recall_semantic("dentist", 8).expect("the note is skipped and named");
+        assert!(found.hits.is_empty(), "nothing readable to rank: {} hits", found.hits.len());
+        assert_eq!(found.unread, ["bad.md"]);
+        assert!(!embed::vault_model_loaded(), "nothing readable to rank, so the model was not needed");
+
+        let kept = semantic::SemanticIndex::from_bytes(vault.read_file(&index_path).ok().as_deref());
+        assert_eq!(kept.chunks.len(), 1, "only the skipped note's chunks should stay in the saved index: {:?}", kept.chunks.iter().map(|c| c.path.as_str()).collect::<Vec<_>>());
+        let chunk = &kept.chunks[0];
+        assert_eq!((chunk.path.as_str(), chunk.start_line), ("bad.md", 1));
+        assert_eq!((chunk.hash.as_str(), chunk.preview.as_str(), chunk.embedding.as_slice()), (semantic::hash_chunk("dentist secrets").as_str(), "dentist secrets", &[1.0_f32, 0.0][..]));
+    }
+
+    /// P234 (c): a markdown file that is not UTF-8 is left out of the index as before, not kept like an unreadable note.
+    #[cfg(feature = "semantic-search")]
+    #[test]
+    fn searching_by_meaning_drops_the_old_index_of_a_markdown_file_that_is_not_text() {
+        let vault = temp_vault();
+        vault.write("blank.md", "").unwrap();
+        std::fs::write(vault.root().join("photo.md"), [0xff, 0xfe, 0x00]).unwrap();
+
+        let index_path = vault.root().join(semantic::INDEX_DIR).join(semantic::INDEX_FILE);
+        let mut index = semantic::SemanticIndex::new();
+        index.chunks.push(semantic::IndexedChunk {
+            path: "photo.md".to_string(),
+            start_line: 1,
+            hash: semantic::hash_chunk("a photo renamed to markdown"),
+            preview: "a photo renamed to markdown".to_string(),
+            embedding: vec![1.0, 0.0],
+        });
+        std::fs::create_dir_all(index_path.parent().unwrap()).unwrap();
+        std::fs::write(&index_path, index.to_bytes().unwrap()).unwrap();
+
+        let found = vault.recall_semantic("dentist", 8).expect("a note that is not text is left out");
+        assert!(found.hits.is_empty());
+        assert!(found.unread.is_empty(), "a file that is not text is not named as unreadable: {:?}", found.unread);
+        assert!(!embed::vault_model_loaded(), "nothing readable to rank, so the model was not needed");
+        let kept = semantic::SemanticIndex::from_bytes(std::fs::read(&index_path).ok().as_deref());
+        assert!(kept.chunks.is_empty(), "the not-text file's old chunks should be gone: {:?}", kept.chunks.len());
     }
 }
