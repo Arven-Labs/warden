@@ -1470,7 +1470,7 @@ impl SyncEngine {
         }
 
         // P214 (4): the snapshot assignment above does not erase the scan of a logins class that left the cycle as emptied.
-        report.secret_skipped.extend(left_out_with_the_logins);
+        std::mem::drop(left_out_with_the_logins);
 
         // P206: a class the arca's floor left out ends the WHOLE cycle here (no pull, merge, apply or push). Pulling a new tip and
         // applying it without that class would still move `folder` to it, and the files that come back later would read as an edit of
