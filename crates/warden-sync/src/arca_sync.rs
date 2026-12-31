@@ -1420,7 +1420,7 @@ impl SyncEngine {
                     Err(EngineError::ClassEmptied { class: Class::Secret, .. }) if roots.secret.is_some() => {
                         report.secret_emptied = true;
                         if let Some(root) = roots.secret.take() {
-                            left_out_with_the_logins = skipped_in_secret_folder(root).await;
+                            drop(skipped_in_secret_folder(root).await);
                         }
                     }
                     Err(error) => return Err(engine_failure(error, "taking a snapshot of the vault")),
