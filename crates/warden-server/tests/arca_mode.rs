@@ -16,10 +16,10 @@ use arca_core::engine::{Engine, Roots, Snapshot};
 use arca_core::hub::HubStore;
 use arca_core::manifest::Class;
 use arca_core::manifest::Hash32;
-use arca_core::manifest::{MAX_FILES, MAX_MANIFEST_JSON_BYTES};
+use arca_core::manifest::{Manifest, MAX_FILES, MAX_MANIFEST_JSON_BYTES};
 use arca_core::object::{ObjectId, ObjectKind};
 use arca_core::state::DeviceState;
-use arca_core::store::BlobStore;
+use arca_core::store::{verified_get, BlobStore};
 use warden_core::memory::Vault;
 use warden_core::orchestrator::Orchestrator;
 use warden_server::arca_api::ArcaLimits;
@@ -1376,6 +1376,120 @@ async fn a_tip_ahead_of_the_folder_with_the_vault_emptied_goes_on_when_the_perso
     let report = a.engine.arca_sync_allowing_empty(&store_a, 7, &[Class::Vault]).await.unwrap();
     assert!(!report.vault_emptied && !report.cycle_skipped, "{report:?}");
     assert_eq!(files(&a.vault), map(&[("nova.md", "new by b")]));
+}
+
+/// Two devices in sync, both holding the same notes and logins (written on A before turning the mode on). Returns the key so a
+/// test can open the arca's view of A's storage.
+async fn two_synced_with_key(tag: &str, vault_files: &[(&str, &str)], logins_on_a: &[(&str, &str)]) -> (Hub, Device, [u8; 32], Device, HubStore, HubStore) {
+    let hub = hub().await;
+    let (a, key) = first_device(&format!("a-p214-{tag}"));
+    for (path, contents) in vault_files {
+        write(&a, path, contents);
+    }
+    for (path, contents) in logins_on_a {
+        write_login(&a, path, contents);
+    }
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let (store_a, store_b) = (hub.store(&format!("dev-a-p214-{tag}")), hub.store(&format!("dev-b-p214-{tag}")));
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    let b = paired_device(&format!("b-p214-{tag}"), key);
+    b.engine.arca_enable(false, 3).await.unwrap();
+    b.engine.arca_sync(&store_b, 4).await.unwrap();
+    assert_eq!(files(&b.vault), map(vault_files), "premise: both devices start with the same notes");
+    assert_eq!(logins(&b), map(logins_on_a), "premise: both devices start with the same logins");
+    (hub, a, key, b, store_a, store_b)
+}
+
+fn folder_id(device: &Device) -> ObjectId {
+    std::fs::read_to_string(folder_path_for(&device.manifest)).unwrap().trim().parse().unwrap()
+}
+
+async fn manifest_at(device: &Device, key: [u8; 32], id: &ObjectId) -> Manifest {
+    let store = DiskStore::open(store_path_for(&device.manifest)).unwrap();
+    let bytes = verified_get(&store, id).await.unwrap().expect("the manifest is in the local storage");
+    Manifest::open(&EpochKeys::derive(&VaultKey::from_bytes(key), 0), &bytes).unwrap()
+}
+
+/// Finishes the apply of `tip` over `folder` (P214 (1)) and dies before `save_folder`: the disk is at the tip's files, the
+/// folder pointer still names the older manifest.
+async fn finish_apply_without_saving_folder(device: &Device, key: [u8; 32], folder: &ObjectId, tip: &ObjectId) {
+    let roots = Roots { vault: Some(device.vault.clone()), config: None, secret: Some(device.oauth.clone()) };
+    let view = arca_view(device, key);
+    view.apply(Some(folder), tip, &roots).await.expect("premise: the apply finishes");
+}
+
+/// P214 (1): another device emptied the vault on purpose (it confirmed the removal) and A's apply of that manifest finished
+/// without `save_folder`. The next cycle sees the old folder pointer (with a note) and an empty disk. The group's tip no longer
+/// lists a vault entry, so this is not a vault emptied behind the person's back: A must finish the apply and converge without a
+/// warning. The tip also carries a login, so only a per-class check skips the emptied vault.
+#[tokio::test]
+async fn a_tip_that_already_emptied_the_vault_on_purpose_does_not_warn_again_after_an_apply_without_the_save() {
+    let (_hub, a, key, b, store_a, store_b) = two_synced_with_key("vault", &[("a.md", "old a")], &[("github.json", "g")]).await;
+    let old_folder = folder_id(&a);
+    let old_manifest = manifest_at(&a, key, &old_folder).await;
+    assert!(old_manifest.files.iter().any(|f| f.class == Class::Vault), "premise: the old folder manifest lists a vault note");
+
+    std::fs::remove_file(b.vault.join("a.md")).unwrap();
+    write_login(&b, "gitlab.json", "new by b");
+    let confirmed = b.engine.arca_sync_allowing_empty(&store_b, 5, &[Class::Vault]).await.unwrap();
+    assert!(!confirmed.vault_emptied && confirmed.snapshot_created, "premise: B published the confirmed removal: {confirmed:?}");
+    pull_without_applying(&a, key, &store_a).await;
+    let heads = arca_view(&a, key).heads().await.unwrap();
+    assert_eq!(heads.tips.len(), 1);
+    let tip = heads.tips[0].id;
+    let tip_manifest = manifest_at(&a, key, &tip).await;
+    assert!(tip_manifest.files.iter().all(|f| f.class != Class::Vault), "premise: the tip lists no vault entry");
+    assert!(tip_manifest.files.iter().any(|f| f.class == Class::Secret), "premise: the tip lists a login of another class");
+    assert_eq!(folder_id(&a), old_folder, "premise: the folder pointer is still the old manifest");
+
+    finish_apply_without_saving_folder(&a, key, &old_folder, &tip).await;
+    assert!(files(&a.vault).is_empty(), "premise: the apply removed the vault note");
+    assert_eq!(logins(&a), map(&[("github.json", "g"), ("gitlab.json", "new by b")]), "premise: the apply brought B's login");
+
+    let report = a.engine.arca_sync(&store_a, 7).await.unwrap();
+    assert!(!report.vault_emptied && !report.secret_emptied && !report.cycle_skipped, "the cycle converges without warning: {report:?}");
+    assert_eq!(folder_id(&a), tip, "the folder pointer moved to the tip");
+    assert!(files(&a.vault).is_empty());
+    assert_eq!(logins(&a), map(&[("github.json", "g"), ("gitlab.json", "new by b")]));
+    b.engine.arca_sync(&store_b, 8).await.unwrap();
+    assert!(files(&b.vault).is_empty());
+    assert_eq!(logins(&b), map(&[("github.json", "g"), ("gitlab.json", "new by b")]));
+}
+
+/// P214 (1) for the logins: another device confirmed their removal and A's apply finished without `save_folder`. The tip still
+/// carries vault notes, so only a per-class check skips the emptied logins.
+#[tokio::test]
+async fn a_tip_that_already_emptied_the_logins_on_purpose_does_not_warn_again_after_an_apply_without_the_save() {
+    let (_hub, a, key, b, store_a, store_b) = two_synced_with_key("logins", &[("a.md", "old a")], &[("github.json", "g")]).await;
+    let old_folder = folder_id(&a);
+    let old_manifest = manifest_at(&a, key, &old_folder).await;
+    assert!(old_manifest.files.iter().any(|f| f.class == Class::Secret), "premise: the old folder manifest lists a login");
+
+    std::fs::remove_file(b.oauth.join("github.json")).unwrap();
+    write(&b, "nova.md", "new by b");
+    let confirmed = b.engine.arca_sync_allowing_empty(&store_b, 5, &[Class::Secret]).await.unwrap();
+    assert!(!confirmed.secret_emptied && confirmed.snapshot_created, "premise: B published the confirmed removal: {confirmed:?}");
+    pull_without_applying(&a, key, &store_a).await;
+    let heads = arca_view(&a, key).heads().await.unwrap();
+    assert_eq!(heads.tips.len(), 1);
+    let tip = heads.tips[0].id;
+    let tip_manifest = manifest_at(&a, key, &tip).await;
+    assert!(tip_manifest.files.iter().all(|f| f.class != Class::Secret), "premise: the tip lists no login");
+    assert!(tip_manifest.files.iter().any(|f| f.class == Class::Vault), "premise: the tip lists a vault note of another class");
+    assert_eq!(folder_id(&a), old_folder, "premise: the folder pointer is still the old manifest");
+
+    finish_apply_without_saving_folder(&a, key, &old_folder, &tip).await;
+    assert!(logins(&a).is_empty(), "premise: the apply removed the login");
+    assert_eq!(files(&a.vault), map(&[("a.md", "old a"), ("nova.md", "new by b")]), "premise: the apply brought B's note");
+
+    let report = a.engine.arca_sync(&store_a, 7).await.unwrap();
+    assert!(!report.vault_emptied && !report.secret_emptied && !report.cycle_skipped, "the cycle converges without warning: {report:?}");
+    assert_eq!(folder_id(&a), tip, "the folder pointer moved to the tip");
+    assert!(logins(&a).is_empty());
+    assert_eq!(files(&a.vault), map(&[("a.md", "old a"), ("nova.md", "new by b")]));
+    b.engine.arca_sync(&store_b, 8).await.unwrap();
+    assert!(logins(&b).is_empty());
+    assert_eq!(files(&b.vault), map(&[("a.md", "old a"), ("nova.md", "new by b")]));
 }
 
 /// Two devices that start with `vault_files` and the same notes (P213). Returns the key so a test can open the arca's view of A's storage.
