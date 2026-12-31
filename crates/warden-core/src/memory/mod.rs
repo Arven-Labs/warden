@@ -238,8 +238,11 @@ impl Vault {
     }
 
     /// `read_own_text` for a search that may go on without the file: with `unread`, one that cannot be read is named there.
+    /// A note that is no longer there (removed between the listing and the read) is just gone: it is not named in `unread`
+    /// and without `unread` it does not fail the search (P234 (d)).
     fn read_for_search(&self, relative: &Path, unread: Option<&mut Vec<String>>) -> anyhow::Result<Option<String>> {
         match (self.read_own_text(relative), unread) {
+            (Err(error), _) if error.downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => Ok(None),
             (Err(_), Some(unread)) => {
                 unread.push(relative.to_string_lossy().into_owned());
                 Ok(None)
