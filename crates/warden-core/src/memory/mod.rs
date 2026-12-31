@@ -826,15 +826,17 @@ mod tests {
         let file = vault.root().join("locked.md");
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
         let readable = std::fs::read(&file).is_ok();
+        let mut unread = Vec::new();
+        let from_search = vault.read_for_search(Path::new("locked.md"), Some(&mut unread));
+        let without_unread = vault.read_for_search(Path::new("locked.md"), None);
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
         if readable {
             eprintln!("skipped as root: the file is still readable");
             return;
         }
-        let mut unread = Vec::new();
-        assert!(vault.read_for_search(Path::new("locked.md"), Some(&mut unread)).unwrap().is_none());
+        assert!(from_search.unwrap().is_none(), "premise: a permission error is named, not silently skipped");
         assert_eq!(unread, ["locked.md"], "a note that cannot be read is still named");
-        assert!(vault.read_for_search(Path::new("locked.md"), None).is_err(), "a permission error still fails without unread");
+        assert!(without_unread.is_err(), "a permission error still fails without unread");
     }
 
     /// P84: a member's vault with the owner's `casa` folder read-only and `trip` writable.
