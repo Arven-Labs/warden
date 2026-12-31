@@ -428,6 +428,7 @@ impl Vault {
     }
 
     /// Without `unread`, a note that cannot be read fails the search; with it, the note is named there and left out.
+    /// A note that is missing (removed between the listing and the read) is left out either way (P234 (d)).
     fn search_in(&self, query: &str, max_hits: usize, include_projects: bool, mut unread: Option<&mut Vec<String>>) -> anyhow::Result<Vec<SearchHit>> {
         let words: Vec<String> = query
             .split_whitespace()
@@ -799,14 +800,16 @@ mod tests {
     #[test]
     fn a_note_that_disappeared_before_the_read_is_not_named_as_unreadable() {
         let plain = temp_vault();
+        assert!(!plain.root().join("gone.md").exists(), "premise: the note is gone");
         let mut unread = Vec::new();
-        assert!(plain.read_for_search(Path::new("gone.md"), Some(&mut unread)).unwrap().is_none(), "premise: the note is gone");
+        assert!(plain.read_for_search(Path::new("gone.md"), Some(&mut unread)).unwrap().is_none(), "a missing note is left out");
         assert!(unread.is_empty(), "a missing note is not unreadable: {unread:?}");
         assert!(plain.read_for_search(Path::new("gone.md"), None).unwrap().is_none(), "a missing note does not fail a search without unread");
 
         let (encrypted, _dir) = encrypted_vault();
         encrypted.write("bad.md", "dentist").unwrap();
         std::fs::write(encrypted.path_of("bad.md").unwrap(), b"not what the cipher wrote").unwrap();
+        assert!(!encrypted.path_of("gone.md").unwrap().exists(), "premise: the note is gone");
         let mut unread = Vec::new();
         assert!(encrypted.read_for_search(Path::new("bad.md"), Some(&mut unread)).unwrap().is_none());
         assert_eq!(unread, ["bad.md"], "a note that cannot be decrypted is still unreadable");
