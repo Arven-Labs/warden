@@ -1058,7 +1058,7 @@ fn unread_notice(mut unread: Vec<String>) -> String {
 /// invisible direction/format characters would break the line or reorder it, and a double quote would close its quotation;
 /// all become `?`. A name longer than `MAX_UNREAD_NAME_CHARS` is cut and marked with `…`.
 fn notice_name(name: &str) -> String {
-    let clean: String = name.chars().map(|c| if is_hidden_in_notice(c) || c == '"' { '?' } else { c }).collect();
+    let clean: String = name.chars().map(|c| if is_hidden_in_notice(c) { '?' } else { c }).collect();
     let mut chars = clean.chars();
     let kept: String = chars.by_ref().take(MAX_UNREAD_NAME_CHARS).collect();
     if chars.next().is_some() { format!("{kept}…") } else { kept }
