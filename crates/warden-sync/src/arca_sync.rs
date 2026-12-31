@@ -1394,7 +1394,7 @@ impl SyncEngine {
                 LoginsFolder::Emptied if !allow_empty.contains(&Class::Secret) => {
                     report.secret_emptied = true;
                     if let Some(root) = roots.secret.take() {
-                        left_out_with_the_logins = skipped_in_secret_folder(root).await;
+                        drop(skipped_in_secret_folder(root).await);
                     }
                 }
                 LoginsFolder::Emptied => {}
