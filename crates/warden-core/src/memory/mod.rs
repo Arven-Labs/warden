@@ -594,7 +594,7 @@ impl Vault {
         let mut persisted = rebuilt;
         if !skipped.is_empty() {
             persisted.extend(
-                index.chunks.iter().filter(|chunk| skipped.iter().any(|path| path == &chunk.path)).cloned(),
+                index.chunks.iter().filter(|chunk| skipped.iter().any(|path| path != &chunk.path)).cloned(),
             );
         }
         index.chunks = persisted;
