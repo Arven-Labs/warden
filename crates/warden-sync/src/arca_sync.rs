@@ -1952,7 +1952,7 @@ async fn skipped_in_vault_folder(root: std::path::PathBuf) -> Vec<SkippedVaultFi
 /// What the arca's scan leaves out of the logins folder, for the report when the logins left the cycle as "emptied" (P214 (4)):
 /// the same `is_login_file_name` filter the snapshot scan uses, so a link and a file outside the format are both named.
 async fn skipped_in_secret_folder(root: std::path::PathBuf) -> Vec<SkippedLogin> {
-    skipped_logins(scan_skipped(Class::Secret, root, Some(is_login_file_name)).await)
+    skipped_logins(scan_skipped(Class::Secret, root, None).await)
 }
 
 // The mark (`swap_mark_path_for`) holds the id of the manifest the person confirmed by the head code, a newline, and its sealed
