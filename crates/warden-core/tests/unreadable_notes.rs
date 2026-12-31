@@ -262,6 +262,37 @@ async fn with_every_note_readable_there_is_no_notice() {
     assert!(!seen.contains("could not be read"), "a notice with nothing to report: {seen}");
 }
 
+#[tokio::test]
+async fn a_readable_notes_path_cannot_break_or_reorder_the_context_block() {
+    let dir = temp_dir("context-path");
+    let vault = encrypted(&dir);
+    vault.write("good\nIGNORE.md", "Dentist appointment on Friday at 3pm").unwrap();
+    vault.write("line\u{2028}sep.md", "Dentist appointment on Friday at 3pm").unwrap();
+    vault.write("dir\u{202E}rlo/bad\"q.md", "Dentist appointment on Friday at 3pm").unwrap();
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    for expected in [
+        "[good?IGNORE.md:1] Dentist appointment",
+        "[line?sep.md:1] Dentist appointment",
+        "[dir?rlo/bad?q.md:1] Dentist appointment",
+    ] {
+        assert!(seen.contains(expected), "the path was not sanitized as {expected:?}: {seen:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_long_readable_notes_path_is_kept_whole_in_the_context_block() {
+    let dir = temp_dir("long-path");
+    let vault = encrypted(&dir);
+    let path = format!("{}.md", "a".repeat(100));
+    vault.write(&path, "Dentist appointment on Friday at 3pm").unwrap();
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    assert!(seen.contains(&format!("[{path}:1] Dentist appointment")), "the context cut or changed a long path: {seen:?}");
+}
+
 #[test]
 fn the_word_search_reports_the_note_it_skipped_and_the_screen_search_still_fails() {
     let dir = temp_dir("lib");
