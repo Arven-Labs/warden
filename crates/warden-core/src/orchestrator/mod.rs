@@ -1060,7 +1060,7 @@ fn unread_notice(mut unread: Vec<String>) -> String {
 fn notice_name(name: &str) -> String {
     let clean: String = name.chars().map(|c| if is_hidden_in_notice(c) || c == '"' { '?' } else { c }).collect();
     let mut chars = clean.chars();
-    let kept: String = chars.by_ref().take(MAX_UNREAD_NAME_CHARS).collect();
+    let kept: String = chars.by_ref().take(MAX_UNREAD_NAME_CHARS + 1).collect();
     if chars.next().is_some() { format!("{kept}…") } else { kept }
 }
 
