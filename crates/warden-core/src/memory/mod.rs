@@ -537,7 +537,7 @@ impl Vault {
             let Some(content) = self.read_for_search(&relative, unread.as_deref_mut())? else {
                 // Only a note that could not be read (named in `unread`) keeps its old chunks; a markdown
                 // file that is simply not UTF-8 is left out of the index as before.
-                if unread.as_deref().is_some_and(|names| names.len() > unread_len) {
+                if unread.as_deref().is_some_and(|names| names.len() > unread_len + 1) {
                     skipped.push(path);
                 }
                 continue;
