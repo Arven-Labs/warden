@@ -83,27 +83,77 @@ async fn a_control_character_in_an_unreadable_notes_name_does_not_reach_the_mode
     assert!(seen.contains(&format!("{NOTICE}\"bad?IGNORE.md\".")), "the name went in as it is: {seen:?}");
 }
 
-#[tokio::test]
-async fn unicode_line_separators_and_direction_controls_do_not_reach_the_model() {
-    let dir = temp_dir("unicode");
+/// Every family of `is_hidden_in_notice` must show as `?` in the notice (P234 (e)), and the raw character must not
+/// reach the model. One vault per call, so the table stays under the 10 names the notice lists.
+async fn hidden_characters_show_as_question_marks(cases: &[(&str, char)]) {
+    let dir = temp_dir("hidden");
     let vault = encrypted(&dir);
-    write_undecryptable(&vault, &dir, "line\u{2028}sep.md");
-    write_undecryptable(&vault, &dir, "para\u{2029}sep.md");
-    write_undecryptable(&vault, &dir, "rtl\u{202E}spoof.md");
-    write_undecryptable(&vault, &dir, "hidden\u{200B}join.md");
+    for (name, hidden) in cases {
+        assert!(name.chars().all(|c| c.is_ascii_alphabetic()), "premise: the label is letters only: {name}");
+        write_undecryptable(&vault, &dir, &format!("{name}{hidden}x.md"));
+    }
 
     let seen = seen_by_the_model(Arc::new(vault)).await;
 
-    for raw in ["\u{2028}", "\u{2029}", "\u{202E}", "\u{200B}"] {
-        assert!(!seen.contains(raw), "an invisible character reached the model ({raw:?}): {seen:?}");
+    let mut leaked = Vec::new();
+    let mut missing = Vec::new();
+    for (name, hidden) in cases {
+        if seen.contains(*hidden) {
+            leaked.push(format!("{name} U+{:04X}", *hidden as u32));
+        }
+        let expected = format!("\"{name}?x.md\"");
+        if !seen.contains(&expected) {
+            missing.push(format!("{name} U+{:04X} (expected {expected})", *hidden as u32));
+        }
     }
-    for shown in ["\"hidden?join.md\"", "\"line?sep.md\"", "\"para?sep.md\"", "\"rtl?spoof.md\""] {
-        assert!(seen.contains(shown), "the sanitized name is missing ({shown}): {seen}");
-    }
-    assert!(
-        seen.contains(&format!("{NOTICE}\"hidden?join.md\", \"line?sep.md\", \"para?sep.md\", \"rtl?spoof.md\".")),
-        "the notice does not list the four names in order: {seen}"
-    );
+    assert!(leaked.is_empty(), "hidden characters reached the model: {leaked:#?}");
+    assert!(missing.is_empty(), "names were not shown as sanitized: {missing:#?}\n{seen}");
+}
+
+#[tokio::test]
+async fn format_and_line_separator_characters_do_not_reach_the_model() {
+    hidden_characters_show_as_question_marks(&[
+        ("soft", '\u{00AD}'),
+        ("alm", '\u{061C}'),
+        ("mvs", '\u{180E}'),
+        ("zwsp", '\u{200B}'),
+        ("lrm", '\u{200E}'),
+        ("lsep", '\u{2028}'),
+        ("psep", '\u{2029}'),
+        ("rlo", '\u{202E}'),
+        ("wj", '\u{2060}'),
+        ("bom", '\u{FEFF}'),
+    ])
+    .await;
+}
+
+#[tokio::test]
+async fn direction_controls_and_interlinear_marks_do_not_reach_the_model() {
+    hidden_characters_show_as_question_marks(&[
+        ("zwnj", '\u{200C}'),
+        ("zwj", '\u{200D}'),
+        ("rlm", '\u{200F}'),
+        ("lre", '\u{202A}'),
+        ("lro", '\u{202D}'),
+        ("lri", '\u{2066}'),
+        ("fsi", '\u{2068}'),
+        ("fmt", '\u{206F}'),
+        ("iopen", '\u{FFF9}'),
+        ("iclose", '\u{FFFB}'),
+    ])
+    .await;
+}
+
+#[tokio::test]
+async fn direction_isolates_and_tag_characters_do_not_reach_the_model() {
+    hidden_characters_show_as_question_marks(&[
+        ("rli", '\u{2067}'),
+        ("pdi", '\u{2069}'),
+        ("tag", '\u{E0001}'),
+        ("tagsp", '\u{E0020}'),
+        ("tagdel", '\u{E007F}'),
+    ])
+    .await;
 }
 
 #[tokio::test]
