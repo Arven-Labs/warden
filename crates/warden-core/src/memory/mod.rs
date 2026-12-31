@@ -815,6 +815,28 @@ mod tests {
         assert!(encrypted.read_for_search(Path::new("bad.md"), None).is_err(), "premise: without unread a real read failure still fails");
     }
 
+    /// P234 (d): a note that is there but cannot be read (permission denied) is still unreadable, not "gone": with `unread`
+    /// it is named, and without `unread` the search still fails. (Skipped as root, where the read succeeds.)
+    #[cfg(unix)]
+    #[test]
+    fn a_note_that_cannot_be_read_for_permission_is_still_named_as_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let vault = temp_vault();
+        vault.write("locked.md", "dentist").unwrap();
+        let file = vault.root().join("locked.md");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read(&file).is_ok();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        if readable {
+            eprintln!("skipped as root: the file is still readable");
+            return;
+        }
+        let mut unread = Vec::new();
+        assert!(vault.read_for_search(Path::new("locked.md"), Some(&mut unread)).unwrap().is_none());
+        assert_eq!(unread, ["locked.md"], "a note that cannot be read is still named");
+        assert!(vault.read_for_search(Path::new("locked.md"), None).is_err(), "a permission error still fails without unread");
+    }
+
     /// P84: a member's vault with the owner's `casa` folder read-only and `trip` writable.
     fn mounted() -> (Vault, Arc<Vault>, Arc<Vault>) {
         let owner = temp_vault();
