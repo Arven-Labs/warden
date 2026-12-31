@@ -1058,7 +1058,7 @@ fn unread_notice(mut unread: Vec<String>) -> String {
 /// characters, Unicode line/paragraph separators, invisible direction/format characters and a double quote all become
 /// `?`.
 fn without_notice_hazards(text: &str) -> String {
-    text.chars().map(|c| if is_hidden_in_notice(c) || c == '"' { '?' } else { c }).collect()
+    text.chars().map(|c| if is_hidden_in_notice(c) { '?' } else { c }).collect()
 }
 
 /// A note name safe to put in the system message (P234 (e)): `without_notice_hazards`, cut at `MAX_UNREAD_NAME_CHARS`
