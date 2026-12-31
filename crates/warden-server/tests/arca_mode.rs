@@ -1625,6 +1625,7 @@ async fn a_click_with_the_tip_ahead_and_the_logins_emptied_publishes_the_removal
 
     let held = a.engine.arca_sync(&store_a, 6).await.unwrap();
     assert_eq!((held.vault_emptied, held.secret_emptied, held.cycle_skipped), (false, true, true), "without the click the logins hold the cycle back: {held:?}");
+    assert!(held.secret_skipped.is_empty(), "nothing skipped in the empty logins folder: {held:?}");
 
     let click = a.engine.arca_sync_allowing_empty(&store_a, 7, &[Class::Secret]).await.unwrap();
     assert!(!click.secret_emptied && !click.cycle_skipped, "the click lets the cycle go on: {click:?}");
@@ -1773,6 +1774,41 @@ async fn a_tip_ahead_of_the_folder_with_only_a_link_left_in_the_vault_holds_the_
     let held = a.engine.arca_sync(&store_a, 7).await.expect("the cycle that holds back does not fail");
     assert_eq!((held.vault_emptied, held.cycle_skipped), (true, true), "{held:?}");
     assert!(held.vault_skipped.iter().any(|s| s.path == "a.md"), "the report names the link the scan left out: {held:?}");
+}
+
+/// P214 (4): a logins folder whose only login is a link also counts as emptied in the tip-ahead branch, and the report names the
+/// link and the file the login scan leaves out, as the snapshot branch does.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_tip_ahead_of_the_folder_with_only_a_link_left_in_the_logins_holds_the_cycle_back_and_names_it() {
+    let hub = hub().await;
+    let (a, key) = first_device("a-p208-link-logins");
+    write_login(&a, "github.json", "token a");
+    a.engine.arca_enable(false, 1).await.unwrap();
+    let (store_a, store_b) = (hub.store("dev-a-p208-link-logins"), hub.store("dev-b-p208-link-logins"));
+    a.engine.arca_sync(&store_a, 2).await.unwrap();
+    let b = paired_device("b-p208-link-logins", key);
+    b.engine.arca_enable(false, 3).await.unwrap();
+    b.engine.arca_sync(&store_b, 4).await.unwrap();
+    write_login(&b, "gitlab.json", "token b");
+    b.engine.arca_sync(&store_b, 5).await.unwrap();
+    std::fs::create_dir(a.oauth.join("gitlab.json")).unwrap();
+    let stopped = a.engine.arca_sync(&store_a, 6).await;
+    let error = stopped.as_ref().err().map(|e| format!("{e:?}")).unwrap_or_default();
+    assert!(error.contains("applying what other devices changed"), "premise: the cycle of A stopped at the apply: {error}");
+
+    std::fs::remove_dir(a.oauth.join("gitlab.json")).unwrap();
+    std::fs::remove_file(a.oauth.join("github.json")).unwrap();
+    let outside = support::unique_temp_dir("warden-arca-p208-link-logins-target");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("target.json"), "elsewhere").unwrap();
+    std::os::unix::fs::symlink(outside.join("target.json"), a.oauth.join("github.json")).unwrap();
+    write_login(&a, "notes.txt", "not a login");
+    let held = a.engine.arca_sync(&store_a, 7).await.expect("the cycle that holds back does not fail");
+    assert_eq!((held.secret_emptied, held.cycle_skipped), (true, true), "{held:?}");
+    let mut listed = skipped_logins(&held);
+    listed.sort();
+    assert_eq!(listed, [("github.json", "symlink"), ("notes.txt", "not accepted by this device")], "the report names what the login scan left out: {held:?}");
 }
 
 /// With two tips at the start of the cycle (the cycle before stopped between the pull and the merge) the snapshot is not taken
