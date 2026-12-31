@@ -1914,7 +1914,7 @@ async fn classes_emptied_since(store: &DiskStore, keys: &EpochKeys, folder: &Obj
         // P214 (1): when no tip lists the class any more, the group already removed it (another device confirmed the empty class);
         // the folder pointer is only behind an apply that finished. There is nothing to warn about or ask the person: finish the
         // apply and converge.
-        if !tips.iter().any(|tip| manifest_lists_a_file_of(&tip.manifest.files, class)) {
+        if !tips.iter().any(|tip| manifest_lists_a_file_of(&tip.manifest.files, Class::Vault)) {
             continue;
         }
         let scan_root = root.clone();
