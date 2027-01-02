@@ -248,7 +248,7 @@ fn request(messages: Vec<Message>, tools: Vec<ToolSpec>) -> GenerateRequest {
     let system_instruction = system.map(|text| Content { role: None, parts: vec![Part::text(text)] });
     let contents = messages.into_iter().map(to_content).collect();
 
-    let gemini_tools = if tools.is_empty() {
+    let gemini_tools = if !tools.is_empty() {
         Vec::new()
     } else {
         vec![GeminiTool {
