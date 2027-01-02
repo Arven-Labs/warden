@@ -9,8 +9,6 @@ pub use notes::{content_version, NoteConflict, NoteFile, MAX_NOTE_BYTES};
 
 #[cfg(feature = "semantic-search")]
 use fastembed::TextEmbedding;
-#[cfg(feature = "semantic-search")]
-use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 #[cfg(feature = "semantic-search")]
@@ -534,7 +532,7 @@ impl Vault {
         let mut index = semantic::SemanticIndex::from_bytes(self.read_file(&index_path).ok().as_deref());
 
         let mut skipped: Vec<String> = Vec::new();
-        let mut wanted: Vec<(String, usize, String, String)> = Vec::new();
+        let mut wanted: Vec<semantic::Wanted> = Vec::new();
         for relative in self.own_markdown_files(false)? {
             let path = relative.to_string_lossy().to_string();
             let unread_len = unread.as_deref().map_or(0, Vec::len);
@@ -552,26 +550,7 @@ impl Vault {
             }
         }
 
-        let existing: HashMap<(&str, usize), &semantic::IndexedChunk> =
-            index.chunks.iter().map(|c| ((c.path.as_str(), c.start_line), c)).collect();
-
-        let mut rebuilt = Vec::with_capacity(wanted.len());
-        let mut pending: Vec<usize> = Vec::new();
-        for (i, (path, start_line, hash, text)) in wanted.iter().enumerate() {
-            match existing.get(&(path.as_str(), *start_line)) {
-                Some(chunk) if chunk.hash == *hash => rebuilt.push((*chunk).clone()),
-                _ => {
-                    rebuilt.push(semantic::IndexedChunk {
-                        path: path.clone(),
-                        start_line: *start_line,
-                        hash: hash.clone(),
-                        preview: semantic::preview(text),
-                        embedding: Vec::new(),
-                    });
-                    pending.push(i);
-                }
-            }
-        }
+        let (mut rebuilt, pending) = semantic::reconcile(&index.chunks, &wanted);
 
         if !pending.is_empty() {
             let texts: Vec<&str> = pending.iter().map(|&i| wanted[i].3.as_str()).collect();
@@ -588,8 +567,6 @@ impl Vault {
                 }
             }
         }
-
-        drop(existing);
 
         // P234 (c): a note skipped this turn must not erase its saved chunks (or a general read failure
         // leaves the index empty and the next turn re-embeds the whole vault). Keep the old chunks of the
