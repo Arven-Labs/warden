@@ -1063,7 +1063,7 @@ fn without_notice_hazards(text: &str) -> String {
 
 /// A search hit's text kept on the single line the context block gives it (P243).
 fn on_one_line(text: &str) -> String {
-    text.to_string()
+    text.replace(['\n', '\r', '\u{000B}', '\u{000C}', '\u{0085}', '\u{2028}', '\u{2029}'], " ")
 }
 
 /// A note name safe to put in the system message (P234 (e)): `without_notice_hazards`, cut at `MAX_UNREAD_NAME_CHARS`
