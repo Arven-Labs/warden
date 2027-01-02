@@ -944,7 +944,8 @@ impl Orchestrator {
                 });
             }
 
-            messages.push(Message::assistant_tool_calls(response.tool_calls.clone()));
+            // What the model said next to the calls stays in its message (P246), so the next step sees it.
+            messages.push(Message { content: response.content.clone(), ..Message::assistant_tool_calls(response.tool_calls.clone()) });
 
             for tool_call in &response.tool_calls {
                 // While the tool runs, what it says about its work goes to the caller as it arrives (P124); after it, whatever it left.

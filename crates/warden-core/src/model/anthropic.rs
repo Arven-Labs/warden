@@ -214,14 +214,12 @@ fn to_anthropic_message(message: Message) -> AnthropicMessage {
             role: "user",
             content: vec![ContentBlock::ToolResult { tool_use_id: message.tool_call_id.unwrap_or_default(), content: message.content }],
         },
-        Role::Assistant if !message.tool_calls.is_empty() => AnthropicMessage {
-            role: "assistant",
-            content: message
-                .tool_calls
-                .into_iter()
-                .map(|tc| ContentBlock::ToolUse { id: tc.id, name: tc.name, input: tc.arguments })
-                .collect(),
-        },
+        Role::Assistant if !message.tool_calls.is_empty() => {
+            // The text comes first (P246); a blank one is left out, the API rejects an empty text block.
+            let text = (!message.content.trim().is_empty()).then(|| ContentBlock::Text { text: message.content });
+            let calls = message.tool_calls.into_iter().map(|tc| ContentBlock::ToolUse { id: tc.id, name: tc.name, input: tc.arguments });
+            AnthropicMessage { role: "assistant", content: text.into_iter().chain(calls).collect() }
+        }
         Role::Assistant => AnthropicMessage { role: "assistant", content: vec![ContentBlock::Text { text: message.content }] },
         Role::User => {
             let mut content: Vec<ContentBlock> = message.attachments.into_iter().map(attachment_block).collect();

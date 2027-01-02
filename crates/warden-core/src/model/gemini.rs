@@ -168,18 +168,16 @@ fn to_content(message: Message) -> Content {
             }
             Content { role: Some("user"), parts }
         }
-        Role::Assistant if !message.tool_calls.is_empty() => Content {
-            role: Some("model"),
-            parts: message
-                .tool_calls
-                .into_iter()
-                .map(|tc| Part {
-                    function_call: Some(FunctionCallPart { name: tc.name, args: tc.arguments }),
-                    thought_signature: tc.thought_signature,
-                    ..Default::default()
-                })
-                .collect(),
-        },
+        Role::Assistant if !message.tool_calls.is_empty() => {
+            // The text comes first (P246); a blank one is left out.
+            let text = (!message.content.trim().is_empty()).then(|| Part::text(message.content));
+            let calls = message.tool_calls.into_iter().map(|tc| Part {
+                function_call: Some(FunctionCallPart { name: tc.name, args: tc.arguments }),
+                thought_signature: tc.thought_signature,
+                ..Default::default()
+            });
+            Content { role: Some("model"), parts: text.into_iter().chain(calls).collect() }
+        }
         Role::Assistant => Content { role: Some("model"), parts: vec![Part::text(message.content)] },
         // Gemini's `contents` array has no dedicated role for a function result — despite the
         // `functionResponse` part type existing, the API rejects both `"function"` and `"tool"`
