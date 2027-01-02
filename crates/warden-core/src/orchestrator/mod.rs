@@ -770,7 +770,7 @@ impl Orchestrator {
         if !hits.is_empty() {
             let context = hits
                 .iter()
-                .map(|h| format!("[{}:{}] {}", without_notice_hazards(&h.path), h.line_number, h.line.trim()))
+                .map(|h| format!("[{}:{}] {}", without_notice_hazards(&h.path), h.line_number, on_one_line(h.line.trim())))
                 .collect::<Vec<_>>()
                 .join("\n");
             messages.push(Message::system(format!(
@@ -1061,6 +1061,11 @@ fn without_notice_hazards(text: &str) -> String {
     text.chars().map(|c| if is_hidden_in_notice(c) || c == '"' { '?' } else { c }).collect()
 }
 
+/// A search hit's text kept on the single line the context block gives it (P243).
+fn on_one_line(text: &str) -> String {
+    text.replace(['\n', '\r', '\u{000B}', '\u{000C}', '\u{0085}', '\u{2028}', '\u{2029}'], " ")
+}
+
 /// A note name safe to put in the system message (P234 (e)): `without_notice_hazards`, cut at `MAX_UNREAD_NAME_CHARS`
 /// and marked with `…`. A note path in the context block uses the same replacement without the cut (P242): the model
 /// may use it to read the note.
@@ -1267,6 +1272,17 @@ mod tests {
     use super::*;
     use crate::model::{ChatStream, Response, Role, response_stream};
     use crate::tool::ToolSpec;
+
+    #[test]
+    fn every_line_break_in_a_hit_becomes_a_space() {
+        let wrong: Vec<String> = ['\n', '\r', '\u{000B}', '\u{000C}', '\u{0085}', '\u{2028}', '\u{2029}']
+            .into_iter()
+            .filter(|c| on_one_line(&format!("a{c}b")) != "a b")
+            .map(|c| format!("U+{:04X} was kept", u32::from(c)))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert_eq!(on_one_line("a\n\nb"), "a  b", "one space for each break");
+    }
 
     struct MockModel {
         calls: AtomicUsize,

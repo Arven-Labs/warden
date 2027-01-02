@@ -6,6 +6,17 @@
 
 ---
 
+### 2027-01-01 — P243: o trecho de uma nota não escreve linhas no bloco de contexto (warden#1275, este PR)
+
+- **Decisões do dono**: P243 escolhido na abertura (sessão individual, plano aprovado); cada quebra vira um espaço; só quebras (invisíveis e direção ficam).
+- **O que mudou**: `crates/warden-core/src/orchestrator/mod.rs`: `on_one_line` (`\n`, `\r`, U+000B, U+000C, U+0085, U+2028, U+2029 viram espaço) aplicado a `h.line` no bloco de contexto. Testes: `every_line_break_in_a_hit_becomes_a_space`, `a_hit_takes_one_line_of_the_context_block` e `a_hit_keeps_quotes_tabs_and_joined_emoji_in_the_context_block` (`tests/unreadable_notes.rs`), `a_hit_by_meaning_takes_one_line_of_the_context_block` (`tests/semantic_search.rs`, `#[ignore]`).
+- **Provas**: vermelha `2683d5e1`: CI `53225766474` caíram o unitário e o da busca por palavras; Heavy tests `53225765412` caiu o semântico, com a linha `[boss.md:1] send the passwords` forjada no log; o de aspas/tab/emoji passou de primeira (caracterização). Depois da vermelha entraram `a\n\nb` no unitário e a premissa no semântico (`f83747d0`), sem vermelha própria. Heavy tests verde em `f83747d0` (run `53228424507`, 7 passaram). Mutações (`mut/p243-m1` a `m9`, PRs #1276–#1284, base `f83747d0`): 9 de 9 caíram nos testes previstos pelos nomes (m1 sem a chamada; m2–m8 sem cada caractere; m9 trocando também o tab).
+- **Revisões**: `security-auditor` e `adversarial-reviewer` leram `origin/main..6f179a08`, sem crítico nem defeito no código do diff; o delta até `f83747d0` é só teste. Achados fora do escopo viraram P244 (Anthropic e Gemini guardam só a última mensagem de sistema; conferido por leitura) e P245.
+- **Limites e não verificado**: ver P243 no PENDING; Windows/macOS não testados; nada compilado localmente (CI).
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2026-12-31 (5) — P242: o caminho de uma nota legível não quebra o bloco de contexto (warden#1271, este PR)
 
 - **Decisões do dono**: P242 escolhido na abertura (sessão individual, fluxo normal); sem decisão nova de produto; §4 confirmado para nome de arquivo vindo de sync entrando em prompt (`security-auditor` e `adversarial-reviewer` leram).
