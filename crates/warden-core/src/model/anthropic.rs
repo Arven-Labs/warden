@@ -280,6 +280,7 @@ impl ModelProvider for AnthropicProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ToolCall;
 
     fn body(messages: Vec<Message>) -> Value {
         serde_json::to_value(AnthropicProvider::new("key", "model").request(messages, Vec::new())).unwrap()
