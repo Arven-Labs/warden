@@ -168,18 +168,16 @@ fn to_content(message: Message) -> Content {
             }
             Content { role: Some("user"), parts }
         }
-        Role::Assistant if !message.tool_calls.is_empty() => Content {
-            role: Some("model"),
-            parts: message
-                .tool_calls
-                .into_iter()
-                .map(|tc| Part {
-                    function_call: Some(FunctionCallPart { name: tc.name, args: tc.arguments }),
-                    thought_signature: tc.thought_signature,
-                    ..Default::default()
-                })
-                .collect(),
-        },
+        Role::Assistant if !message.tool_calls.is_empty() => {
+            // The text comes first (P246); a blank one is left out.
+            let text = (!message.content.trim().is_empty()).then(|| Part::text(message.content));
+            let calls = message.tool_calls.into_iter().map(|tc| Part {
+                function_call: Some(FunctionCallPart { name: tc.name, args: tc.arguments }),
+                thought_signature: tc.thought_signature,
+                ..Default::default()
+            });
+            Content { role: Some("model"), parts: text.into_iter().chain(calls).collect() }
+        }
         Role::Assistant => Content { role: Some("model"), parts: vec![Part::text(message.content)] },
         // Gemini's `contents` array has no dedicated role for a function result — despite the
         // `functionResponse` part type existing, the API rejects both `"function"` and `"tool"`
@@ -312,6 +310,38 @@ mod tests {
 
     fn body(messages: Vec<Message>) -> Value {
         serde_json::to_value(request(messages, Vec::new())).unwrap()
+    }
+
+    fn asked(text: &str) -> Vec<Value> {
+        let calls = [("search", Some("blob")), ("fetch", None)].map(|(name, signature)| ToolCall {
+            id: format!("id_{name}"),
+            name: name.to_string(),
+            arguments: json!({}),
+            thought_signature: signature.map(str::to_string),
+        });
+        let message = Message { content: text.to_string(), ..Message::assistant_tool_calls(calls.to_vec()) };
+        body(vec![message])["contents"][0]["parts"].as_array().unwrap().clone()
+    }
+
+    /// P246: the text and the calls are all sent, the text once and first, and the signature stays on its call.
+    #[test]
+    fn the_text_next_to_a_tool_call_is_sent_before_it() {
+        let parts = asked("let me check");
+
+        assert_eq!(parts.len(), 3, "{parts:?}");
+        assert_eq!(parts[0], json!({ "text": "let me check" }));
+        assert_eq!((&parts[1]["functionCall"]["name"], &parts[2]["functionCall"]["name"]), (&json!("search"), &json!("fetch")));
+        assert_eq!(parts[1]["thoughtSignature"], "blob");
+        assert!(parts[2].get("thoughtSignature").is_none(), "{parts:?}");
+    }
+
+    #[test]
+    fn a_tool_call_with_no_text_gets_no_text_part() {
+        for text in ["", " \n\t"] {
+            let parts = asked(text);
+            assert_eq!(parts.len(), 2, "{text:?}: {parts:?}");
+            assert!(parts.iter().all(|p| p.get("functionCall").is_some()), "{parts:?}");
+        }
     }
 
     #[test]

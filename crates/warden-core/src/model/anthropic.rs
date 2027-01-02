@@ -214,14 +214,12 @@ fn to_anthropic_message(message: Message) -> AnthropicMessage {
             role: "user",
             content: vec![ContentBlock::ToolResult { tool_use_id: message.tool_call_id.unwrap_or_default(), content: message.content }],
         },
-        Role::Assistant if !message.tool_calls.is_empty() => AnthropicMessage {
-            role: "assistant",
-            content: message
-                .tool_calls
-                .into_iter()
-                .map(|tc| ContentBlock::ToolUse { id: tc.id, name: tc.name, input: tc.arguments })
-                .collect(),
-        },
+        Role::Assistant if !message.tool_calls.is_empty() => {
+            // The text comes first (P246); a blank one is left out, the API rejects an empty text block.
+            let text = (!message.content.trim().is_empty()).then(|| ContentBlock::Text { text: message.content });
+            let calls = message.tool_calls.into_iter().map(|tc| ContentBlock::ToolUse { id: tc.id, name: tc.name, input: tc.arguments });
+            AnthropicMessage { role: "assistant", content: text.into_iter().chain(calls).collect() }
+        }
         Role::Assistant => AnthropicMessage { role: "assistant", content: vec![ContentBlock::Text { text: message.content }] },
         Role::User => {
             let mut content: Vec<ContentBlock> = message.attachments.into_iter().map(attachment_block).collect();
@@ -280,9 +278,37 @@ impl ModelProvider for AnthropicProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ToolCall;
 
     fn body(messages: Vec<Message>) -> Value {
         serde_json::to_value(AnthropicProvider::new("key", "model").request(messages, Vec::new())).unwrap()
+    }
+
+    fn asked(text: &str) -> Vec<Value> {
+        let calls = ["search", "fetch"]
+            .map(|name| ToolCall { id: format!("id_{name}"), name: name.to_string(), arguments: serde_json::json!({}), thought_signature: None });
+        let message = Message { content: text.to_string(), ..Message::assistant_tool_calls(calls.to_vec()) };
+        body(vec![message])["messages"][0]["content"].as_array().unwrap().clone()
+    }
+
+    /// P246: the text and the calls are all sent, the text once and first.
+    #[test]
+    fn the_text_next_to_a_tool_call_is_sent_before_it() {
+        let blocks = asked("let me check");
+
+        let kinds: Vec<&str> = blocks.iter().map(|b| b["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["text", "tool_use", "tool_use"]);
+        assert_eq!(blocks[0]["text"], "let me check");
+        assert_eq!((&blocks[1]["name"], &blocks[2]["name"]), (&Value::from("search"), &Value::from("fetch")));
+    }
+
+    #[test]
+    fn a_tool_call_with_no_text_gets_no_text_block() {
+        for text in ["", " \n\t"] {
+            let blocks = asked(text);
+            let kinds: Vec<&str> = blocks.iter().map(|b| b["type"].as_str().unwrap()).collect();
+            assert_eq!(kinds, ["tool_use", "tool_use"], "{text:?}");
+        }
     }
 
     #[test]
