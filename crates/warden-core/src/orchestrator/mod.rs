@@ -1281,6 +1281,7 @@ mod tests {
             .map(|c| format!("U+{:04X} was kept", u32::from(c)))
             .collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
+        assert_eq!(on_one_line("a\n\nb"), "a  b", "one space for each break");
     }
 
     struct MockModel {
