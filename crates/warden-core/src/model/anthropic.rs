@@ -218,7 +218,7 @@ fn to_anthropic_message(message: Message) -> AnthropicMessage {
             // The text comes first (P246); a blank one is left out, the API rejects an empty text block.
             let text = (!message.content.trim().is_empty()).then(|| ContentBlock::Text { text: message.content });
             let calls = message.tool_calls.into_iter().map(|tc| ContentBlock::ToolUse { id: tc.id, name: tc.name, input: tc.arguments });
-            AnthropicMessage { role: "assistant", content: text.into_iter().chain(calls).collect() }
+            AnthropicMessage { role: "assistant", content: calls.chain(text).collect() }
         }
         Role::Assistant => AnthropicMessage { role: "assistant", content: vec![ContentBlock::Text { text: message.content }] },
         Role::User => {
