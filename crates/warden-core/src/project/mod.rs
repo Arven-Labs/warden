@@ -152,7 +152,7 @@ impl Project {
     /// turn has the project's shell (a working folder, and a shell on this machine), which the briefing then describes —
     /// including that it isn't confined to the folder and that every command is put to the person first.
     pub fn briefing(&self, files: &[String], shell: bool) -> String {
-        let mut text = format!("You are working in the project \"{}\".", one_line(&self.name));
+        let mut text = format!("You are working in the project \"{}\".", self.name);
         if !self.description.trim().is_empty() {
             text.push_str(&format!(" {}", one_line(&self.description)));
         }
