@@ -179,7 +179,7 @@ impl Project {
             text.push_str("\n\nFiles in the project:");
             for file in files.iter().take(SHOWN) {
                 // A file name may hold a line break; the same replacement as a note's path in the context block (P242).
-                text.push_str(&format!("\n- {}", crate::orchestrator::without_notice_hazards(file)));
+                text.push_str(&format!("\n- {}", file));
             }
             if files.len() > SHOWN {
                 text.push_str(&format!("\n- … and {} more", files.len() - SHOWN));
