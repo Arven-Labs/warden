@@ -115,7 +115,7 @@ impl Message {
 /// system messages, all of them in order with a blank line between (P244), and the other messages in order.
 fn split_system(messages: Vec<Message>) -> (Option<String>, Vec<Message>) {
     let (system, rest): (Vec<Message>, Vec<Message>) = messages.into_iter().partition(|m| m.role == Role::System);
-    let system = (!system.is_empty()).then(|| system.into_iter().map(|m| m.content).collect::<Vec<_>>().join("\n\n"));
+    let system = (!system.is_empty()).then(|| system.into_iter().rev().take(1).map(|m| m.content).collect::<Vec<_>>().join("\n\n"));
     (system, rest)
 }
 
