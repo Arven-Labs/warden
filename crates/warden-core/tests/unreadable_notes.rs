@@ -297,6 +297,30 @@ async fn a_long_readable_notes_path_is_kept_whole_in_the_context_block() {
     assert!(seen.contains(&format!("[{path}:1] Dentist appointment")), "the context cut or changed a long path: {seen:?}");
 }
 
+/// P243: the word search only splits a note on `\n`, so the other line breaks reach the context block inside one hit.
+#[tokio::test]
+async fn a_hit_takes_one_line_of_the_context_block() {
+    let dir = temp_dir("context-line");
+    let vault = encrypted(&dir);
+    vault.write("note.md", "Dentist a\rb\u{000B}c\u{000C}d\u{0085}e\u{2028}f\u{2029}g").unwrap();
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    assert!(seen.contains("[note.md:1] Dentist a b c d e f g"), "a line break reached the context block: {seen:?}");
+}
+
+#[tokio::test]
+async fn a_hit_keeps_quotes_tabs_and_joined_emoji_in_the_context_block() {
+    let dir = temp_dir("context-kept");
+    let vault = encrypted(&dir);
+    let line = "Dentist \"quoted\"\ttab \u{1F469}\u{200D}\u{1F467}";
+    vault.write("keep.md", line).unwrap();
+
+    let seen = seen_by_the_model(Arc::new(vault)).await;
+
+    assert!(seen.contains(&format!("[keep.md:1] {line}")), "the context changed more than line breaks: {seen:?}");
+}
+
 #[test]
 fn the_word_search_reports_the_note_it_skipped_and_the_screen_search_still_fails() {
     let dir = temp_dir("lib");
