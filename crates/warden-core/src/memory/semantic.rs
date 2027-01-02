@@ -114,7 +114,7 @@ pub fn reconcile(saved: &[IndexedChunk], wanted: &[Wanted]) -> (Vec<IndexedChunk
             Some(chunk) if chunk.hash == *hash => rebuilt.push(IndexedChunk { preview: preview(text), ..(*chunk).clone() }),
             _ => {
                 rebuilt.push(IndexedChunk { path: path.clone(), start_line: *start_line, hash: hash.clone(), preview: preview(text), embedding: Vec::new() });
-                pending.push(i);
+                pending.push(i / 2);
             }
         }
     }
