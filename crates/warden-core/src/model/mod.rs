@@ -111,6 +111,21 @@ impl Message {
     }
 }
 
+/// For the providers that take the system prompt apart from the conversation (Anthropic, Gemini): the text of the
+/// system messages, and the other messages in order.
+fn split_system(messages: Vec<Message>) -> (Option<String>, Vec<Message>) {
+    let mut system = None;
+    let mut rest = Vec::new();
+    for message in messages {
+        if message.role == Role::System {
+            system = Some(message.content);
+        } else {
+            rest.push(message);
+        }
+    }
+    (system, rest)
+}
+
 /// Token accounting from one `chat` call, when the provider reports it. Shared between the
 /// providers (which parse it out of their own response shape) and `warden_bootstrap::
 /// ConversationMessage` (which persists it) — `camelCase` on the wire so it matches the rest of

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::key_check::{self, KeyCheck};
-use super::{Attachment, ChatStream, Message, ModelProvider, ProviderHttpError, Role, StreamEvent, Usage};
+use super::{split_system, Attachment, ChatStream, Message, ModelProvider, ProviderHttpError, Role, StreamEvent, Usage};
 #[cfg(test)]
 use super::ToolCall;
 use crate::tool::ToolSpec;
@@ -242,6 +242,26 @@ fn map_stream_chunk(data: &str, call_index: &mut usize) -> anyhow::Result<Vec<St
     Ok(events)
 }
 
+/// The body of one `streamGenerateContent` call.
+fn request(messages: Vec<Message>, tools: Vec<ToolSpec>) -> GenerateRequest {
+    let (system, messages) = split_system(messages);
+    let system_instruction = system.map(|text| Content { role: None, parts: vec![Part::text(text)] });
+    let contents = messages.into_iter().map(to_content).collect();
+
+    let gemini_tools = if tools.is_empty() {
+        Vec::new()
+    } else {
+        vec![GeminiTool {
+            function_declarations: tools
+                .into_iter()
+                .map(|t| FunctionDeclaration { name: t.name, description: t.description, parameters: t.parameters })
+                .collect(),
+        }]
+    };
+
+    GenerateRequest { contents, system_instruction, tools: gemini_tools }
+}
+
 #[async_trait]
 impl ModelProvider for GeminiProvider {
     fn model_id(&self) -> &str {
@@ -256,33 +276,7 @@ impl ModelProvider for GeminiProvider {
     }
 
     async fn chat_stream(&self, messages: Vec<Message>, tools: Vec<ToolSpec>) -> anyhow::Result<ChatStream> {
-        let mut system_instruction = None;
-        let mut contents = Vec::new();
-
-        for message in messages {
-            if message.role == Role::System {
-                system_instruction = Some(Content { role: None, parts: vec![Part::text(message.content)] });
-            } else {
-                contents.push(to_content(message));
-            }
-        }
-
-        let gemini_tools = if tools.is_empty() {
-            Vec::new()
-        } else {
-            vec![GeminiTool {
-                function_declarations: tools
-                    .into_iter()
-                    .map(|t| FunctionDeclaration {
-                        name: t.name,
-                        description: t.description,
-                        parameters: t.parameters,
-                    })
-                    .collect(),
-            }]
-        };
-
-        let request = GenerateRequest { contents, system_instruction, tools: gemini_tools };
+        let request = request(messages, tools);
         let url = format!("{}/{}:streamGenerateContent?alt=sse", self.models_url, self.model);
 
         let response = self
@@ -315,6 +309,30 @@ impl ModelProvider for GeminiProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn body(messages: Vec<Message>) -> Value {
+        serde_json::to_value(request(messages, Vec::new())).unwrap()
+    }
+
+    #[test]
+    fn every_system_message_reaches_the_request_in_order() {
+        let json = body(vec![
+            Message::system("persona"),
+            Message::system("notes"),
+            Message::user("question"),
+            Message::assistant("answer"),
+            Message::system("meter"),
+        ]);
+
+        assert_eq!(json["system_instruction"]["parts"], serde_json::json!([{ "text": "persona\n\nnotes\n\nmeter" }]));
+        let roles: Vec<&str> = json["contents"].as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["user", "model"]);
+    }
+
+    #[test]
+    fn a_request_with_no_system_message_has_no_system_field() {
+        assert!(body(vec![Message::user("hi")]).get("system_instruction").is_none());
+    }
 
     #[test]
     fn plain_user_message_has_a_single_text_part() {

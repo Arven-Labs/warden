@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::key_check::{self, KeyCheck};
-use super::{Attachment, ChatStream, Message, ModelProvider, ProviderHttpError, Role, StreamEvent, Usage, PDF_MIME_TYPE};
+use super::{split_system, Attachment, ChatStream, Message, ModelProvider, ProviderHttpError, Role, StreamEvent, Usage, PDF_MIME_TYPE};
 use crate::tool::ToolSpec;
 
 const DEFAULT_BASE_URL: &str = "https://api.anthropic.com/v1";
@@ -33,6 +33,19 @@ impl AnthropicProvider {
     /// Against another address than Anthropic's (a test's fake server).
     pub fn with_base_url(api_key: impl Into<String>, model: impl Into<String>, base_url: impl Into<String>) -> Self {
         Self { api_key: api_key.into(), model: model.into(), base_url: base_url.into().trim_end_matches('/').to_string(), client: reqwest::Client::new() }
+    }
+
+    /// The body of one `messages` call.
+    fn request(&self, messages: Vec<Message>, tools: Vec<ToolSpec>) -> MessagesRequest {
+        let (system, messages) = split_system(messages);
+        MessagesRequest {
+            model: self.model.clone(),
+            max_tokens: MAX_TOKENS,
+            system,
+            messages: messages.into_iter().map(to_anthropic_message).collect(),
+            tools: tools.into_iter().map(|t| AnthropicTool { name: t.name, description: t.description, input_schema: t.parameters }).collect(),
+            stream: true,
+        }
     }
 }
 
@@ -234,24 +247,7 @@ impl ModelProvider for AnthropicProvider {
     }
 
     async fn chat_stream(&self, messages: Vec<Message>, tools: Vec<ToolSpec>) -> anyhow::Result<ChatStream> {
-        let mut system = None;
-        let mut anthropic_messages = Vec::new();
-        for message in messages {
-            if message.role == Role::System {
-                system = Some(message.content);
-            } else {
-                anthropic_messages.push(to_anthropic_message(message));
-            }
-        }
-
-        let request = MessagesRequest {
-            model: self.model.clone(),
-            max_tokens: MAX_TOKENS,
-            system,
-            messages: anthropic_messages,
-            tools: tools.into_iter().map(|t| AnthropicTool { name: t.name, description: t.description, input_schema: t.parameters }).collect(),
-            stream: true,
-        };
+        let request = self.request(messages, tools);
 
         let response = self
             .client
@@ -284,6 +280,30 @@ impl ModelProvider for AnthropicProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn body(messages: Vec<Message>) -> Value {
+        serde_json::to_value(AnthropicProvider::new("key", "model").request(messages, Vec::new())).unwrap()
+    }
+
+    #[test]
+    fn every_system_message_reaches_the_request_in_order() {
+        let json = body(vec![
+            Message::system("persona"),
+            Message::system("notes"),
+            Message::user("question"),
+            Message::assistant("answer"),
+            Message::system("meter"),
+        ]);
+
+        assert_eq!(json["system"], "persona\n\nnotes\n\nmeter");
+        let roles: Vec<&str> = json["messages"].as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["user", "assistant"]);
+    }
+
+    #[test]
+    fn a_request_with_no_system_message_has_no_system_field() {
+        assert!(body(vec![Message::user("hi")]).get("system").is_none());
+    }
 
     #[test]
     fn plain_user_message_has_a_single_text_block() {
