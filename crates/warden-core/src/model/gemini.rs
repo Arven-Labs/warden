@@ -330,6 +330,18 @@ mod tests {
     }
 
     #[test]
+    fn the_request_carries_the_tools_only_when_there_are_some() {
+        let tool = ToolSpec { name: "search".to_string(), description: "finds things".to_string(), parameters: serde_json::json!({ "type": "object" }) };
+        let json = serde_json::to_value(request(vec![Message::user("hi")], vec![tool])).unwrap();
+
+        assert_eq!(
+            json["tools"],
+            serde_json::json!([{ "function_declarations": [{ "name": "search", "description": "finds things", "parameters": { "type": "object" } }] }])
+        );
+        assert!(body(vec![Message::user("hi")]).get("tools").is_none());
+    }
+
+    #[test]
     fn a_request_with_no_system_message_has_no_system_field() {
         assert!(body(vec![Message::user("hi")]).get("system_instruction").is_none());
     }

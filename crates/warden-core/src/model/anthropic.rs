@@ -301,6 +301,15 @@ mod tests {
     }
 
     #[test]
+    fn the_request_carries_the_tools_the_model_and_the_stream_flag() {
+        let tool = ToolSpec { name: "search".to_string(), description: "finds things".to_string(), parameters: serde_json::json!({ "type": "object" }) };
+        let json = serde_json::to_value(AnthropicProvider::new("key", "claude-x").request(vec![Message::user("hi")], vec![tool])).unwrap();
+
+        assert_eq!(json["tools"], serde_json::json!([{ "name": "search", "description": "finds things", "input_schema": { "type": "object" } }]));
+        assert_eq!((&json["model"], &json["max_tokens"], &json["stream"]), (&Value::from("claude-x"), &Value::from(MAX_TOKENS), &Value::from(true)));
+    }
+
+    #[test]
     fn a_request_with_no_system_message_has_no_system_field() {
         assert!(body(vec![Message::user("hi")]).get("system").is_none());
     }
