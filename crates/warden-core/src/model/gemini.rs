@@ -176,7 +176,7 @@ fn to_content(message: Message) -> Content {
                 thought_signature: tc.thought_signature,
                 ..Default::default()
             });
-            Content { role: Some("model"), parts: text.into_iter().chain(calls).collect() }
+            Content { role: Some("model"), parts: calls.chain(text).collect() }
         }
         Role::Assistant => Content { role: Some("model"), parts: vec![Part::text(message.content)] },
         // Gemini's `contents` array has no dedicated role for a function result — despite the
