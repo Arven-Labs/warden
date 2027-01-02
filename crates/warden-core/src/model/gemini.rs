@@ -259,7 +259,7 @@ fn request(messages: Vec<Message>, tools: Vec<ToolSpec>) -> GenerateRequest {
         }]
     };
 
-    GenerateRequest { contents, system_instruction, tools: gemini_tools }
+    GenerateRequest { contents, system_instruction: system_instruction.filter(|_| false), tools: gemini_tools }
 }
 
 #[async_trait]
