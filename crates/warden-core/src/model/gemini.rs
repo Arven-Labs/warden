@@ -314,6 +314,32 @@ mod tests {
         serde_json::to_value(request(messages, Vec::new())).unwrap()
     }
 
+    fn asked(text: &str) -> Vec<Value> {
+        let call = ToolCall { id: "call_1".to_string(), name: "search".to_string(), arguments: json!({}), thought_signature: Some("blob".to_string()) };
+        let message = Message { content: text.to_string(), ..Message::assistant_tool_calls(vec![call]) };
+        body(vec![message])["contents"][0]["parts"].as_array().unwrap().clone()
+    }
+
+    /// P246: the text and the call are both sent, the text first, and the signature stays on the call.
+    #[test]
+    fn the_text_next_to_a_tool_call_is_sent_before_it() {
+        let parts = asked("let me check");
+
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        assert_eq!(parts[0], json!({ "text": "let me check" }));
+        assert_eq!(parts[1]["functionCall"]["name"], "search");
+        assert_eq!(parts[1]["thoughtSignature"], "blob");
+    }
+
+    #[test]
+    fn a_tool_call_with_no_text_gets_no_text_part() {
+        for text in ["", " \n\t"] {
+            let parts = asked(text);
+            assert_eq!(parts.len(), 1, "{text:?}: {parts:?}");
+            assert!(parts[0].get("functionCall").is_some());
+        }
+    }
+
     #[test]
     fn every_system_message_reaches_the_request_in_order() {
         let json = body(vec![

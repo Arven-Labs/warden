@@ -285,6 +285,32 @@ mod tests {
         serde_json::to_value(AnthropicProvider::new("key", "model").request(messages, Vec::new())).unwrap()
     }
 
+    fn asked(text: &str) -> Vec<Value> {
+        let call = ToolCall { id: "call_1".to_string(), name: "search".to_string(), arguments: serde_json::json!({}), thought_signature: None };
+        let message = Message { content: text.to_string(), ..Message::assistant_tool_calls(vec![call]) };
+        body(vec![message])["messages"][0]["content"].as_array().unwrap().clone()
+    }
+
+    /// P246: the text and the call are both sent, the text first.
+    #[test]
+    fn the_text_next_to_a_tool_call_is_sent_before_it() {
+        let blocks = asked("let me check");
+
+        let kinds: Vec<&str> = blocks.iter().map(|b| b["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["text", "tool_use"]);
+        assert_eq!(blocks[0]["text"], "let me check");
+        assert_eq!(blocks[1]["name"], "search");
+    }
+
+    #[test]
+    fn a_tool_call_with_no_text_gets_no_text_block() {
+        for text in ["", " \n\t"] {
+            let blocks = asked(text);
+            assert_eq!(blocks.len(), 1, "{text:?}: {blocks:?}");
+            assert_eq!(blocks[0]["type"], "tool_use");
+        }
+    }
+
     #[test]
     fn every_system_message_reaches_the_request_in_order() {
         let json = body(vec![
