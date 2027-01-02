@@ -162,7 +162,7 @@ impl Project {
         if let (true, Some(workdir)) = (shell, &self.workdir) {
             // `validate_workdir` refuses control characters, not the two Unicode line separators. Only those are replaced:
             // the model may type this path into a command.
-            let workdir = workdir.replace(['\u{2028}', '\u{2029}'], "?");
+            let workdir = workdir.replace(['\u{2028}'], "?");
             text.push_str(&format!(
                 "\n\nThis is a code project. Its working folder is {workdir}, and the `shell` tool starts there. The shell is not confined to \
                  that folder, and every command is shown to the person for approval before it runs, so keep commands few, plain and \
