@@ -6,6 +6,17 @@
 
 ---
 
+### 2027-01-02 (2) — P247: os trechos de nota vão cercados como dado no prompt de sistema (warden#1293, este PR)
+
+- **Decisões do dono**: delimitar o bloco (e não tirar as notas do sistema); instrução "dado, salvo pedido"; depois da revisão, ampliar a exceção para "the user, or the instructions above".
+- **O que mudou**: `notes_block` em `crates/warden-core/src/orchestrator/mod.rs`; cerca de 12 hex de `rand::random`, sorteada por turno.
+- **Provas**: vermelha `08e0f403` (CI `53288259279`): caíram os 2 testes novos. Depois dela o 1º teste mudou (nome `the_excerpts_are_fenced_as_data`, duas notas, frase nova): a versão final não teve rodada vermelha. Verde em `e8702ba2` (CI `53290248392`). Mutações (`mut/p247-m1` a `m5`, PRs #1294–#1298, base `e8702ba2`): 5 de 5 caíram no teste previsto (na m3 o nome foi lido no log, o `ci-falhas.sh` não o extraiu).
+- **Revisões**: `security-auditor` e `adversarial-reviewer` leram `origin/main..29981efa` e o delta até `e8702ba2`, sem crítico, alto ou médio abertos.
+- **Limites e não verificado**: ver P247 no PENDING. Os testes não provam que a cerca é imprevisível (só que muda por turno); isso vem de `rand::random`.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2027-01-02 — P244: Anthropic e Gemini recebem todas as mensagens de sistema (warden#1285, este PR)
 
 - **Decisões do dono**: P244 escolhido depois do P243 (sessão individual, plano aprovado).
