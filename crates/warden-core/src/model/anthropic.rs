@@ -285,28 +285,29 @@ mod tests {
     }
 
     fn asked(text: &str) -> Vec<Value> {
-        let call = ToolCall { id: "call_1".to_string(), name: "search".to_string(), arguments: serde_json::json!({}), thought_signature: None };
-        let message = Message { content: text.to_string(), ..Message::assistant_tool_calls(vec![call]) };
+        let calls = ["search", "fetch"]
+            .map(|name| ToolCall { id: format!("id_{name}"), name: name.to_string(), arguments: serde_json::json!({}), thought_signature: None });
+        let message = Message { content: text.to_string(), ..Message::assistant_tool_calls(calls.to_vec()) };
         body(vec![message])["messages"][0]["content"].as_array().unwrap().clone()
     }
 
-    /// P246: the text and the call are both sent, the text first.
+    /// P246: the text and the calls are all sent, the text once and first.
     #[test]
     fn the_text_next_to_a_tool_call_is_sent_before_it() {
         let blocks = asked("let me check");
 
         let kinds: Vec<&str> = blocks.iter().map(|b| b["type"].as_str().unwrap()).collect();
-        assert_eq!(kinds, ["text", "tool_use"]);
+        assert_eq!(kinds, ["text", "tool_use", "tool_use"]);
         assert_eq!(blocks[0]["text"], "let me check");
-        assert_eq!(blocks[1]["name"], "search");
+        assert_eq!((&blocks[1]["name"], &blocks[2]["name"]), (&Value::from("search"), &Value::from("fetch")));
     }
 
     #[test]
     fn a_tool_call_with_no_text_gets_no_text_block() {
         for text in ["", " \n\t"] {
             let blocks = asked(text);
-            assert_eq!(blocks.len(), 1, "{text:?}: {blocks:?}");
-            assert_eq!(blocks[0]["type"], "tool_use");
+            let kinds: Vec<&str> = blocks.iter().map(|b| b["type"].as_str().unwrap()).collect();
+            assert_eq!(kinds, ["tool_use", "tool_use"], "{text:?}");
         }
     }
 

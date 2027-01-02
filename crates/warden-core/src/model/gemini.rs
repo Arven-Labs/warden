@@ -313,19 +313,24 @@ mod tests {
     }
 
     fn asked(text: &str) -> Vec<Value> {
-        let call = ToolCall { id: "call_1".to_string(), name: "search".to_string(), arguments: json!({}), thought_signature: Some("blob".to_string()) };
-        let message = Message { content: text.to_string(), ..Message::assistant_tool_calls(vec![call]) };
+        let calls = [("search", Some("blob")), ("fetch", None)].map(|(name, signature)| ToolCall {
+            id: format!("id_{name}"),
+            name: name.to_string(),
+            arguments: json!({}),
+            thought_signature: signature.map(str::to_string),
+        });
+        let message = Message { content: text.to_string(), ..Message::assistant_tool_calls(calls.to_vec()) };
         body(vec![message])["contents"][0]["parts"].as_array().unwrap().clone()
     }
 
-    /// P246: the text and the call are both sent, the text first, and the signature stays on the call.
+    /// P246: the text and the calls are all sent, the text once and first, and the signature stays on its call.
     #[test]
     fn the_text_next_to_a_tool_call_is_sent_before_it() {
         let parts = asked("let me check");
 
-        assert_eq!(parts.len(), 2, "{parts:?}");
+        assert_eq!(parts.len(), 3, "{parts:?}");
         assert_eq!(parts[0], json!({ "text": "let me check" }));
-        assert_eq!(parts[1]["functionCall"]["name"], "search");
+        assert_eq!((&parts[1]["functionCall"]["name"], &parts[2]["functionCall"]["name"]), (&json!("search"), &json!("fetch")));
         assert_eq!(parts[1]["thoughtSignature"], "blob");
     }
 
@@ -333,8 +338,8 @@ mod tests {
     fn a_tool_call_with_no_text_gets_no_text_part() {
         for text in ["", " \n\t"] {
             let parts = asked(text);
-            assert_eq!(parts.len(), 1, "{text:?}: {parts:?}");
-            assert!(parts[0].get("functionCall").is_some());
+            assert_eq!(parts.len(), 2, "{text:?}: {parts:?}");
+            assert!(parts.iter().all(|p| p.get("functionCall").is_some()), "{parts:?}");
         }
     }
 

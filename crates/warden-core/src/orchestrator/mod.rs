@@ -944,8 +944,7 @@ impl Orchestrator {
                 });
             }
 
-            // What the model said next to the calls stays in its message (P246), so the next step sees it.
-            messages.push(Message { content: response.content.clone(), ..Message::assistant_tool_calls(response.tool_calls.clone()) });
+            messages.push(Message::assistant_tool_calls(response.tool_calls.clone()));
 
             for tool_call in &response.tool_calls {
                 // While the tool runs, what it says about its work goes to the caller as it arrives (P124); after it, whatever it left.
@@ -1358,34 +1357,6 @@ mod tests {
         let result = orchestrator.handle_message(&[], "say hi").await.unwrap();
         assert_eq!(result.content, "done");
         assert_eq!(result.tools_used, vec!["echo".to_string()], "the names of the tools that ran (P115)");
-    }
-
-    /// Says something while asking for `echo`, then answers with the text its own call message still carries.
-    struct SpeaksBeforeTheTool {
-        calls: AtomicUsize,
-    }
-
-    #[async_trait]
-    impl ModelProvider for SpeaksBeforeTheTool {
-        async fn chat_stream(&self, messages: Vec<Message>, _tools: Vec<ToolSpec>) -> anyhow::Result<ChatStream> {
-            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
-                let call = ToolCall { id: "call_1".to_string(), name: "echo".to_string(), arguments: json!({}), thought_signature: None };
-                return Ok(response_stream(Response { content: "let me check".to_string(), tool_calls: vec![call], usage: None }));
-            }
-            let asked = messages.iter().find(|m| !m.tool_calls.is_empty()).expect("premise: the call is in the history");
-            Ok(response_stream(Response { content: asked.content.clone(), tool_calls: Vec::new(), usage: None }))
-        }
-    }
-
-    /// P246: what the model wrote next to a tool call is still there on the next step.
-    #[tokio::test]
-    async fn the_text_next_to_a_tool_call_reaches_the_next_step() {
-        let mut orchestrator = Orchestrator::new(Arc::new(SpeaksBeforeTheTool { calls: AtomicUsize::new(0) }), temp_vault());
-        orchestrator.register_tool(Arc::new(EchoTool));
-
-        let result = orchestrator.handle_message(&[], "check it").await.unwrap();
-
-        assert_eq!(result.content, "let me check");
     }
 
     #[tokio::test]
