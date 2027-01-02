@@ -170,7 +170,7 @@ fn to_content(message: Message) -> Content {
         }
         Role::Assistant if !message.tool_calls.is_empty() => {
             // The text comes first (P246); a blank one is left out.
-            let text = (!message.content.trim().is_empty()).then(|| Part::text(message.content));
+            let text = (!message.content.is_empty()).then(|| Part::text(message.content));
             let calls = message.tool_calls.into_iter().map(|tc| Part {
                 function_call: Some(FunctionCallPart { name: tc.name, args: tc.arguments }),
                 thought_signature: tc.thought_signature,
