@@ -112,17 +112,10 @@ impl Message {
 }
 
 /// For the providers that take the system prompt apart from the conversation (Anthropic, Gemini): the text of the
-/// system messages, and the other messages in order.
+/// system messages, all of them in order with a blank line between (P244), and the other messages in order.
 fn split_system(messages: Vec<Message>) -> (Option<String>, Vec<Message>) {
-    let mut system = None;
-    let mut rest = Vec::new();
-    for message in messages {
-        if message.role == Role::System {
-            system = Some(message.content);
-        } else {
-            rest.push(message);
-        }
-    }
+    let (system, rest): (Vec<Message>, Vec<Message>) = messages.into_iter().partition(|m| m.role == Role::System);
+    let system = (!system.is_empty()).then(|| system.into_iter().map(|m| m.content).collect::<Vec<_>>().join("\n\n"));
     (system, rest)
 }
 
