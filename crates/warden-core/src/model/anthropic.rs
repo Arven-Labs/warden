@@ -43,7 +43,7 @@ impl AnthropicProvider {
             max_tokens: MAX_TOKENS,
             system,
             messages: messages.into_iter().map(to_anthropic_message).collect(),
-            tools: tools.into_iter().map(|t| AnthropicTool { name: t.name, description: t.description, input_schema: t.parameters }).collect(),
+            tools: tools.into_iter().map(|t| AnthropicTool { name: t.name, description: t.description, input_schema: { let _ = t.parameters; Value::Null } }).collect(),
             stream: true,
         }
     }
