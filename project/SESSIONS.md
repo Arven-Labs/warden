@@ -6,6 +6,17 @@
 
 ---
 
+### 2027-01-02 — P244: Anthropic e Gemini recebem todas as mensagens de sistema (warden#1285, este PR)
+
+- **Decisões do dono**: P244 escolhido depois do P243 (sessão individual, plano aprovado).
+- **O que mudou**: `crates/warden-core/src/model/mod.rs`: `split_system` junta todas as mensagens de sistema com `\n\n`; `model/anthropic.rs` e `model/gemini.rs`: montagem do pedido extraída para `request(..)`.
+- **Provas**: vermelha `2bc93fbb` (CI `53236780142`): caíram os dois `every_system_message_reaches_the_request_in_order` (chegava só `meter`); os dois `a_request_with_no_system_message_has_no_system_field` passaram de primeira (caracterização). Verde em `ee603326` (CI `53238536591`). Os testes de ferramentas entraram depois, a pedido das revisões (caracterização). Mutações (`mut/p244-m1` a `m7`, PRs #1286–#1292, base `ee603326`): 7 de 7 caíram nos testes previstos pelos nomes; na m6 o job Android também caiu, por falha do Gradle ao baixar dependência.
+- **Revisões**: `security-auditor` e `adversarial-reviewer` leram `origin/main..fa91f0c9`, sem crítico nem defeito no código; o delta até `ee603326` é só teste. Achados fora do escopo viraram P246 e P247.
+- **Limites e não verificado**: a prova é o JSON montado (a linha que liga `chat_stream` a `request` não tem teste; nenhuma chamada à API real); ver P244 no PENDING.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2027-01-01 — P243: o trecho de uma nota não escreve linhas no bloco de contexto (warden#1275, este PR)
 
 - **Decisões do dono**: P243 escolhido na abertura (sessão individual, plano aprovado); cada quebra vira um espaço; só quebras (invisíveis e direção ficam).
