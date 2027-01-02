@@ -194,15 +194,16 @@ mod tests {
     /// `search_semantic_own` embeds `pending` by index and ranks by position, so both must follow `wanted`.
     #[test]
     fn the_rebuilt_index_follows_the_wanted_chunks() {
-        let chunk = |path: &str, line: usize, text: &str| (path.to_string(), line, hash_chunk(text), text.to_string());
-        let wanted = vec![chunk("a.md", 1, "one"), chunk("a.md", 41, "two"), chunk("b.md", 1, "three")];
-        let kept = IndexedChunk { path: "a.md".to_string(), start_line: 41, hash: hash_chunk("two"), preview: "forged".to_string(), embedding: vec![0.5] };
+        // The same text in all three: only the path and the first line tell them apart.
+        let chunk = |path: &str, line: usize| (path.to_string(), line, hash_chunk("same"), "same".to_string());
+        let wanted = vec![chunk("a.md", 1), chunk("a.md", 41), chunk("b.md", 41)];
+        let kept = IndexedChunk { path: "a.md".to_string(), start_line: 41, hash: hash_chunk("same"), preview: "forged".to_string(), embedding: vec![0.5] };
 
         let (rebuilt, pending) = reconcile(&[kept], &wanted);
 
         assert_eq!(pending, vec![0, 2]);
         let got: Vec<_> = rebuilt.iter().map(|c| (c.path.as_str(), c.start_line, c.preview.as_str(), c.embedding.len())).collect();
-        assert_eq!(got, [("a.md", 1, "one", 0), ("a.md", 41, "two", 1), ("b.md", 1, "three", 0)]);
+        assert_eq!(got, [("a.md", 1, "same", 0), ("a.md", 41, "same", 1), ("b.md", 41, "same", 0)]);
     }
 
     #[test]
