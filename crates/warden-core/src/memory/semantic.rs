@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 #[cfg(test)]
 use std::path::Path;
 
@@ -97,6 +98,28 @@ pub fn preview(text: &str) -> String {
     }
 }
 
+/// A chunk the vault holds now: path, first line, hash and text.
+pub type Wanted = (String, usize, String, String);
+
+/// The index as it should be for `wanted`, in the same order, and which of its entries still need an embedding. A saved
+/// chunk with the same place and hash is reused.
+pub fn reconcile(saved: &[IndexedChunk], wanted: &[Wanted]) -> (Vec<IndexedChunk>, Vec<usize>) {
+    let existing: HashMap<(&str, usize), &IndexedChunk> = saved.iter().map(|c| ((c.path.as_str(), c.start_line), c)).collect();
+
+    let mut rebuilt = Vec::with_capacity(wanted.len());
+    let mut pending: Vec<usize> = Vec::new();
+    for (i, (path, start_line, hash, text)) in wanted.iter().enumerate() {
+        match existing.get(&(path.as_str(), *start_line)) {
+            Some(chunk) if chunk.hash == *hash => rebuilt.push((*chunk).clone()),
+            _ => {
+                rebuilt.push(IndexedChunk { path: path.clone(), start_line: *start_line, hash: hash.clone(), preview: preview(text), embedding: Vec::new() });
+                pending.push(i);
+            }
+        }
+    }
+    (rebuilt, pending)
+}
+
 /// Fastembed already L2-normalizes its output, so this reduces to a dot product in practice — kept
 /// as full cosine similarity so correctness doesn't silently depend on that upstream detail.
 pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
@@ -138,6 +161,33 @@ mod tests {
     fn hash_chunk_is_stable_and_sensitive_to_content() {
         assert_eq!(hash_chunk("hello"), hash_chunk("hello"));
         assert_ne!(hash_chunk("hello"), hash_chunk("hello!"));
+    }
+
+    fn saved(hash: &str) -> IndexedChunk {
+        IndexedChunk { path: "a.md".to_string(), start_line: 1, hash: hash.to_string(), preview: "written by whoever wrote the index".to_string(), embedding: vec![0.5] }
+    }
+
+    fn wanted() -> Vec<Wanted> {
+        vec![("a.md".to_string(), 1, hash_chunk("buy milk"), "buy milk".to_string())]
+    }
+
+    /// P245 (a): only the embedding is taken from the saved index; what the model reads comes from the note.
+    #[test]
+    fn a_reused_chunk_shows_the_notes_text_not_the_saved_preview() {
+        let (rebuilt, pending) = reconcile(&[saved(&hash_chunk("buy milk"))], &wanted());
+
+        assert!(pending.is_empty(), "the embedding was not reused: {pending:?}");
+        assert_eq!(rebuilt[0].embedding, vec![0.5]);
+        assert_eq!(rebuilt[0].preview, "buy milk");
+    }
+
+    #[test]
+    fn a_chunk_whose_text_changed_is_embedded_again() {
+        let (rebuilt, pending) = reconcile(&[saved("stale")], &wanted());
+
+        assert_eq!(pending, vec![0]);
+        assert!(rebuilt[0].embedding.is_empty());
+        assert_eq!(rebuilt[0].preview, "buy milk");
     }
 
     #[test]
