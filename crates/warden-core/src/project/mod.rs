@@ -152,7 +152,7 @@ impl Project {
     /// turn has the project's shell (a working folder, and a shell on this machine), which the briefing then describes —
     /// including that it isn't confined to the folder and that every command is put to the person first.
     pub fn briefing(&self, files: &[String], shell: bool) -> String {
-        let mut text = format!("You are working in the project \"{}\".", self.name);
+        let mut text = format!("You are working in the project \"{}\".", one_line(&self.name));
         if !self.description.trim().is_empty() {
             text.push_str(&format!(" {}", one_line(&self.description)));
         }
@@ -175,7 +175,8 @@ impl Project {
             const SHOWN: usize = 50;
             text.push_str("\n\nFiles in the project:");
             for file in files.iter().take(SHOWN) {
-                text.push_str(&format!("\n- {file}"));
+                // A file name may hold a line break; the same replacement as a note's path in the context block (P242).
+                text.push_str(&format!("\n- {}", crate::orchestrator::without_notice_hazards(file)));
             }
             if files.len() > SHOWN {
                 text.push_str(&format!("\n- … and {} more", files.len() - SHOWN));

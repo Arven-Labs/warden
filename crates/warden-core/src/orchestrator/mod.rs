@@ -1055,7 +1055,7 @@ fn unread_notice(mut unread: Vec<String>) -> String {
 /// Replaces the characters that would break, reorder or close a line of the system message (P234 (e), P242): control
 /// characters, Unicode line/paragraph separators, invisible direction/format characters and a double quote all become
 /// `?`.
-fn without_notice_hazards(text: &str) -> String {
+pub(crate) fn without_notice_hazards(text: &str) -> String {
     text.chars().map(|c| if is_hidden_in_notice(c) || c == '"' { '?' } else { c }).collect()
 }
 

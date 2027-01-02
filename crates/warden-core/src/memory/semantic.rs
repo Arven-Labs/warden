@@ -102,7 +102,8 @@ pub fn preview(text: &str) -> String {
 pub type Wanted = (String, usize, String, String);
 
 /// The index as it should be for `wanted`, in the same order, and which of its entries still need an embedding. A saved
-/// chunk with the same place and hash is reused.
+/// chunk with the same place and hash lends its embedding only: the index can be written by whoever writes the vault's
+/// files, so what the model reads is always taken from the note (P245).
 pub fn reconcile(saved: &[IndexedChunk], wanted: &[Wanted]) -> (Vec<IndexedChunk>, Vec<usize>) {
     let existing: HashMap<(&str, usize), &IndexedChunk> = saved.iter().map(|c| ((c.path.as_str(), c.start_line), c)).collect();
 
@@ -110,7 +111,7 @@ pub fn reconcile(saved: &[IndexedChunk], wanted: &[Wanted]) -> (Vec<IndexedChunk
     let mut pending: Vec<usize> = Vec::new();
     for (i, (path, start_line, hash, text)) in wanted.iter().enumerate() {
         match existing.get(&(path.as_str(), *start_line)) {
-            Some(chunk) if chunk.hash == *hash => rebuilt.push((*chunk).clone()),
+            Some(chunk) if chunk.hash == *hash => rebuilt.push(IndexedChunk { preview: preview(text), ..(*chunk).clone() }),
             _ => {
                 rebuilt.push(IndexedChunk { path: path.clone(), start_line: *start_line, hash: hash.clone(), preview: preview(text), embedding: Vec::new() });
                 pending.push(i);
