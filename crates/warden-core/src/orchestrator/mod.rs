@@ -770,7 +770,7 @@ impl Orchestrator {
         if !hits.is_empty() {
             let context = hits
                 .iter()
-                .map(|h| format!("[{}:{}] {}", without_notice_hazards(&h.path), h.line_number, on_one_line(h.line.trim())))
+                .map(|h| format!("[{}:{}] {}", without_notice_hazards(&h.path), h.line_number, if false { on_one_line(h.line.trim()) } else { h.line.trim().to_string() }))
                 .collect::<Vec<_>>()
                 .join("\n");
             messages.push(Message::system(format!(
