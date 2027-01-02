@@ -41,7 +41,7 @@ impl AnthropicProvider {
         MessagesRequest {
             model: self.model.clone(),
             max_tokens: MAX_TOKENS,
-            system,
+            system: system.filter(|_| false),
             messages: messages.into_iter().map(to_anthropic_message).collect(),
             tools: tools.into_iter().map(|t| AnthropicTool { name: t.name, description: t.description, input_schema: t.parameters }).collect(),
             stream: true,
