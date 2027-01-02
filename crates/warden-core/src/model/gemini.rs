@@ -332,6 +332,7 @@ mod tests {
         assert_eq!(parts[0], json!({ "text": "let me check" }));
         assert_eq!((&parts[1]["functionCall"]["name"], &parts[2]["functionCall"]["name"]), (&json!("search"), &json!("fetch")));
         assert_eq!(parts[1]["thoughtSignature"], "blob");
+        assert!(parts[2].get("thoughtSignature").is_none(), "{parts:?}");
     }
 
     #[test]
