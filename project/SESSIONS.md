@@ -6,6 +6,17 @@
 
 ---
 
+### 2027-01-02 (3) — P246: Anthropic e Gemini mandam o texto que vem junto de uma chamada de ferramenta (warden#1299, este PR)
+
+- **Decisões do dono**: corrigir provedores e orquestrador; depois da revisão, **tirar o lado do orquestrador** (P248), porque ele podia encurtar a resposta final.
+- **O que mudou**: `to_anthropic_message` (`model/anthropic.rs`) e `to_content` (`model/gemini.rs`).
+- **Provas**: vermelha `8b0e445b` (CI `53297068812`): caíram 3 testes; só 2 continuam (os `the_text_next_to_a_tool_call_is_sent_before_it`), e depois passaram a ter duas chamadas, então a versão final não teve rodada vermelha. Verde em `5277d713` (CI `53299022993`). Mutações (`mut/p246-m1` a `m6`, PRs #1300–#1305, base `5277d713`): 6 de 6 caíram no teste previsto.
+- **Revisões**: `security-auditor` e `adversarial-reviewer` leram `origin/main..4e7ded88` e o delta até `28b897af`; `5277d713` (uma asserção de teste) não foi relido.
+- **Não verificado**: nenhuma chamada real à Anthropic ou ao Gemini.
+- **Produto da vez**: não conta para o anchor.
+
+---
+
 ### 2027-01-02 (2) — P247: os trechos de nota vão cercados como dado no prompt de sistema (warden#1293, este PR)
 
 - **Decisões do dono**: delimitar o bloco (e não tirar as notas do sistema); instrução "dado, salvo pedido"; depois da revisão, ampliar a exceção para "the user, or the instructions above".
