@@ -111,7 +111,7 @@ pub fn reconcile(saved: &[IndexedChunk], wanted: &[Wanted]) -> (Vec<IndexedChunk
     let mut pending: Vec<usize> = Vec::new();
     for (i, (path, start_line, hash, text)) in wanted.iter().enumerate() {
         match existing.get(&(path.as_str(), *start_line)) {
-            Some(chunk) if chunk.hash == *hash => rebuilt.push(IndexedChunk { preview: preview(text), ..(*chunk).clone() }),
+            Some(chunk) if chunk.hash == *hash => rebuilt.push((*chunk).clone()),
             _ => {
                 rebuilt.push(IndexedChunk { path: path.clone(), start_line: *start_line, hash: hash.clone(), preview: preview(text), embedding: Vec::new() });
                 pending.push(i);
