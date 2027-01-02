@@ -347,7 +347,7 @@ impl SkillStore {
                     format!("- {}", s.name)
                 } else {
                     // A file edited by hand may hold line breaks that `parse` does not split on (P245).
-                    format!("- {}: {}", s.name, s.description.split_whitespace().collect::<Vec<_>>().join(" "))
+                    format!("- {}: {}", s.name, s.description)
                 }
             })
             .collect();
