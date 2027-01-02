@@ -191,6 +191,20 @@ mod tests {
         assert_eq!(rebuilt[0].preview, "buy milk");
     }
 
+    /// `search_semantic_own` embeds `pending` by index and ranks by position, so both must follow `wanted`.
+    #[test]
+    fn the_rebuilt_index_follows_the_wanted_chunks() {
+        let chunk = |path: &str, line: usize, text: &str| (path.to_string(), line, hash_chunk(text), text.to_string());
+        let wanted = vec![chunk("a.md", 1, "one"), chunk("a.md", 41, "two"), chunk("b.md", 1, "three")];
+        let kept = IndexedChunk { path: "a.md".to_string(), start_line: 41, hash: hash_chunk("two"), preview: "forged".to_string(), embedding: vec![0.5] };
+
+        let (rebuilt, pending) = reconcile(&[kept], &wanted);
+
+        assert_eq!(pending, vec![0, 2]);
+        let got: Vec<_> = rebuilt.iter().map(|c| (c.path.as_str(), c.start_line, c.preview.as_str(), c.embedding.len())).collect();
+        assert_eq!(got, [("a.md", 1, "one", 0), ("a.md", 41, "two", 1), ("b.md", 1, "three", 0)]);
+    }
+
     #[test]
     fn preview_truncates_long_text_with_ellipsis() {
         let short = "buy milk";

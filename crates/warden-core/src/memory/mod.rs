@@ -532,7 +532,7 @@ impl Vault {
         let mut index = semantic::SemanticIndex::from_bytes(self.read_file(&index_path).ok().as_deref());
 
         let mut skipped: Vec<String> = Vec::new();
-        let mut wanted: Vec<(String, usize, String, String)> = Vec::new();
+        let mut wanted: Vec<semantic::Wanted> = Vec::new();
         for relative in self.own_markdown_files(false)? {
             let path = relative.to_string_lossy().to_string();
             let unread_len = unread.as_deref().map_or(0, Vec::len);

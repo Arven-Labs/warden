@@ -1087,8 +1087,8 @@ fn notice_name(name: &str) -> String {
 
 /// Characters that are invisible or change how the rest of the line is displayed: C0/C1 controls, Unicode line/paragraph
 /// separators, and the format characters that hide text, alter its direction or tag it (soft hyphen, BOM, zero-width
-/// and bidi controls/isolates, interlinear annotations and tag characters). Used by both the unreadable-notes notice and
-/// the note path in the context block.
+/// and bidi controls/isolates, interlinear annotations and tag characters). Used by the unreadable-notes notice, the note
+/// path in the context block and the file names in a project's briefing.
 fn is_hidden_in_notice(c: char) -> bool {
     c.is_control()
         || matches!(
